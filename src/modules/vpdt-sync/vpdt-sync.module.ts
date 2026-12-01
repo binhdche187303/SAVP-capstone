@@ -6,13 +6,14 @@ import { VpdtPublicApiGuard } from './vpdt-public-api.guard.js';
 import { VpdtPublicController } from './vpdt-public.controller.js';
 import { VpdtPublicService } from './vpdt-public.service.js';
 import { VpdtSyncController } from './vpdt-sync.controller.js';
+import { VpdtSyncStatusController } from './vpdt-sync-status.controller.js';
 import { VpdtSyncScheduler } from './vpdt-sync.scheduler.js';
 import { VPDT_API_CLIENT, VpdtSyncService } from './vpdt-sync.service.js';
 
 /** Đồng bộ lịch cơ quan VPĐT → meetings + cổng JSON điểm danh cho VPĐT. */
 @Module({
   imports: [AuthModule],
-  controllers: [VpdtSyncController, VpdtPublicController],
+  controllers: [VpdtSyncStatusController, VpdtSyncController, VpdtPublicController],
   providers: [
     {
       provide: VPDT_API_CLIENT,
