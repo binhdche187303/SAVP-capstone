@@ -1687,6 +1687,16 @@ export class MeetingsService {
     }
   }
 
+  /** Lịch đồng bộ từ VPĐT là chỉ đọc trên SAVP (chỉ được điểm danh) — sửa ở VPĐT. */
+  private assertNotExternalMeeting(meeting: { externalSource?: string | null } | null | undefined): void {
+    if (meeting?.externalSource) {
+      throw new ConflictException({
+        message: 'Lịch đồng bộ từ VPĐT chỉ đọc — vui lòng sửa trên Văn phòng điện tử',
+        error: 'EXTERNAL_MEETING_READONLY',
+      });
+    }
+  }
+
   async updateMeetingTime(
     meetingId: string,
     dto: UpdateMeetingTimeDto,
@@ -1697,6 +1707,7 @@ export class MeetingsService {
       where: { id: meetingId },
       relations: { organizer: true },
     });
+    this.assertNotExternalMeeting(meeting);
 
     if (!meeting || meeting.deletedAt) {
       throw new NotFoundException({
@@ -2721,6 +2732,7 @@ export class MeetingsService {
       where: { id: meetingId },
       relations: { organizer: true },
     });
+    this.assertNotExternalMeeting(meeting);
 
     if (!meeting || meeting.deletedAt) {
       throw new NotFoundException({
@@ -3302,6 +3314,7 @@ export class MeetingsService {
     const meeting = await this.dataSource.getRepository(MeetingEntity).findOne({
       where: { id: meetingId },
     });
+    this.assertNotExternalMeeting(meeting);
 
     if (!meeting || meeting.deletedAt) {
       throw new NotFoundException({
@@ -3870,6 +3883,7 @@ export class MeetingsService {
     const meeting = await this.dataSource.getRepository(MeetingEntity).findOne({
       where: { id: meetingId },
     });
+    this.assertNotExternalMeeting(meeting);
 
     if (!meeting || meeting.deletedAt) {
       throw new NotFoundException({
@@ -4233,6 +4247,7 @@ export class MeetingsService {
         'm.timezone',
         'm.status',
         'm.calendarType',
+        'm.externalSource',
       ])
       .addSelect(
         `CASE WHEN m.organizer_id = :userId THEN 'organizer'
@@ -4403,6 +4418,7 @@ export class MeetingsService {
         isCurrent,
         isPast,
         calendarType: (row.m_calendar_type as string) ?? 'UNIT',
+        externalSource: (row.m_external_source as string) ?? null,
       });
     });
 
@@ -4537,6 +4553,8 @@ export class MeetingsService {
         recurrenceRuleId: meeting.recurrenceRuleId,
         parentMeetingId: meeting.parentMeetingId,
         attendanceEnabled: meeting.attendanceEnabled,
+        externalSource: meeting.externalSource ?? null,
+        externalEventId: meeting.externalEventId ?? null,
         reminders: meeting.reminderChannelsJson ?? [],
       }),
       room: room
@@ -4924,6 +4942,7 @@ export class MeetingsService {
     const meeting = await this.dataSource.getRepository(MeetingEntity).findOne({
       where: { id: meetingId },
     });
+    this.assertNotExternalMeeting(meeting);
 
     if (!meeting || meeting.deletedAt) {
       throw new NotFoundException({

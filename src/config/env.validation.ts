@@ -323,6 +323,13 @@ export const envValidationSchema = Joi.object({
   VISITORS_ENABLED: Joi.boolean().default(false),
   SCHEDULER_VISITOR_ENABLED: Joi.boolean().default(false),
   SCHEDULER_UEL_SYNC_ENABLED: Joi.boolean().default(false),
+  SCHEDULER_VPDT_SYNC_ENABLED: Joi.boolean().default(false),
+  // VPĐT UEL: lịch cơ quan (docs/VPDT_MEETING_ATTENDANCE.md)
+  VPDT_BASE_URL: Joi.string().uri().allow('').default(''),
+  VPDT_API_TOKEN: Joi.string().allow('').default(''),
+  VPDT_API_TIMEOUT_MS: Joi.number().integer().min(1000).default(30000),
+  VPDT_PUBLIC_API_KEY: Joi.string().allow('').default(''),
+  VPDT_REPORT_BASE_URL: Joi.string().uri().allow('').default(''),
   VISITOR_FACEGATE_ENABLED: Joi.boolean().default(false),
   VISITOR_VERIFICATION_TTL_SECONDS: Joi.number()
     .integer()

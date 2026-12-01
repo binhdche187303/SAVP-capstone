@@ -1,0 +1,108 @@
+import { UnauthorizedException } from '@nestjs/common';
+import { VpdtApiClient, VpdtApiError, VpdtRawEvent } from './vpdt-api.client';
+import { calendarTypeOf, mapVpdtEvent, parseVnDateTime, roomKeyOf, staffCodesOf } from './vpdt-sync.mapper';
+import { VpdtPublicApiGuard } from './vpdt-public-api.guard';
+import { conclusionOf, statusOf } from './vpdt-public.service';
+
+const ev = (o: Partial<VpdtRawEvent> = {}): VpdtRawEvent => ({
+  GroupCode: 'LỊCH LÃNH ĐẠO ', EventId: 19389, CreatedDate: null, UpdatedDate: '2026-11-28T10:00:00',
+  Title: '  Họp   giao ban ', StartDate: '2026-11-30T08:00:00', EndDate: '2026-11-30T10:00:00',
+  Location: 'P. A107', Organizer: 'Hiệu trưởng', Participant: 'Ban giám hiệu', NotifyUsers: null,
+  Resources: null, IsCancelled: false, SubParticipant: null,
+  Users: JSON.stringify([{ UserName: '16.087' }, { UserName: ' 16.087 ' }, { UserName: '10.001' }]),
+  ...o,
+});
+
+describe('vpdt mapper', () => {
+  it('parse giờ VN', () => {
+    expect(parseVnDateTime('2026-11-30 08:00:00.000')!.toISOString()).toBe('2026-11-30T01:00:00.000Z');
+    expect(parseVnDateTime('abc')).toBeNull();
+  });
+  it('GroupCode có khoảng trắng', () => {
+    expect(calendarTypeOf(' LỊCH LÃNH ĐẠO ')).toBe('SCHOOL_LEADERSHIP');
+    expect(calendarTypeOf('HOẠT ĐỘNG KHÁC')).toBe('SCHOOL_OTHER');
+  });
+  it('room key', () => {
+    expect(roomKeyOf('P. A107 ')).toBe('A107');
+    expect(roomKeyOf('Phòng A.107')).toBe('A107');
+    expect(roomKeyOf('')).toBeNull();
+  });
+  it('mã CB duy nhất, Users lỗi ⇒ rỗng', () => {
+    expect(staffCodesOf(ev().Users)).toEqual(['16.087', '10.001']);
+    expect(staffCodesOf('NULL')).toEqual([]);
+    expect(staffCodesOf('{bad')).toEqual([]);
+  });
+  it('map đầy đủ', () => {
+    const m = mapVpdtEvent(ev())!;
+    expect(m).toMatchObject({ eventId: '19389', title: 'Họp giao ban', calendarType: 'SCHOOL_LEADERSHIP',
+      attendeeScope: 'LIST', roomKey: 'A107', endTimeFixed: false, cancelled: false });
+    expect(m.attendeeComposition).toContain('Chủ trì: Hiệu trưởng');
+  });
+  it('EndDate ≤ StartDate ⇒ +2h; Users rỗng ⇒ ALL; Resources ưu tiên', () => {
+    const m = mapVpdtEvent(ev({ EndDate: '2026-11-30T08:00:00', Users: null,
+      Resources: JSON.stringify([{ ResourceName: 'Hội trường B' }]) }))!;
+    expect(m.endTimeFixed).toBe(true);
+    expect(m.endTime.getTime() - m.startTime.getTime()).toBe(2 * 3600 * 1000);
+    expect(m.attendeeScope).toBe('ALL');
+    expect(m.location).toBe('Hội trường B');
+  });
+  it('thiếu StartDate ⇒ null', () => {
+    expect(mapVpdtEvent(ev({ StartDate: '' }))).toBeNull();
+  });
+});
+
+describe('VpdtApiClient', () => {
+  const res = (status: number, body: string) => Promise.resolve(new Response(body, { status }));
+  it('gửi Bearer + trả lichcoquan', async () => {
+    const fetchFn = jest.fn(() => res(200, JSON.stringify({ lichcoquan: [ev()] })));
+    const c = new VpdtApiClient({ baseUrl: 'https://x/', token: 't', fetchFn: fetchFn as any });
+    expect(await c.lichCoQuan('2026-11-30', '2026-12-07')).toHaveLength(1);
+    const [url, init] = (fetchFn.mock.calls[0] as any[]);
+    expect(url).toBe('https://x/modules/UEL/api.ashx?name=lichcoquan&from=2026-11-30&to=2026-12-07');
+    expect(init.headers.Authorization).toBe('Bearer t');
+  });
+  it.each([[403, '{"error":"Forbidden"}'], [400, 'bad'], [200, '{"x":1}']])('lỗi HTTP %s', async (st, body) => {
+    const c = new VpdtApiClient({ baseUrl: 'https://x', token: 't', fetchFn: (() => res(st, body)) as any });
+    await expect(c.lichCoQuan('2026-11-30', '2026-12-07')).rejects.toBeInstanceOf(VpdtApiError);
+  });
+  it('chưa cấu hình / khoảng ngày sai', async () => {
+    await expect(new VpdtApiClient({ baseUrl: '', token: '' }).lichCoQuan('2026-11-30', '2026-12-07')).rejects.toThrow('Chưa cấu hình');
+    const c = new VpdtApiClient({ baseUrl: 'https://x', token: 't', fetchFn: jest.fn() as any });
+    await expect(c.lichCoQuan('2026-12-07', '2026-11-30')).rejects.toThrow('Khoảng ngày');
+  });
+  it('timeout', async () => {
+    const fetchFn = (_u: string, init: any) => new Promise((_r, rej) => init.signal.addEventListener('abort', () => {
+      const e = new Error('aborted'); e.name = 'AbortError'; rej(e); }));
+    const c = new VpdtApiClient({ baseUrl: 'https://x', token: 't', timeoutMs: 10, fetchFn: fetchFn as any });
+    await expect(c.lichCoQuan('2026-11-30', '2026-12-07')).rejects.toThrow('timeout');
+  });
+});
+
+describe('VpdtPublicApiGuard', () => {
+  const ctx = (key?: string) => ({ switchToHttp: () => ({ getRequest: () => ({ headers: key ? { 'x-api-key': key } : {} }) }) }) as any;
+  const guard = (k: string) => new VpdtPublicApiGuard({ get: () => k } as any);
+  it('đúng key', () => expect(guard('secret').canActivate(ctx('secret'))).toBe(true));
+  it('sai/thiếu key ⇒ 401', () => {
+    expect(() => guard('secret').canActivate(ctx('nope'))).toThrow(UnauthorizedException);
+    expect(() => guard('secret').canActivate(ctx())).toThrow(UnauthorizedException);
+  });
+  it('chưa cấu hình ⇒ 401', () => expect(() => guard('').canActivate(ctx('x'))).toThrow(UnauthorizedException));
+});
+
+describe('trạng thái + kết luận', () => {
+  const now = new Date('2026-11-30T03:00:00Z');
+  const m = (start: string, end: string, status = 'scheduled') => ({ status, start_time: new Date(start), end_time: new Date(end) });
+  it('statusOf', () => {
+    expect(statusOf(m('2026-11-30T04:00:00Z', '2026-11-30T05:00:00Z'), now)).toBe('PENDING');
+    expect(statusOf(m('2026-11-30T02:00:00Z', '2026-11-30T05:00:00Z'), now)).toBe('IN_PROGRESS');
+    expect(statusOf(m('2026-11-30T01:00:00Z', '2026-11-30T02:00:00Z'), now)).toBe('DONE');
+    expect(statusOf(m('2026-11-30T04:00:00Z', '2026-11-30T05:00:00Z', 'cancelled'), now)).toBe('CANCELLED');
+  });
+  const base = { total: 10, present: 6, late: 1, leftEarly: 1, absent: 1, excused: 1, unmarked: 0, totalPenalty: -4 };
+  it('conclusionOf', () => {
+    expect(conclusionOf(base, 'DONE')).toBe('Tham dự 8/10 (80%). trễ 1, về sớm 1, vắng 1, có lý do 1. tổng điểm trừ -4.');
+    expect(conclusionOf({ ...base, present: 0, late: 0, leftEarly: 0, absent: 0, excused: 0, unmarked: 10, totalPenalty: 0 }, 'PENDING')).toBe('Chưa diễn ra.');
+    expect(conclusionOf(base, 'CANCELLED')).toBe('Lịch đã huỷ.');
+    expect(conclusionOf({ ...base, total: 0 }, 'DONE')).toBe('Chưa có danh sách thành viên.');
+  });
+});

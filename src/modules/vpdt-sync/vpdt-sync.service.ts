@@ -1,0 +1,289 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { VpdtApiClient } from './vpdt-api.client.js';
+import { mapVpdtEvent, roomKeyOf, type VpdtMappedEvent } from './vpdt-sync.mapper.js';
+
+export const VPDT_API_CLIENT = 'VPDT_API_CLIENT';
+export const VPDT_SOURCE = 'VPDT';
+export const VPDT_SYSTEM_USER_CODE = 'SYS.VPDT';
+/** Cửa sổ mặc định: hôm nay −7 → +14 ngày. */
+export const VPDT_DAYS_BACK = 7;
+export const VPDT_DAYS_AHEAD = 14;
+export const VPDT_MAX_RANGE_DAYS = 62;
+
+export interface VpdtSyncResult {
+  trigger: 'manual' | 'schedule';
+  from: string;
+  to: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: 'running' | 'succeeded' | 'partial' | 'failed';
+  fetched: number;
+  created: number;
+  updated: number;
+  cancelled: number;
+  skipped: number;
+  participantsAdded: number;
+  participantsRemoved: number;
+  /** Mã CB có trong VPĐT nhưng chưa có user SAVP. */
+  missingCodes: string[];
+  /** Địa điểm không khớp phòng SAVP. */
+  unmatchedLocations: string[];
+  errors: string[];
+}
+
+/** yyyy-MM-dd theo giờ VN. */
+export function vnDateOf(d: Date): string {
+  return new Date(d.getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function addDays(ymd: string, n: number): string {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export function defaultWindow(now = new Date()): { from: string; to: string } {
+  const today = vnDateOf(now);
+  return { from: addDays(today, -VPDT_DAYS_BACK), to: addDays(today, VPDT_DAYS_AHEAD) };
+}
+
+@Injectable()
+export class VpdtSyncService {
+  private readonly logger = new Logger(VpdtSyncService.name);
+  private running: VpdtSyncResult | null = null;
+  /** 20 lượt gần nhất (mới nhất trước). */
+  readonly history: VpdtSyncResult[] = [];
+
+  constructor(
+    private readonly dataSource: DataSource,
+    @Inject(VPDT_API_CLIENT) private readonly client: VpdtApiClient,
+  ) {}
+
+  get configured(): boolean {
+    return this.client.configured;
+  }
+
+  get current(): VpdtSyncResult | null {
+    return this.running;
+  }
+
+  /** Kiểm tra tham số + chống chạy chồng (ném 400/409 đồng bộ), rồi chạy. */
+  async run(
+    opts: { from?: string; to?: string; trigger: 'manual' | 'schedule' },
+  ): Promise<VpdtSyncResult> {
+    if (this.running) {
+      throw new ConflictException({ message: 'Đang có lượt đồng bộ VPĐT khác', error: 'VPDT_SYNC_RUNNING' });
+    }
+    const win = defaultWindow();
+    const from = opts.from ?? win.from;
+    const to = opts.to ?? win.to;
+    const re = /^\d{4}-\d{2}-\d{2}$/;
+    if (!re.test(from) || !re.test(to) || to <= from) {
+      throw new BadRequestException({ message: 'from/to phải dạng yyyy-MM-dd và to > from', error: 'INVALID_RANGE' });
+    }
+    const days = (Date.parse(to) - Date.parse(from)) / 86400000;
+    if (days > VPDT_MAX_RANGE_DAYS) {
+      throw new BadRequestException({ message: `Tối đa ${VPDT_MAX_RANGE_DAYS} ngày mỗi lượt`, error: 'RANGE_TOO_LONG' });
+    }
+
+    const r: VpdtSyncResult = {
+      trigger: opts.trigger, from, to,
+      startedAt: new Date().toISOString(), finishedAt: null, status: 'running',
+      fetched: 0, created: 0, updated: 0, cancelled: 0, skipped: 0,
+      participantsAdded: 0, participantsRemoved: 0,
+      missingCodes: [], unmatchedLocations: [], errors: [],
+    };
+    this.running = r;
+    try {
+      await this.execute(r);
+      r.status = r.errors.length ? (r.created + r.updated > 0 ? 'partial' : 'failed') : 'succeeded';
+    } catch (e) {
+      r.errors.push((e as Error).message);
+      r.status = 'failed';
+    } finally {
+      r.finishedAt = new Date().toISOString();
+      this.running = null;
+      this.history.unshift(r);
+      this.history.length = Math.min(this.history.length, 20);
+      this.logger.log(
+        `VPĐT sync ${r.from}→${r.to} [${r.status}] fetched=${r.fetched} created=${r.created} updated=${r.updated} ` +
+          `cancelled=${r.cancelled} +${r.participantsAdded}/-${r.participantsRemoved} missing=${r.missingCodes.length}`,
+      );
+    }
+    return r;
+  }
+
+  private async execute(r: VpdtSyncResult): Promise<void> {
+    // `to` của VPĐT tính cả ngày cuối? — lấy thêm 1 ngày cho chắc, phạm vi huỷ cũng tính theo đó.
+    const raw = await this.client.lichCoQuan(r.from, addDays(r.to, 1));
+    r.fetched = raw.length;
+
+    const [sys] = await this.dataSource.query(
+      `SELECT id FROM users WHERE employee_code = $1 AND deleted_at IS NULL LIMIT 1`,
+      [VPDT_SYSTEM_USER_CODE],
+    );
+    if (!sys) throw new Error(`Thiếu user hệ thống ${VPDT_SYSTEM_USER_CODE} (chạy migration)`);
+
+    const rooms: Array<{ id: string; room_code: string; room_name: string }> = await this.dataSource.query(
+      `SELECT id, room_code, room_name FROM rooms WHERE deleted_at IS NULL`,
+    );
+    const roomByKey = new Map<string, string>();
+    for (const rm of rooms) {
+      for (const k of [roomKeyOf(rm.room_code), roomKeyOf(rm.room_name)]) {
+        if (k && !roomByKey.has(k)) roomByKey.set(k, rm.id);
+      }
+    }
+
+    const mapped: VpdtMappedEvent[] = [];
+    for (const e of raw) {
+      const m = mapVpdtEvent(e);
+      if (m) mapped.push(m);
+      else r.skipped++;
+    }
+
+    const allCodes = [...new Set(mapped.flatMap((m) => m.staffCodes))];
+    const userByCode = await this.resolveUsers(allCodes);
+    r.missingCodes = allCodes.filter((c) => !userByCode.has(c)).sort();
+    const needAll = mapped.some((m) => m.attendeeScope === 'ALL');
+    const allStaff = needAll ? await this.allActiveStaffIds() : [];
+
+    const unmatched = new Set<string>();
+    for (const m of mapped) {
+      try {
+        const roomId = m.roomKey ? (roomByKey.get(m.roomKey) ?? null) : null;
+        if (m.location && !roomId) unmatched.add(m.location);
+        const desired =
+          m.attendeeScope === 'ALL'
+            ? allStaff
+            : m.staffCodes.map((c) => userByCode.get(c)).filter((x): x is string => !!x);
+        await this.upsertEvent(m, roomId, sys.id, [...new Set(desired)], r);
+      } catch (e) {
+        r.errors.push(`EventId ${m.eventId}: ${(e as Error).message}`);
+      }
+    }
+    r.unmatchedLocations = [...unmatched].sort();
+
+    // Lịch VPĐT trong cửa sổ không còn trong API ⇒ huỷ (VPĐT đã lọc lịch huỷ khỏi API).
+    const res = await this.dataSource.query(
+      `UPDATE meetings SET status = 'cancelled', cancellation_reason = 'Không còn trên VPĐT',
+              external_synced_at = now(), updated_at = now()
+        WHERE external_source = $1 AND deleted_at IS NULL AND status <> 'cancelled'
+          AND start_time >= $2 AND start_time < $3
+          AND NOT (external_event_id = ANY($4::bigint[]))
+       RETURNING id`,
+      [
+        VPDT_SOURCE,
+        new Date(`${r.from}T00:00:00+07:00`),
+        new Date(`${addDays(r.to, 1)}T00:00:00+07:00`),
+        mapped.map((m) => m.eventId),
+      ],
+    );
+    r.cancelled += (Array.isArray(res[0]) ? res[0] : res).length;
+  }
+
+  /** Mã CB → users.id (mã chính hoặc mã phụ đã gộp trong uel_code_aliases). */
+  private async resolveUsers(codes: string[]): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    if (!codes.length) return map;
+    const rows: Array<{ code: string; id: string }> = await this.dataSource.query(
+      `SELECT c.code, COALESCE(
+                (SELECT u.id FROM users u WHERE u.employee_code = c.code AND u.deleted_at IS NULL LIMIT 1),
+                (SELECT a.user_id FROM uel_code_aliases a JOIN users au ON au.id = a.user_id AND au.deleted_at IS NULL
+                  WHERE a.kind = 'staff' AND a.alias_code = c.code LIMIT 1)) AS id
+         FROM unnest($1::varchar[]) AS c(code)`,
+      [codes],
+    );
+    for (const row of rows) if (row.id) map.set(row.code, row.id);
+    return map;
+  }
+
+  /** Toàn thể nhân sự: user có mã, chưa nghỉ, không phải SV, không phải tài khoản hệ thống. */
+  private async allActiveStaffIds(): Promise<string[]> {
+    const rows: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT u.id FROM users u
+        WHERE u.deleted_at IS NULL AND u.employee_code IS NOT NULL AND u.employee_code NOT LIKE 'SYS.%'
+          AND u.employment_status IN ('active', 'probation')
+          AND NOT EXISTS (SELECT 1 FROM students s WHERE s.user_id = u.id AND s.deleted_at IS NULL)`,
+    );
+    return rows.map((x) => x.id);
+  }
+
+  private async upsertEvent(
+    m: VpdtMappedEvent,
+    roomId: string | null,
+    organizerId: string,
+    desiredUserIds: string[],
+    r: VpdtSyncResult,
+  ): Promise<void> {
+    await this.dataSource.transaction(async (tx) => {
+      const [existing] = await tx.query(
+        `SELECT id FROM meetings WHERE external_source = $1 AND external_event_id = $2 AND deleted_at IS NULL
+          FOR UPDATE`,
+        [VPDT_SOURCE, m.eventId],
+      );
+      const status = m.cancelled ? 'cancelled' : 'scheduled';
+      let meetingId: string;
+      if (!existing) {
+        const [row] = await tx.query(
+          `INSERT INTO meetings (meeting_code, title, organizer_id, room_id, meeting_mode, status,
+                                 start_time, end_time, attendance_enabled, calendar_type, attendee_composition,
+                                 external_source, external_event_id, external_updated_at, external_location,
+                                 external_synced_at, attendee_scope, created_by)
+           VALUES ($1, $2, $3, $4, 'offline', $5, $6, $7, true, $8, $9, $10, $11, $12, $13, now(), $14, $3)
+           RETURNING id`,
+          [
+            `VPDT-${m.eventId}`, m.title, organizerId, roomId, status, m.startTime, m.endTime,
+            m.calendarType, m.attendeeComposition, VPDT_SOURCE, m.eventId, m.updatedAt, m.location,
+            m.attendeeScope,
+          ],
+        );
+        meetingId = row.id;
+        r.created++;
+      } else {
+        meetingId = existing.id;
+        // Giữ trạng thái đang họp/đã xong; chỉ đổi khi huỷ hoặc khôi phục lịch huỷ.
+        await tx.query(
+          `UPDATE meetings SET title = $2, room_id = $3, start_time = $4, end_time = $5, calendar_type = $6,
+                  attendee_composition = $7, external_updated_at = $8, external_location = $9,
+                  attendee_scope = $10, external_synced_at = now(), updated_at = now(),
+                  status = CASE WHEN $11 THEN 'cancelled'
+                                WHEN status = 'cancelled' THEN 'scheduled' ELSE status END,
+                  cancellation_reason = CASE WHEN $11 THEN 'Huỷ trên VPĐT'
+                                             WHEN status = 'cancelled' THEN NULL ELSE cancellation_reason END
+            WHERE id = $1`,
+          [
+            meetingId, m.title, roomId, m.startTime, m.endTime, m.calendarType, m.attendeeComposition,
+            m.updatedAt, m.location, m.attendeeScope, m.cancelled,
+          ],
+        );
+        r.updated++;
+      }
+
+      // Thành viên: thêm người mới; gỡ người không còn trong VPĐT nếu chưa có điểm danh.
+      const added = await tx.query(
+        `INSERT INTO meeting_participants (meeting_id, user_id, participant_role, invitation_status, is_required,
+                                          attendance_required)
+         SELECT $1, uid, 'attendee', 'accepted', true, true FROM unnest($2::uuid[]) AS uid
+          WHERE NOT EXISTS (SELECT 1 FROM meeting_participants mp WHERE mp.meeting_id = $1 AND mp.user_id = uid)
+         RETURNING id`,
+        [meetingId, desiredUserIds],
+      );
+      r.participantsAdded += added.length;
+      const removed = await tx.query(
+        `DELETE FROM meeting_participants mp
+          WHERE mp.meeting_id = $1 AND NOT (mp.user_id = ANY($2::uuid[]))
+            AND NOT EXISTS (SELECT 1 FROM attendance_records ar WHERE ar.meeting_id = $1 AND ar.user_id = mp.user_id)
+         RETURNING mp.id`,
+        [meetingId, desiredUserIds],
+      );
+      r.participantsRemoved += (Array.isArray(removed[0]) ? removed[0] : removed).length;
+    });
+  }
+}

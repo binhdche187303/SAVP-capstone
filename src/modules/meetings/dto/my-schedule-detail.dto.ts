@@ -11,6 +11,9 @@ export class DetailMeetingDto {
   recurrenceRuleId: string | null;
   parentMeetingId: string | null;
   attendanceEnabled?: boolean;
+  /** 'VPDT' = lịch đồng bộ từ VPĐT (chỉ đọc). */
+  externalSource?: string | null;
+  externalEventId?: string | null;
   reminders?: Array<{ channel: string; minutes: number }>;
 
   constructor(data: DetailMeetingDto) {
@@ -25,6 +28,8 @@ export class DetailMeetingDto {
     this.recurrenceRuleId = data.recurrenceRuleId;
     this.parentMeetingId = data.parentMeetingId;
     this.attendanceEnabled = data.attendanceEnabled ?? true;
+    this.externalSource = data.externalSource ?? null;
+    this.externalEventId = data.externalEventId ?? null;
     this.reminders = data.reminders ?? [];
   }
 }

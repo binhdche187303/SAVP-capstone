@@ -41,6 +41,7 @@ import { UtilizationModule } from './modules/utilization/utilization.module';
 import { IvssModule } from './modules/ivss/ivss.module';
 import { HgvisionModule } from './modules/hgvision/hgvision.module';
 import { UelSyncModule } from './modules/uel-sync/uel-sync.module';
+import { VpdtSyncModule } from './modules/vpdt-sync/vpdt-sync.module';
 import { AnprModule } from './modules/anpr/anpr.module';
 import { ZonesModule } from './modules/zones/zones.module';
 import { AcademicModule } from './modules/academic/academic.module';
@@ -135,6 +136,7 @@ void loadDevModule; // suppress unused warning
     IvssModule,
     HgvisionModule,
     UelSyncModule,
+    VpdtSyncModule,
     AnprModule,
     ZonesModule, // schema-only: đăng ký entity scope Zone (SAVP)
     AcademicModule, // schema-only: đăng ký entity Học vụ (ACD-001, nền điểm danh phòng học #23)

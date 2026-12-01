@@ -126,6 +126,28 @@ export class MeetingEntity {
   @Column({ name: 'attendance_enabled', type: 'boolean', default: true })
   attendanceEnabled: boolean;
 
+  /** Nguồn ngoài: 'VPDT' = lịch cơ quan đồng bộ từ VPĐT (chỉ đọc trên SAVP); null = tạo trên SAVP. */
+  @Column({ name: 'external_source', type: 'varchar', length: 20, nullable: true })
+  externalSource: string | null;
+
+  /** EventId bên VPĐT (bigint → string). */
+  @Column({ name: 'external_event_id', type: 'bigint', nullable: true })
+  externalEventId: string | null;
+
+  @Column({ name: 'external_updated_at', type: 'timestamptz', nullable: true })
+  externalUpdatedAt: Date | null;
+
+  /** Địa điểm gốc bên VPĐT (khi không khớp phòng SAVP). */
+  @Column({ name: 'external_location', type: 'text', nullable: true })
+  externalLocation: string | null;
+
+  @Column({ name: 'external_synced_at', type: 'timestamptz', nullable: true })
+  externalSyncedAt: Date | null;
+
+  /** LIST = danh sách thành viên cụ thể; ALL = toàn thể nhân sự (không trừ điểm). */
+  @Column({ name: 'attendee_scope', type: 'varchar', length: 10, default: 'LIST' })
+  attendeeScope: 'LIST' | 'ALL';
+
   /** Lịch tuần UEL: UNIT | SCHOOL_LEADERSHIP | SCHOOL_OTHER. */
   @Column({ name: 'calendar_type', type: 'varchar', length: 30, default: 'UNIT' })
   calendarType: string;

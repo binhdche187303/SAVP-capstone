@@ -1,0 +1,35 @@
+{
+  "info": {
+    "name": "SAVP - VPDT attendance",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "" },
+    { "key": "apiKey", "value": "" },
+    { "key": "eventId", "value": "19454" }
+  ],
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      { "key": "key", "value": "X-API-Key" },
+      { "key": "value", "value": "{{apiKey}}" },
+      { "key": "in", "value": "header" }
+    ]
+  },
+  "item": [
+    {
+      "name": "Chi tiết điểm danh theo EventId",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/public/vpdt/events/{{eventId}}/attendance"
+      }
+    },
+    {
+      "name": "Tóm tắt theo khoảng ngày",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/public/vpdt/attendance?from=2026-11-30&to=2026-12-06"
+      }
+    }
+  ]
+}

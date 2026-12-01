@@ -290,6 +290,7 @@ export class AttendancePenaltyReportService {
     return `
       WITH base AS (
         SELECT m.id AS meeting_id, m.meeting_code, m.title, m.start_time, m.end_time, m.host_id, m.room_id,
+               m.attendee_scope,
                mp.user_id, mp.excuse_status, mp.excuse_reason, mp.excuse_review_note,
                ar.late_minutes, ar.penalty_points AS record_points,
                ar.check_in_time, ar.check_out_time, ar.note AS record_note,
@@ -314,9 +315,9 @@ export class AttendancePenaltyReportService {
            AND m.start_time >= $1 AND m.start_time < $2
       ),
       rows AS (
-        -- Điểm: đã duyệt lý do ⇒ 0; bản ghi đã chốt ⇒ giữ; còn lại theo quy định của hình thức.
+        -- Điểm: đã duyệt lý do / lịch toàn thể VPĐT (attendee_scope='ALL') ⇒ 0; bản ghi đã chốt ⇒ giữ; còn lại theo quy định.
         SELECT b.*,
-               CASE WHEN b.category = 'excused' THEN 0
+               CASE WHEN b.category = 'excused' OR b.attendee_scope = 'ALL' THEN 0
                     ELSE COALESCE(b.record_points, vr.penalty_points, 0)
                END AS points
           FROM base b

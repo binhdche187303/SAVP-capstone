@@ -29,6 +29,7 @@ export class ScheduleEventDto {
   isPast: boolean;
   /** Lịch tuần UEL: UNIT | SCHOOL_LEADERSHIP | SCHOOL_OTHER. */
   calendarType?: string;
+  externalSource?: string | null;
 
   constructor(data: ScheduleEventDto) {
     this.meetingId = data.meetingId;
@@ -46,5 +47,6 @@ export class ScheduleEventDto {
     this.isCurrent = data.isCurrent;
     this.isPast = data.isPast;
     this.calendarType = data.calendarType;
+    this.externalSource = data.externalSource ?? null;
   }
 }

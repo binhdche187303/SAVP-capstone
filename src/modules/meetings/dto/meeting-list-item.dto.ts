@@ -22,6 +22,8 @@ export class MeetingListItemDto {
   @ApiProperty()
   meetingMode: string;
   attendanceEnabled?: boolean;
+  /** 'VPDT' = lịch đồng bộ từ VPĐT (chỉ đọc). */
+  externalSource?: string | null;
 
   @ApiProperty()
   startTime: Date;
