@@ -327,7 +327,7 @@ export class FaceProfileService {
          FROM media_files
         WHERE deleted_at IS NULL AND is_active = true
           AND ((related_entity_type = 'face_profile' AND related_entity_id = $1) OR id = $2)
-        ORDER BY created_at ASC`,
+        ORDER BY uploaded_at ASC`,
       [face.id, face.primaryImageFileId],
     );
     const images: Array<{
