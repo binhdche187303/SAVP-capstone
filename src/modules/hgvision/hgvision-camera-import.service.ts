@@ -137,6 +137,9 @@ export class HgvisionCameraImportService {
   private readonly logger = new Logger(HgvisionCameraImportService.name);
   /** Tách ra field để test mock được. */
   forceH264 = dahuaForceH264;
+  /** Đổi codec qua CGI làm camera Dahua khởi động lại encoder vài giây → ONVIF lỗi tạm. */
+  onvifRetryDelayMs = 5000;
+  onvifRetries = 3;
 
   constructor(
     private readonly dataSource: DataSource,
@@ -289,7 +292,7 @@ export class HgvisionCameraImportService {
         ...(warn ? { message: warn } : {}),
       };
     try {
-      await this.cameras.createCamera({
+      await this.createWithOnvifRetry({
         name: code,
         protocol: 'ONVIF',
         ip,
@@ -314,6 +317,25 @@ export class HgvisionCameraImportService {
         hg: 'failed',
         message: `HGVision: ${(e as Error).message}${warn ? ` · ${warn}` : ''}`,
       };
+    }
+  }
+
+  /** Thử lại khi HGVision chưa đọc được ONVIF (camera đang áp cấu hình codec mới). */
+  private async createWithOnvifRetry(
+    dto: Parameters<HgvisionCameraService['createCamera']>[0],
+  ): Promise<void> {
+    for (let i = 1; ; i++) {
+      try {
+        await this.cameras.createCamera(dto);
+        return;
+      } catch (e) {
+        const code = (
+          e as { getResponse?: () => { error?: { code?: string } } }
+        ).getResponse?.()?.error?.code;
+        if (code !== 'HGVISION_ONVIF_FAILED' || i >= this.onvifRetries) throw e;
+        this.logger.warn(`ONVIF ${dto.name} lỗi, thử lại lần ${i + 1}`);
+        await new Promise((r) => setTimeout(r, this.onvifRetryDelayMs * i));
+      }
     }
   }
 

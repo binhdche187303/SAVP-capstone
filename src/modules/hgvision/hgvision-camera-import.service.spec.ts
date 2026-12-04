@@ -1,3 +1,4 @@
+import { BadGatewayException } from '@nestjs/common';
 import {
   HgvisionCameraImportService,
   zoneForCode,
@@ -97,6 +98,24 @@ describe('HgvisionCameraImportService', () => {
         group: 'Khối A1 – Tầng trệt',
       }),
     );
+  });
+
+  it('thử lại khi ONVIF lỗi tạm (camera đang áp codec mới)', async () => {
+    const { svc, cameras } = make();
+    svc.onvifRetryDelayMs = 0;
+    const onvifErr = new BadGatewayException({
+      error: { code: 'HGVISION_ONVIF_FAILED' },
+    });
+    cameras.createCamera
+      .mockRejectedValueOnce(onvifErr)
+      .mockRejectedValueOnce(onvifErr);
+    const r = await svc.import({
+      rows: [row('G-1', '10.43.31.222')],
+      dryRun: false,
+      pushToHg: true,
+    });
+    expect(cameras.createCamera).toHaveBeenCalledTimes(3);
+    expect(r.rows[0].hg).toBe('created');
   });
 
   it('ép H.264 cả camera đã có trên HGVision, báo cảnh báo khi đổi codec lỗi', async () => {
