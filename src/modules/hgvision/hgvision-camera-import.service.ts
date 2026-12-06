@@ -329,8 +329,11 @@ export class HgvisionCameraImportService {
         hg: hgNames?.has(sourceKey) ? 'exists' : 'failed',
         message: 'Thiếu tài khoản camera để thêm sang HGVision',
       };
-    // Trình duyệt chỉ phát H.264 — ép cả luồng chính + phụ trước khi HGVision đọc cấu hình.
-    const codec = await this.forceH264(ip, r.username.trim(), r.password);
+    // CGI này chỉ dành cho Dahua trong danh sách bản vẽ. Camera cũ là
+    // HIKVISION/SAMSUNG: bỏ CGI, lấy luồng và đổi codec qua ONVIF chuẩn bên dưới.
+    const codec = LEGACY_CAMERA_NAMES[code.toUpperCase()]
+      ? { ok: true }
+      : await this.forceH264(ip, r.username.trim(), r.password);
     const warn = codec.ok ? undefined : codec.message;
     if (hgNames?.has(sourceKey))
       return {

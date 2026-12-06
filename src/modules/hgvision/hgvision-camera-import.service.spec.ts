@@ -57,6 +57,7 @@ describe('HgvisionCameraImportService', () => {
     const { svc, ds, cameras } = make('old-device');
     const result = await svc.import({ rows: [row(code, ip)], dryRun: false, pushToHg: true });
     expect(result.rows[0]).toMatchObject({ action: 'update', hg: 'created' });
+    expect(svc.forceH264).not.toHaveBeenCalled();
     expect(cameras.createCamera).toHaveBeenCalledWith(expect.objectContaining({ name, ip, group: 'Khối A1 – Lầu 1' }));
     const update = (ds.query.mock.calls as Array<[string, unknown[]]>).find(([sql]) => sql.includes('UPDATE iot_devices'));
     expect(update?.[1][1]).toBe(code);
@@ -69,6 +70,7 @@ describe('HgvisionCameraImportService', () => {
     cameras.listCameras.mockResolvedValue([{ name: 'Camera sanh bao ve' }]);
     const result = await svc.import({ rows: [row('HGVISION-SECURITY-LOBBY', '10.43.31.39')], dryRun: false, pushToHg: true });
     expect(result.rows[0].hg).toBe('exists');
+    expect(svc.forceH264).not.toHaveBeenCalled();
     expect(cameras.createCamera).not.toHaveBeenCalled();
   });
 
@@ -81,6 +83,7 @@ describe('HgvisionCameraImportService', () => {
     const result = await svc.import({ rows: [row(code, ip)], dryRun: false, pushToHg: true });
     expect(result.rows[0]).toMatchObject({ action: 'update', hg: 'created' });
     expect(zoneForCode(code)?.code).toBe(zone);
+    expect(svc.forceH264).not.toHaveBeenCalled();
     expect(cameras.createCamera).toHaveBeenCalledWith(expect.objectContaining({ name, ip }));
     expect(ds.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO iot_devices'))).toBe(false);
   });
@@ -91,6 +94,7 @@ describe('HgvisionCameraImportService', () => {
     });
     const result = await svc.import({ rows: [row('HGVISION-CAMERA-2', '10.43.31.51')], dryRun: false, pushToHg: true });
     expect(result.rows[0]).toMatchObject({ action: 'update', hg: 'created', zone: 'Thang máy' });
+    expect(svc.forceH264).not.toHaveBeenCalled();
     expect(cameras.createCamera).toHaveBeenCalledWith(expect.objectContaining({ name: 'Camera 2', group: 'Thang máy' }));
     expect(ds.query.mock.calls.some(([sql]) => sql.includes('UPDATE system_configs'))).toBe(false);
   });
