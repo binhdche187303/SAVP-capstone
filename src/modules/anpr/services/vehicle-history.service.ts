@@ -102,6 +102,30 @@ const VEHICLE_EVENT_TYPE_SQL = VEHICLE_EVENT_TYPES.map(
  */
 const NOT_PEDESTRIAN_SQL = `LOWER(COALESCE(iot_device_events.payload_json->>'vehicleType', '')) <> 'pedestrian'`;
 
+/** Cùng một phạm vi cổng cho danh sách, số đếm và lựa chọn camera. Không suy đoán qua tên. */
+const GATE_CAMERA_SQL = `EXISTS (
+  SELECT 1 FROM zones gate_zone
+   WHERE gate_zone.zone_type = 'gate' AND gate_zone.deleted_at IS NULL
+     AND (gate_zone.id = iot_device_events.zone_id
+       OR gate_zone.id = anpr_device.zone_id
+       OR EXISTS (
+         SELECT 1 FROM system_configs gate_map
+          WHERE gate_map.config_key = 'ivss.channel_zone_map'
+            AND gate_map.is_active = true
+            AND gate_map.config_json->>(iot_device_events.payload_json->>'channelId') = gate_zone.id::text
+       ))
+)`;
+
+/** Giữ nguyên tên nguồn dùng để lọc, kể cả tên không dấu và mã Gate2A-3. */
+const CAMERA_NAME_SQL = `COALESCE((SELECT camera.camera_name
+    FROM system_configs sc
+    CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) camera(camera_name, mapped_channel)
+   WHERE sc.config_key = 'hgvision.camera_channel_map'
+     AND sc.is_active = true
+     AND camera.mapped_channel = iot_device_events.payload_json->>'channelId'
+   ORDER BY camera.camera_name
+   LIMIT 1), NULLIF(anpr_device.device_name, ''))`;
+
 /**
  * VehicleHistoryService (VHI-001 / UC7) — lịch sử ra/vào cổng (read-only).
  *
@@ -146,7 +170,7 @@ export class VehicleHistoryService {
     query: ListVehicleHistoryQueryDto,
   ): Promise<{ items: VehicleHistoryItem[]; meta: PaginationMeta }> {
     const params: unknown[] = [...VEHICLE_EVENT_TYPES];
-    let where = `iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL}) AND ${NOT_PEDESTRIAN_SQL}`;
+    let where = `iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL}) AND ${NOT_PEDESTRIAN_SQL} AND ${GATE_CAMERA_SQL}`;
     if (query.matchState) {
       params.push(filterValues(query.matchState));
       where += ` AND iot_device_events.payload_json->>'matchState' = ANY($${params.length}::text[])`;
@@ -162,27 +186,18 @@ export class VehicleHistoryService {
     return this.paginate(where, params, query, true);
   }
 
-  /**
-   * Tên camera cho bộ lọc "Camera" ở trang Kiểm soát ra vào cổng. Lấy CÙNG nguồn với cột
-   * camera_name của lịch sử (hgvision.camera_channel_map) để tên + số đếm luôn khớp —
-   * tên thiết bị trong bảng devices có dấu, tên HGVision không dấu → so khớp lệch.
-   * Chỉ trả camera có lượt xe trong 30 ngày gần nhất (map chứa cả camera khuôn mặt).
-   */
+  /** Camera có lượt xe tại cổng, dùng cùng tên và phạm vi với listAll (kể cả dữ liệu cũ). */
   async listCameraNames(): Promise<string[]> {
     const rows: Array<{ camera_name: string }> =
       await this.dataSource.manager.query(
-        `SELECT DISTINCT camera.camera_name
-           FROM system_configs sc
-           CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) camera(camera_name, mapped_channel)
-          WHERE sc.config_key = 'hgvision.camera_channel_map'
-            AND sc.is_active = true
-            AND camera.mapped_channel IN (
-              SELECT DISTINCT iot_device_events.payload_json->>'channelId'
-                FROM iot_device_events
-               WHERE iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL})
-                 AND ${NOT_PEDESTRIAN_SQL}
-                 AND iot_device_events.event_time >= NOW() - INTERVAL '30 days')
-          ORDER BY camera.camera_name`,
+        `SELECT DISTINCT ${CAMERA_NAME_SQL} AS camera_name
+           FROM iot_device_events
+           LEFT JOIN iot_devices anpr_device ON anpr_device.id = iot_device_events.device_id
+          WHERE iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL})
+            AND ${NOT_PEDESTRIAN_SQL}
+            AND ${GATE_CAMERA_SQL}
+            AND ${CAMERA_NAME_SQL} IS NOT NULL
+          ORDER BY camera_name`,
         [...VEHICLE_EVENT_TYPES],
       );
     return rows.map((r) => r.camera_name);
@@ -219,13 +234,7 @@ export class VehicleHistoryService {
     }
     if (query.cameraName) {
       params.push(filterValues(query.cameraName));
-      where += ` AND COALESCE((SELECT camera.camera_name
-          FROM system_configs sc
-          CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) camera(camera_name, mapped_channel)
-         WHERE sc.config_key = 'hgvision.camera_channel_map'
-           AND sc.is_active = true
-           AND camera.mapped_channel = iot_device_events.payload_json->>'channelId'
-         LIMIT 1), NULLIF(anpr_device.device_name, '')) = ANY($${params.length}::text[])`;
+      where += ` AND ${CAMERA_NAME_SQL} = ANY($${params.length}::text[])`;
     }
     if (query.zoneId) {
       params.push(filterValues(query.zoneId));
@@ -327,13 +336,7 @@ export class VehicleHistoryService {
                    AND sc.is_active = true
                    AND z.deleted_at IS NULL
                  LIMIT 1)) AS zone_name
-              ,COALESCE((SELECT camera.camera_name
-                  FROM system_configs sc
-                  CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) camera(camera_name, mapped_channel)
-                 WHERE sc.config_key = 'hgvision.camera_channel_map'
-                   AND sc.is_active = true
-                   AND camera.mapped_channel = iot_device_events.payload_json->>'channelId'
-                 LIMIT 1), NULLIF(anpr_device.device_name, '')) AS camera_name
+              ,${CAMERA_NAME_SQL} AS camera_name
          FROM iot_device_events
          ${CONTROL_LIST_FLAG_JOIN}
          ${vehicleRegistrationJoin}
