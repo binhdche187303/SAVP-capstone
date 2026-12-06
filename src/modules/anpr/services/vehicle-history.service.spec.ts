@@ -443,7 +443,7 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
   });
 
   describe('listCameraNames (bộ lọc Camera dùng tên HGVision)', () => {
-    it('lấy tên từ cùng nguồn với danh sách, chỉ camera có lượt xe tại cổng, không giới hạn 30 ngày', async () => {
+    it('hiện camera đã gán cổng kể cả 0 lượt, dùng cùng tên nguồn với lịch sử', async () => {
       wire([
         { camera_name: 'Cong 1 huong ra' },
         { camera_name: 'Cong 1 huong vao' },
@@ -455,6 +455,10 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
       const c = captured[0];
       expect(c.sql).toContain("'hgvision.camera_channel_map'");
       expect(c.sql).not.toContain("INTERVAL '30 days'");
+      expect(c.sql).toContain('WITH configured_cameras AS');
+      expect(c.sql).toContain('FROM inventory_cameras');
+      expect(c.sql).toContain('gate_map.config_json->>camera.mapped_channel');
+      expect(c.sql).toContain("device.device_type IN ('ip_camera', 'door_camera', 'anpr_camera', 'face_camera', 'room_camera')");
       expect(c.sql).toContain("gate_zone.zone_type = 'gate'");
       expect(c.sql).toContain("gate_zone.deleted_at IS NULL");
       expect(c.sql).toContain("gate_map.config_key = 'ivss.channel_zone_map'");
