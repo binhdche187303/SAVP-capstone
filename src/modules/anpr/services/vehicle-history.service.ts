@@ -186,18 +186,51 @@ export class VehicleHistoryService {
     return this.paginate(where, params, query, true);
   }
 
-  /** Camera có lượt xe tại cổng, dùng cùng tên và phạm vi với listAll (kể cả dữ liệu cũ). */
+  /** Tất cả camera đã gán cổng (kể cả 0 lượt), cộng camera trong lịch sử cổng. */
   async listCameraNames(): Promise<string[]> {
     const rows: Array<{ camera_name: string }> =
       await this.dataSource.manager.query(
-        `SELECT DISTINCT ${CAMERA_NAME_SQL} AS camera_name
-           FROM iot_device_events
-           LEFT JOIN iot_devices anpr_device ON anpr_device.id = iot_device_events.device_id
-          WHERE iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL})
-            AND ${NOT_PEDESTRIAN_SQL}
-            AND ${GATE_CAMERA_SQL}
-            AND ${CAMERA_NAME_SQL} IS NOT NULL
-          ORDER BY camera_name`,
+        `WITH configured_cameras AS (
+           SELECT DISTINCT ON (camera.mapped_channel) camera.camera_name, camera.mapped_channel
+             FROM system_configs sc
+             CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) camera(camera_name, mapped_channel)
+            WHERE sc.config_key = 'hgvision.camera_channel_map' AND sc.is_active = true
+            ORDER BY camera.mapped_channel, camera.camera_name
+         ), inventory_cameras AS (
+           SELECT COALESCE(mapped.camera_name, NULLIF(device.device_name, '')) AS camera_name
+             FROM iot_devices device
+             JOIN zones gate_zone ON gate_zone.id = device.zone_id
+              AND gate_zone.zone_type = 'gate' AND gate_zone.deleted_at IS NULL
+             LEFT JOIN LATERAL (
+               SELECT camera.camera_name FROM configured_cameras camera
+                WHERE LOWER(camera.camera_name) = ANY(ARRAY[
+                  LOWER(device.metadata_json->>'camera_name'),
+                  LOWER(device.device_code), LOWER(device.device_name)
+                ])
+                ORDER BY camera.camera_name LIMIT 1
+             ) mapped ON true
+            WHERE device.device_type IN ('ip_camera', 'door_camera', 'anpr_camera', 'face_camera', 'room_camera')
+         )
+         SELECT DISTINCT camera_name FROM (
+           -- Kênh đã gán cổng: luôn hiện, không yêu cầu có sự kiện xe.
+           SELECT camera.camera_name FROM configured_cameras camera
+             JOIN system_configs gate_map ON gate_map.config_key = 'ivss.channel_zone_map' AND gate_map.is_active = true
+             JOIN zones gate_zone ON gate_zone.id::text = gate_map.config_json->>camera.mapped_channel
+              AND gate_zone.zone_type = 'gate' AND gate_zone.deleted_at IS NULL
+           UNION
+           -- Camera gán trực tiếp khu vực cổng, kể cả chưa có ánh xạ kênh.
+           SELECT camera_name FROM inventory_cameras
+           UNION
+           -- Giữ khả năng lọc camera trong dữ liệu cũ tại cổng.
+           SELECT ${CAMERA_NAME_SQL} AS camera_name
+             FROM iot_device_events
+             LEFT JOIN iot_devices anpr_device ON anpr_device.id = iot_device_events.device_id
+            WHERE iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL})
+              AND ${NOT_PEDESTRIAN_SQL}
+              AND ${GATE_CAMERA_SQL}
+         ) gate_cameras
+         WHERE camera_name IS NOT NULL
+         ORDER BY camera_name`,
         [...VEHICLE_EVENT_TYPES],
       );
     return rows.map((r) => r.camera_name);

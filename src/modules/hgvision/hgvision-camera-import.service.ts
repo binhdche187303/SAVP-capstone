@@ -11,7 +11,7 @@ import {
 export interface ImportZoneDef {
   code: string;
   name: string;
-  type: 'corridor' | 'lobby' | 'gate';
+  type: string;
   building: string | null;
   floor: string | null;
 }
@@ -109,8 +109,35 @@ const ZONE_BY_PREFIX: Array<[RegExp, ImportZoneDef]> = [
   ],
 ];
 
-export const zoneForCode = (code: string): ImportZoneDef | null =>
-  ZONE_BY_PREFIX.find(([re]) => re.test(code.trim()))?.[1] ?? null;
+// Giữ tên nguồn cũ để dùng lại các ánh xạ kênh khi thêm lại trên HGVision.
+const LEGACY_CAMERA_NAMES: Record<string, string> = {
+  'HGVISION-IT-ROOM': 'Camera phong IT',
+  'HGVISION-SECURITY-LOBBY': 'Camera sanh bao ve',
+  'HGVISION-GATE-1-OUT': 'Cong 1 huong ra',
+  'HGVISION-GATE-1-IN': 'Cong 1 huong vao',
+  'HGVISION-GATE-2-IN': 'Cong 2 huong vao',
+  'HGVISION-CAMERA-2': 'Camera 2',
+};
+const LEGACY_CHANNELS: Record<string, number> = {
+  'HGVISION-IT-ROOM': 6,
+  'HGVISION-SECURITY-LOBBY': 2,
+  'HGVISION-GATE-1-OUT': 3,
+  'HGVISION-GATE-1-IN': 4,
+  'HGVISION-GATE-2-IN': 5,
+  'HGVISION-CAMERA-2': 7,
+};
+
+export const zoneForCode = (code: string): ImportZoneDef | null => {
+  const trimmed = code.trim();
+  const key = trimmed.toUpperCase();
+  if (key.startsWith('HGVISION-GATE-') && LEGACY_CAMERA_NAMES[key]) {
+    return { code: key === 'HGVISION-GATE-2-IN' ? 'GATE_SIDE' : 'GATE_MAIN',
+      name: key === 'HGVISION-GATE-2-IN' ? 'Cổng phụ' : 'Cổng chính',
+      type: 'gate', building: null, floor: null };
+  }
+  const lookup = ['HGVISION-IT-ROOM', 'HGVISION-SECURITY-LOBBY'].includes(key) ? 'T1-1' : trimmed;
+  return ZONE_BY_PREFIX.find(([re]) => re.test(lookup))?.[1] ?? null;
+};
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -198,8 +225,10 @@ export class HgvisionCameraImportService {
     hgNames: Set<string> | null,
   ): Promise<ImportRowResult> {
     const code = (r.code ?? '').trim();
+    const sourceName = LEGACY_CAMERA_NAMES[code.toUpperCase()] ?? code;
+    const sourceKey = sourceName.toLowerCase();
     const ip = (r.ip ?? '').trim() || null;
-    const zone = zoneForCode(code);
+    let zone = zoneForCode(code);
     const base = { row: rowNo, code, ip, zone: zone?.name ?? null, hg: null };
     const fail = (message: string): ImportRowResult => ({
       ...base,
@@ -207,7 +236,7 @@ export class HgvisionCameraImportService {
       message,
     });
 
-    if (!zone)
+    if (!zone && !LEGACY_CAMERA_NAMES[code.toUpperCase()])
       return fail('Mã không thuộc khu vực nào (G-, T1-, T2-, HT-, B1-, Gate…)');
     if (
       !ip ||
@@ -228,6 +257,25 @@ export class HgvisionCameraImportService {
         ORDER BY (lower(device_code) = $1) DESC LIMIT 1`,
       [key, ip],
     );
+    // Các camera cổng/thang máy giữ khu vực hiện tại, hoặc lấy từ bản đồ kênh cũ.
+    // Hai camera IT/sảnh được chuyển A1 tầng 1 theo yêu cầu riêng trước đó.
+    const channel = LEGACY_CHANNELS[code.toUpperCase()];
+    if (channel && ![2, 6].includes(channel)) {
+      const oldZones: Array<{ zone_code: string; zone_name: string; zone_type: string; building: string | null; floor: string | null }> =
+        await this.dataSource.query(`SELECT zone_code, zone_name, zone_type, building, floor FROM zones
+          WHERE deleted_at IS NULL AND (
+            id = (SELECT zone_id FROM iot_devices WHERE id = $1::uuid)
+            OR id::text IN (
+              SELECT config_json->>$2 FROM system_configs
+              WHERE config_key IN ('ivss.channel_presence_zone_map', 'ivss.channel_zone_map') AND is_active = true
+            ))
+          ORDER BY (id = (SELECT zone_id FROM iot_devices WHERE id = $1::uuid)) DESC NULLS LAST, zone_code
+          LIMIT 1`, [existing[0]?.id ?? null, String(channel)]);
+      if (oldZones[0]) zone = { code: oldZones[0].zone_code, name: oldZones[0].zone_name,
+        type: oldZones[0].zone_type, building: oldZones[0].building, floor: oldZones[0].floor };
+    }
+    if (!zone) return fail('Camera thang máy chưa có khu vực; cần kiểm tra ánh xạ kênh 7 trước khi import.');
+    base.zone = zone.name;
     const action = existing[0] ? 'update' : 'create';
     if (dryRun) return { ...base, action };
 
@@ -236,7 +284,7 @@ export class HgvisionCameraImportService {
       const isGate = zone.type === 'gate';
       const meta = {
         source: 'hgvision',
-        camera_name: code,
+        camera_name: sourceName,
         model: r.model?.trim() || null,
         serial: r.serial?.trim() || null,
         cabinet: r.cabinet?.trim() || null,
@@ -278,13 +326,13 @@ export class HgvisionCameraImportService {
       return {
         ...base,
         action,
-        hg: hgNames?.has(key) ? 'exists' : 'failed',
+        hg: hgNames?.has(sourceKey) ? 'exists' : 'failed',
         message: 'Thiếu tài khoản camera để thêm sang HGVision',
       };
     // Trình duyệt chỉ phát H.264 — ép cả luồng chính + phụ trước khi HGVision đọc cấu hình.
     const codec = await this.forceH264(ip, r.username.trim(), r.password);
     const warn = codec.ok ? undefined : codec.message;
-    if (hgNames?.has(key))
+    if (hgNames?.has(sourceKey))
       return {
         ...base,
         action,
@@ -293,7 +341,7 @@ export class HgvisionCameraImportService {
       };
     try {
       await this.createWithOnvifRetry({
-        name: code,
+        name: sourceName,
         protocol: 'ONVIF',
         ip,
         port: '80',
@@ -303,7 +351,7 @@ export class HgvisionCameraImportService {
         group: zone.name,
         usingAi: true,
       });
-      hgNames?.add(key);
+      hgNames?.add(sourceKey);
       return {
         ...base,
         action,
