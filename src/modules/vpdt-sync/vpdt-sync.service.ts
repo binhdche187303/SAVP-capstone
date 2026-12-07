@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { VpdtApiClient } from './vpdt-api.client.js';
-import { mapVpdtEvent, roomKeyOf, type VpdtMappedEvent } from './vpdt-sync.mapper.js';
+import { mapVpdtEvent, organizerKeyOf, roomKeyOf, type VpdtMappedEvent } from './vpdt-sync.mapper.js';
 
 export const VPDT_API_CLIENT = 'VPDT_API_CLIENT';
 export const VPDT_SOURCE = 'VPDT';
@@ -151,6 +151,7 @@ export class VpdtSyncService {
     const allCodes = [...new Set(mapped.flatMap((m) => m.staffCodes))];
     const userByCode = await this.resolveUsers(allCodes);
     r.missingCodes = allCodes.filter((c) => !userByCode.has(c)).sort();
+    const orgByKey = await this.resolveOrganizers(mapped.map((m) => organizerKeyOf(m.organizerName)));
     const needAll = mapped.some((m) => m.attendeeScope === 'ALL');
     const allStaff = needAll ? await this.allActiveStaffIds() : [];
 
@@ -163,7 +164,9 @@ export class VpdtSyncService {
           m.attendeeScope === 'ALL'
             ? allStaff
             : m.staffCodes.map((c) => userByCode.get(c)).filter((x): x is string => !!x);
-        await this.upsertEvent(m, roomId, sys.id, [...new Set(desired)], r);
+        const orgKey = organizerKeyOf(m.organizerName);
+        const organizerId = (orgKey && orgByKey.get(orgKey)) || sys.id;
+        await this.upsertEvent(m, roomId, organizerId, [...new Set(desired)], r);
       } catch (e) {
         r.errors.push(`EventId ${m.eventId}: ${(e as Error).message}`);
       }
@@ -204,6 +207,26 @@ export class VpdtSyncService {
     return map;
   }
 
+  /** Tên chủ trì (đã bỏ học vị) → users.id; chỉ nhận tên khớp đúng 1 nhân sự đang làm việc. */
+  private async resolveOrganizers(keys: Array<string | null>): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    const uniq = [...new Set(keys.filter((k): k is string => !!k))];
+    if (!uniq.length) return map;
+    const rows: Array<{ k: string; id: string }> = await this.dataSource.query(
+      `SELECT k, (array_agg(u.id))[1] AS id
+         FROM users u
+         JOIN unnest($1::text[]) AS k ON lower(normalize(regexp_replace(trim(u.full_name), '\s+', ' ', 'g'), NFC)) = k
+        WHERE u.deleted_at IS NULL AND u.employment_status IN ('active', 'probation')
+          AND (u.employee_code IS NULL OR u.employee_code NOT LIKE 'SYS.%')
+          -- Chủ trì là cán bộ: loại SV trùng tên (vd "Nguyễn Văn Tuyên" CB 04.275 vs SV K224040557)
+          AND NOT EXISTS (SELECT 1 FROM students s WHERE s.user_id = u.id AND s.deleted_at IS NULL)
+        GROUP BY k HAVING count(*) = 1`,
+      [uniq],
+    );
+    for (const r of rows) map.set(r.k, r.id);
+    return map;
+  }
+
   /** Toàn thể nhân sự: user có mã, chưa nghỉ, không phải SV, không phải tài khoản hệ thống. */
   private async allActiveStaffIds(): Promise<string[]> {
     const rows: Array<{ id: string }> = await this.dataSource.query(
@@ -236,12 +259,12 @@ export class VpdtSyncService {
                                  start_time, end_time, attendance_enabled, calendar_type, attendee_composition,
                                  external_source, external_event_id, external_updated_at, external_location,
                                  external_synced_at, attendee_scope, created_by)
-           VALUES ($1, $2, $3, $4, 'offline', $5, $6, $7, true, $8, $9, $10, $11, $12, $13, now(), $14, $3)
+           VALUES ($1, $2, $3, $4, 'offline', $5, $6, $7, $15, $8, $9, $10, $11, $12, $13, now(), $14, $3)
            RETURNING id`,
           [
             `VPDT-${m.eventId}`, m.title, organizerId, roomId, status, m.startTime, m.endTime,
             m.calendarType, m.attendeeComposition, VPDT_SOURCE, m.eventId, m.updatedAt, m.location,
-            m.attendeeScope,
+            m.attendeeScope, m.attendeeScope !== 'NONE',
           ],
         );
         meetingId = row.id;
@@ -252,7 +275,7 @@ export class VpdtSyncService {
         await tx.query(
           `UPDATE meetings SET title = $2, room_id = $3, start_time = $4, end_time = $5, calendar_type = $6,
                   attendee_composition = $7, external_updated_at = $8, external_location = $9,
-                  attendee_scope = $10, external_synced_at = now(), updated_at = now(),
+                  attendee_scope = $10::text, attendance_enabled = ($10::text <> 'NONE'), organizer_id = $12, external_synced_at = now(), updated_at = now(),
                   status = CASE WHEN $11 THEN 'cancelled'
                                 WHEN status = 'cancelled' THEN 'scheduled' ELSE status END,
                   cancellation_reason = CASE WHEN $11 THEN 'Huỷ trên VPĐT'
@@ -260,7 +283,7 @@ export class VpdtSyncService {
             WHERE id = $1`,
           [
             meetingId, m.title, roomId, m.startTime, m.endTime, m.calendarType, m.attendeeComposition,
-            m.updatedAt, m.location, m.attendeeScope, m.cancelled,
+            m.updatedAt, m.location, m.attendeeScope, m.cancelled, organizerId,
           ],
         );
         r.updated++;

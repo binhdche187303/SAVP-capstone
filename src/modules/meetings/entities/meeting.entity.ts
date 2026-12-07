@@ -146,7 +146,7 @@ export class MeetingEntity {
 
   /** LIST = danh sách thành viên cụ thể; ALL = toàn thể nhân sự (không trừ điểm). */
   @Column({ name: 'attendee_scope', type: 'varchar', length: 10, default: 'LIST' })
-  attendeeScope: 'LIST' | 'ALL';
+  attendeeScope: 'LIST' | 'ALL' | 'NONE';
 
   /** Lịch tuần UEL: UNIT | SCHOOL_LEADERSHIP | SCHOOL_OTHER. */
   @Column({ name: 'calendar_type', type: 'varchar', length: 30, default: 'UNIT' })

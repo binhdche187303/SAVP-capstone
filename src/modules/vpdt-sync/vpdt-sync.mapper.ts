@@ -13,9 +13,11 @@ export interface VpdtMappedEvent {
   /** Khoá so khớp phòng SAVP (xem roomKeyOf). */
   roomKey: string | null;
   attendeeComposition: string | null;
-  attendeeScope: 'LIST' | 'ALL';
+  attendeeScope: 'LIST' | 'ALL' | 'NONE';
   /** Mã CB (UserName) duy nhất, giữ thứ tự. */
   staffCodes: string[];
+  /** Tên người chủ trì (Organizer) đã squash. */
+  organizerName: string | null;
   cancelled: boolean;
   updatedAt: Date | null;
 }
@@ -109,9 +111,20 @@ export function mapVpdtEvent(e: VpdtRawEvent): VpdtMappedEvent | null {
     location,
     roomKey: roomKeyOf(location),
     attendeeComposition: composition || null,
-    attendeeScope: staffCodes.length ? 'LIST' : 'ALL',
+    attendeeScope: staffCodes.length ? 'LIST' : 'NONE',
     staffCodes,
+    organizerName: squash(e.Organizer) || null,
     cancelled: e.IsCancelled === true,
     updatedAt: parseVnDateTime(e.UpdatedDate),
   };
+}
+
+/** Bỏ học hàm/học vị (GS, PGS.TS, ThS., NCS…) ở đầu tên; trả khoá so khớp lowercase NFC. */
+export function organizerKeyOf(name: string | null | undefined): string | null {
+  let s = squash(name).normalize('NFC');
+  s = s.replace(/\s+[-–—]\s+.*$/u, '').trim(); // "… - Bí thư Chi bộ"
+  s = s.replace(/^đồng\s+ch[íỉi]\s+/iu, '').trim(); // "Đồng chí/chỉ …"
+  const re =/^(?:PGS|GS|TS|ThS|CN|NCS|KS)\.?(?:\s+|(?=\p{Lu}))/iu;
+  while (re.test(s)) s = s.replace(re, '').trim();
+  return s ? s.toLowerCase() : null;
 }

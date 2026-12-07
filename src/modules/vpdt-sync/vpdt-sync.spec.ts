@@ -43,7 +43,7 @@ describe('vpdt mapper', () => {
       Resources: JSON.stringify([{ ResourceName: 'Hội trường B' }]) }))!;
     expect(m.endTimeFixed).toBe(true);
     expect(m.endTime.getTime() - m.startTime.getTime()).toBe(2 * 3600 * 1000);
-    expect(m.attendeeScope).toBe('ALL');
+    expect(m.attendeeScope).toBe('NONE');
     expect(m.location).toBe('Hội trường B');
   });
   it('thiếu StartDate ⇒ null', () => {
