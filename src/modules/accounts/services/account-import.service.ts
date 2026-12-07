@@ -918,6 +918,7 @@ export class AccountImportService {
           actorId,
           source: 'excel_import',
           skipConsent: true,
+          allowReplaceActive: true,
         },
       );
       return res.biometricReviewStatus === 'approved'

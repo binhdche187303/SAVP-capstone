@@ -63,11 +63,12 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
     expect(r.items[0]).not.toHaveProperty('owner');
   });
 
-  it('listAll: WHERE chỉ event_type; output CÓ userId', async () => {
+  it('listAll: chỉ lượt xe tại cổng; output CÓ userId', async () => {
     wire();
     const r = await service.listAll(q());
     const sql = rowsCall()!.sql;
     expect(sql).toContain('iot_device_events.event_type IN ($1, $2)');
+    expect(sql).toContain("gate_zone.zone_type = 'gate'");
     expect(sql).not.toContain("payload_json->>'userId' = $");
     expect(sql).toContain(
       "iot_device_events.payload_json->>'userId' AS user_id",
@@ -442,7 +443,7 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
   });
 
   describe('listCameraNames (bộ lọc Camera dùng tên HGVision)', () => {
-    it('lấy tên từ hgvision.camera_channel_map, chỉ camera có lượt xe 30 ngày', async () => {
+    it('hiện camera đã gán cổng kể cả 0 lượt, dùng cùng tên nguồn với lịch sử', async () => {
       wire([
         { camera_name: 'Cong 1 huong ra' },
         { camera_name: 'Cong 1 huong vao' },
@@ -453,9 +454,32 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
       ]);
       const c = captured[0];
       expect(c.sql).toContain("'hgvision.camera_channel_map'");
-      expect(c.sql).toContain("INTERVAL '30 days'");
+      expect(c.sql).not.toContain("INTERVAL '30 days'");
+      expect(c.sql).toContain('WITH configured_cameras AS');
+      expect(c.sql).toContain('FROM inventory_cameras');
+      expect(c.sql).toContain('gate_map.config_json->>camera.mapped_channel');
+      expect(c.sql).toContain("device.device_type IN ('ip_camera', 'door_camera', 'anpr_camera', 'face_camera', 'room_camera')");
+      expect(c.sql).toContain("gate_zone.zone_type = 'gate'");
+      expect(c.sql).toContain("gate_zone.deleted_at IS NULL");
+      expect(c.sql).toContain("gate_map.config_key = 'ivss.channel_zone_map'");
       expect(c.sql).toContain("<> 'pedestrian'");
       expect(c.params).toEqual(['ivss_vehicle_event', 'camera_vehicle_event']);
+    });
+
+    it('camera options, số đếm và danh sách dùng chung điều kiện cổng và cách lấy tên', async () => {
+      wire([]);
+      await service.listCameraNames();
+      const cameraSql = captured[0].sql;
+      await service.listAll(q({ cameraName: ['Gate2A-3', 'Cong 1 huong vao'] }));
+      const countSql = countCall()!.sql;
+      const historySql = rowsCall()!.sql;
+      for (const sql of [cameraSql, countSql, historySql]) {
+        expect(sql).toContain('gate_zone.id = iot_device_events.zone_id');
+        expect(sql).toContain('gate_zone.id = anpr_device.zone_id');
+        expect(sql).toContain("gate_map.config_json->>(iot_device_events.payload_json->>'channelId') = gate_zone.id::text");
+        expect(sql).toContain('ORDER BY camera.camera_name');
+      }
+      expect(countCall()!.params).toContainEqual(['Gate2A-3', 'Cong 1 huong vao']);
     });
   });
 });

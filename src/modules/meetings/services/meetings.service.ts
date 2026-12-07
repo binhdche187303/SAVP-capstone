@@ -255,6 +255,18 @@ interface ParticipantConflictResult {
   conflictCount: number;
 }
 
+/**
+ * Escape dữ liệu người dùng trước khi ghép vào nội dung thông báo dạng HTML.
+ * Chỉ escape các entity mà FE (stripHtml ở NotificationBell) decode được;
+ * không escape `'` vì nội dung nằm trong text node, không nằm trong thuộc tính.
+ */
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
 @Injectable()
 export class MeetingsService {
   private readonly logger = new Logger(MeetingsService.name);
@@ -1620,7 +1632,7 @@ export class MeetingsService {
           notificationType: NotificationType.MEETING_REQUEST_CREATED,
           channel: NotificationChannel.IN_APP,
           subject: `Y\u00eau c\u1ea7u h\u1ecdp m\u1edbi: ${dto.title}`,
-          content: `<b>${requesterName}</b> \u0111\u00e3 t\u1ea1o y\u00eau c\u1ea7u cu\u1ed9c h\u1ecdp <b>"${dto.title}"</b> ch\u1edd ph\u00ea duy\u1ec7t.`,
+          content: `<b>${escapeHtml(requesterName)}</b> \u0111\u00e3 t\u1ea1o y\u00eau c\u1ea7u cu\u1ed9c h\u1ecdp <b>"${escapeHtml(dto.title)}"</b> ch\u1edd ph\u00ea duy\u1ec7t.`,
           relatedEntityType: 'meeting_request',
           relatedEntityId: request!.id,
           recipientScope: 'user_list',

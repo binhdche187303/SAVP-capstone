@@ -14,6 +14,7 @@ describe('CameraTraceService (họp 20/10 — truy vết theo camera/nhóm/khu v
   let roles: string[];
   let devices: any[];
   let events: any[];
+  let cameraMap: Record<string, number>;
   let captured: Array<{ sql: string; params: any[] }>;
 
   beforeEach(() => {
@@ -21,11 +22,13 @@ describe('CameraTraceService (họp 20/10 — truy vết theo camera/nhóm/khu v
     roles = ['SYSTEM_ADMIN'];
     devices = [{ id: DEVICE_ID, device_code: 'CAM-A1', device_name: 'Camera cổng A' }];
     events = [];
+    cameraMap = {};
     insert = jest.fn().mockResolvedValue(undefined);
     query = jest.fn().mockImplementation((sql: string, params: any[]) => {
       captured.push({ sql, params });
       if (sql.includes('FROM user_roles')) return Promise.resolve(roles.map((role_code) => ({ role_code })));
       if (sql.includes('WITH ev AS')) return Promise.resolve(events);
+      if (sql.includes('SELECT config_json FROM system_configs')) return Promise.resolve([{ config_json: cameraMap }]);
       if (sql.includes('FROM iot_devices d')) return Promise.resolve(devices);
       return Promise.resolve([]);
     });
@@ -108,6 +111,24 @@ describe('CameraTraceService (họp 20/10 — truy vết theo camera/nhóm/khu v
       groupNames: ['Tòa A', 'Cổng 1'],
       snapshotEventId: 'snap1',
     });
+  });
+
+  it('tên nguồn trong metadata ánh xạ được camera có tên hiển thị kèm khu vực', async () => {
+    devices = [{ id: DEVICE_ID, device_code: 'T1-1', device_name: 'T1-1 Khối A1 – Lầu 1', metadata_json: { camera_name: 'T1-1' }, zone_id: GROUP_ID }];
+    cameraMap = { 'T1-1': 17 };
+    await service.trace(CALLER, { deviceId: DEVICE_ID, ...range });
+    const evq = captured.find(c => c.sql.includes('WITH ev AS'))!;
+    expect(JSON.parse(evq.params.at(-1))).toEqual([{ channel_id: '17', id: DEVICE_ID, zone_id: GROUP_ID }]);
+    expect(evq.sql).toContain("g_camera.channel_id = source.payload_json->>'channelId'");
+    expect(evq.sql).toContain("p.metadata_json->>'channelId'");
+  });
+
+  it('tên camera có dấu trong SAVP vẫn đối chiếu đúng tên không dấu trên máy chủ', async () => {
+    devices = [{ id: DEVICE_ID, device_code: 'HGVISION-IT-ROOM', device_name: 'Camera phòng IT' }];
+    cameraMap = { 'Camera phong IT': 6 };
+    await service.trace(CALLER, { deviceId: DEVICE_ID, ...range });
+    const evq = captured.find(c => c.sql.includes('WITH ev AS'))!;
+    expect(JSON.parse(evq.params.at(-1))[0].channel_id).toBe('6');
   });
 
   it('phân trang: lấy limit+1 dòng để biết còn trang sau', async () => {

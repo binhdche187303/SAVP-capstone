@@ -1,3 +1,4 @@
+import { parseCameraChannelMap, resolveCameraChannel } from '../../hgvision/hgvision-event.mapper.js';
 import { filterValues } from '../../../common/utils/filter-selection.js';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -108,22 +109,14 @@ export class CameraTraceService {
       id: string;
       device_code: string;
       device_name: string;
-      channel_id: number | null;
+      metadata_json?: { camera_name?: string } | null;
+      zone_id?: string | null;
     }> = await this.dataSource.query(
       `SELECT
                 d.id,
                 d.device_code,
                 d.device_name,
-                (
-                  SELECT NULLIF(camera.mapped_channel, '')::int
-                  FROM system_configs sc
-                  CROSS JOIN LATERAL jsonb_each_text(sc.config_json)
-                    AS camera(camera_name, mapped_channel)
-                  WHERE sc.config_key = 'hgvision.camera_channel_map'
-                    AND sc.is_active = true
-                    AND LOWER(camera.camera_name) = LOWER(d.device_name)
-                  LIMIT 1
-                ) AS channel_id
+                d.metadata_json, d.zone_id
          FROM iot_devices d
         WHERE ($1::uuid[] IS NULL OR d.id = ANY($1::uuid[]))
           AND ($2::uuid[] IS NULL OR EXISTS (
@@ -157,12 +150,30 @@ export class CameraTraceService {
     const sortExpr = SORT_EXPR[q.sortBy ?? 'time'];
     const limitRef = bind(limit + 1);
     const offsetRef = bind((page - 1) * limit);
+    const config: Array<{ config_json: unknown }> = await this.dataSource.query(
+      `SELECT config_json FROM system_configs WHERE config_key = 'hgvision.camera_channel_map' AND is_active = true`,
+    );
+    const cameraMap = parseCameraChannelMap(config[0]?.config_json);
+    const channels = devices.flatMap(d => {
+      // Tên nguồn được giữ trong metadata; tên hiển thị có thể kèm tên khu vực.
+      const upstream = d.metadata_json?.camera_name;
+      const channel = upstream ? resolveCameraChannel(upstream, cameraMap)
+        : resolveCameraChannel(d.device_code, cameraMap) ?? resolveCameraChannel(d.device_name, cameraMap);
+      return channel === undefined ? [] : [{ channel_id: String(channel), id: d.id, zone_id: d.zone_id ?? null }];
+    });
+    // Nếu cấu hình cũ dùng chung kênh, không đoán camera nào đã ghi nhận.
+    const unambiguous = channels.filter(c => channels.filter(x => x.channel_id === c.channel_id).length === 1);
+    const channelsRef = bind(JSON.stringify(unambiguous));
     const rows: TraceRow[] = await this.dataSource.query(
       `WITH ev AS (
-         SELECT g.id::text AS id, g.access_time AS ev_time, 'gate'::text AS kind, g.device_id, g.zone_id, g.user_id,
+         SELECT g.id::text AS id, g.access_time AS ev_time, 'gate'::text AS kind, COALESCE(g_camera.id, g.device_id) AS device_id, g.zone_id, g.user_id,
                 g.direction, g.plate_number, NULL::text AS room_name, g.event_id::text AS snapshot_event_id
            FROM gate_access_logs g
-          WHERE g.device_id = ANY($1::uuid[]) AND g.access_time >= $2 AND g.access_time < $3
+           LEFT JOIN iot_device_events source ON source.id = g.event_id
+           LEFT JOIN jsonb_to_recordset(${channelsRef}::jsonb)
+             AS g_camera(channel_id text, id uuid, zone_id uuid)
+             ON g_camera.channel_id = source.payload_json->>'channelId'
+          WHERE (g.device_id = ANY($1::uuid[]) OR g_camera.id IS NOT NULL) AND g.access_time >= $2 AND g.access_time < $3
          UNION ALL
          SELECT
                 e.id::text,
@@ -182,23 +193,9 @@ export class CameraTraceService {
                   NULLIF(e.payload_json->>'roomId','')::uuid
                 )
             AND r.deleted_at IS NULL
-           LEFT JOIN LATERAL (
-                SELECT d2.id, d2.zone_id
-                FROM iot_devices d2
-                CROSS JOIN LATERAL (
-                    SELECT camera_name, mapped_channel
-                    FROM system_configs sc
-                    CROSS JOIN LATERAL jsonb_each_text(sc.config_json)
-                      AS camera(camera_name, mapped_channel)
-                    WHERE sc.config_key = 'hgvision.camera_channel_map'
-                      AND sc.is_active = true
-                ) camera
-                WHERE d2.id = ANY($1::uuid[])
-                  AND LOWER(camera.camera_name) = LOWER(d2.device_name)
-                  AND camera.mapped_channel =
-                      e.payload_json->>'channelId'
-                LIMIT 1
-           ) mapped_camera ON true
+           LEFT JOIN jsonb_to_recordset(${channelsRef}::jsonb)
+             AS mapped_camera(channel_id text, id uuid, zone_id uuid)
+             ON mapped_camera.channel_id = e.payload_json->>'channelId'
           WHERE e.event_type = $4
             AND (
               e.device_id = ANY($1::uuid[])
@@ -207,10 +204,14 @@ export class CameraTraceService {
             AND e.event_time >= $2
             AND e.event_time < $3
          UNION ALL
-         SELECT p.id::text, p.event_time, 'zone', p.device_id, p.zone_id, p.user_id,
+         SELECT p.id::text, p.event_time, 'zone', COALESCE(p_camera.id, p.device_id), p.zone_id, p.user_id,
                 p.event_type, NULL, NULL, p.metadata_json->>'sourceEventId'
            FROM zone_presence_events p
-          WHERE p.event_type <> 'count' AND p.device_id = ANY($1::uuid[]) AND p.event_time >= $2 AND p.event_time < $3
+           LEFT JOIN iot_device_events source ON source.id::text = p.metadata_json->>'sourceEventId'
+           LEFT JOIN jsonb_to_recordset(${channelsRef}::jsonb)
+             AS p_camera(channel_id text, id uuid, zone_id uuid)
+             ON p_camera.channel_id = COALESCE(p.metadata_json->>'channelId', source.payload_json->>'channelId')
+          WHERE p.event_type <> 'count' AND (p.device_id = ANY($1::uuid[]) OR p_camera.id IS NOT NULL) AND p.event_time >= $2 AND p.event_time < $3
        ),
        dedup AS (
          SELECT DISTINCT ON (kind, device_id, user_id, direction,

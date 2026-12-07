@@ -112,6 +112,8 @@ export class BiometricSubmissionService {
       source?: string;
       clientMeta?: unknown;
       skipConsent?: boolean;
+      /** Cho phép thay bộ đang active (quản trị đăng ký hộ / nhập Excel). Người dùng tự quét: không. */
+      allowReplaceActive?: boolean;
     } = {},
   ): Promise<BiometricSubmissionResponseDto> {
     const actorId = opts.actorId ?? userId;
@@ -299,6 +301,18 @@ export class BiometricSubmissionService {
             st: [FaceProfileStatus.PENDING_REVIEW, FaceProfileStatus.ACTIVE],
           })
           .getMany();
+        // Chỉ đăng ký 1 lần: đã có bộ active thì người dùng không tự thay được —
+        // muốn đổi phải nhờ quản trị xóa bộ hiện tại rồi quét lại.
+        if (
+          !opts.allowReplaceActive &&
+          existing.some((x) => x.status === FaceProfileStatus.ACTIVE)
+        ) {
+          throw new ConflictException({
+            code: 'BIOMETRIC_ALREADY_REGISTERED',
+            message:
+              'Bạn đã đăng ký FaceID. Muốn cập nhật khuôn mặt, vui lòng liên hệ quản trị viên.',
+          });
+        }
         // Bộ "Cần kiểm tra" cũ bị thay bằng lần quét mới.
         for (const p of existing.filter(
           (x) => x.status === FaceProfileStatus.PENDING_REVIEW,
@@ -389,6 +403,7 @@ export class BiometricSubmissionService {
       });
     } catch (error) {
       for (const u of uploads) await this.cleanupCloudinary(u.publicId);
+      if (error instanceof ConflictException) throw error;
       if (
         error instanceof QueryFailedError &&
         (error as unknown as { driverError?: { code?: string } }).driverError

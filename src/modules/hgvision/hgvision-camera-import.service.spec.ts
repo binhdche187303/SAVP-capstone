@@ -1,3 +1,4 @@
+import { BadGatewayException } from '@nestjs/common';
 import {
   HgvisionCameraImportService,
   zoneForCode,
@@ -11,9 +12,10 @@ describe('HgvisionCameraImportService', () => {
     password: 'x',
   });
 
-  const make = (existingId: string | null = null) => {
+  const make = (existingId: string | null = null, oldZone: Record<string, unknown> | null = null) => {
     const ds = {
       query: jest.fn((sql: string) => {
+        if (sql.includes('SELECT zone_code, zone_name')) return Promise.resolve(oldZone ? [oldZone] : []);
         if (sql.includes('FROM iot_devices'))
           return Promise.resolve(existingId ? [{ id: existingId }] : []);
         if (sql.includes('FROM zones')) return Promise.resolve([]);
@@ -44,6 +46,66 @@ describe('HgvisionCameraImportService', () => {
     expect(zoneForCode('Gate2A-3')?.code).toBe('GATE_2A');
     expect(zoneForCode('Gate2-3')?.code).toBe('GATE_2');
     expect(zoneForCode('X-1')).toBeNull();
+    expect(zoneForCode('HGVISION-IT-ROOM')?.code).toBe('A1_L1');
+    expect(zoneForCode('HGVISION-SECURITY-LOBBY')?.code).toBe('A1_L1');
+  });
+
+  it.each([
+    ['HGVISION-IT-ROOM', 'Camera phong IT', '10.43.31.45'],
+    ['HGVISION-SECURITY-LOBBY', 'Camera sanh bao ve', '10.43.31.39'],
+  ])('thêm lại %s giữ mã SAVP, tên nguồn và khu vực A1 tầng 1', async (code, name, ip) => {
+    const { svc, ds, cameras } = make('old-device');
+    const result = await svc.import({ rows: [row(code, ip)], dryRun: false, pushToHg: true });
+    expect(result.rows[0]).toMatchObject({ action: 'update', hg: 'created' });
+    expect(svc.forceH264).not.toHaveBeenCalled();
+    expect(cameras.createCamera).toHaveBeenCalledWith(expect.objectContaining({ name, ip, group: 'Khối A1 – Lầu 1' }));
+    const update = (ds.query.mock.calls as Array<[string, unknown[]]>).find(([sql]) => sql.includes('UPDATE iot_devices'));
+    expect(update?.[1][1]).toBe(code);
+    expect(JSON.parse(update?.[1][4] as string)).toMatchObject({ camera_name: name });
+    expect(ds.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO iot_devices'))).toBe(false);
+  });
+
+  it('camera nguồn cũ đã có: không thêm trùng bằng mã thiết bị SAVP', async () => {
+    const { svc, cameras } = make('old-device');
+    cameras.listCameras.mockResolvedValue([{ name: 'Camera sanh bao ve' }]);
+    const result = await svc.import({ rows: [row('HGVISION-SECURITY-LOBBY', '10.43.31.39')], dryRun: false, pushToHg: true });
+    expect(result.rows[0].hg).toBe('exists');
+    expect(svc.forceH264).not.toHaveBeenCalled();
+    expect(cameras.createCamera).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['HGVISION-GATE-1-OUT', 'Cong 1 huong ra', '10.43.31.30', 'GATE_MAIN'],
+    ['HGVISION-GATE-1-IN', 'Cong 1 huong vao', '10.43.31.32', 'GATE_MAIN'],
+    ['HGVISION-GATE-2-IN', 'Cong 2 huong vao', '10.43.31.34', 'GATE_SIDE'],
+  ])('khôi phục camera cổng %s với đúng tên nguồn, không đưa vào A1 tầng 1', async (code, name, ip, zone) => {
+    const { svc, ds, cameras } = make('old-device');
+    const result = await svc.import({ rows: [row(code, ip)], dryRun: false, pushToHg: true });
+    expect(result.rows[0]).toMatchObject({ action: 'update', hg: 'created' });
+    expect(zoneForCode(code)?.code).toBe(zone);
+    expect(svc.forceH264).not.toHaveBeenCalled();
+    expect(cameras.createCamera).toHaveBeenCalledWith(expect.objectContaining({ name, ip }));
+    expect(ds.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO iot_devices'))).toBe(false);
+  });
+
+  it('camera thang máy dùng tên Camera 2 và giữ khu vực đã gán, không tự đoán tầng', async () => {
+    const { svc, ds, cameras } = make('old-lift', {
+      zone_code: 'EXISTING_LIFT', zone_name: 'Thang máy', zone_type: 'area', building: 'A1', floor: null,
+    });
+    const result = await svc.import({ rows: [row('HGVISION-CAMERA-2', '10.43.31.51')], dryRun: false, pushToHg: true });
+    expect(result.rows[0]).toMatchObject({ action: 'update', hg: 'created', zone: 'Thang máy' });
+    expect(svc.forceH264).not.toHaveBeenCalled();
+    expect(cameras.createCamera).toHaveBeenCalledWith(expect.objectContaining({ name: 'Camera 2', group: 'Thang máy' }));
+    expect(ds.query.mock.calls.some(([sql]) => sql.includes('UPDATE system_configs'))).toBe(false);
+  });
+
+  it('thiếu khu vực thang máy: báo lỗi trước khi ghi DB hoặc gọi camera', async () => {
+    const { svc, ds, cameras } = make();
+    const result = await svc.import({ rows: [row('HGVISION-CAMERA-2', '10.43.31.51')], dryRun: false, pushToHg: true });
+    expect(result.rows[0].action).toBe('error');
+    expect(result.rows[0].message).toContain('kênh 7');
+    expect(ds.query.mock.calls.some(([sql]) => /INSERT|UPDATE/.test(sql))).toBe(false);
+    expect(cameras.createCamera).not.toHaveBeenCalled();
   });
 
   it('dryRun không ghi DB, báo lỗi theo dòng', async () => {
@@ -97,6 +159,24 @@ describe('HgvisionCameraImportService', () => {
         group: 'Khối A1 – Tầng trệt',
       }),
     );
+  });
+
+  it('thử lại khi ONVIF lỗi tạm (camera đang áp codec mới)', async () => {
+    const { svc, cameras } = make();
+    svc.onvifRetryDelayMs = 0;
+    const onvifErr = new BadGatewayException({
+      error: { code: 'HGVISION_ONVIF_FAILED' },
+    });
+    cameras.createCamera
+      .mockRejectedValueOnce(onvifErr)
+      .mockRejectedValueOnce(onvifErr);
+    const r = await svc.import({
+      rows: [row('G-1', '10.43.31.222')],
+      dryRun: false,
+      pushToHg: true,
+    });
+    expect(cameras.createCamera).toHaveBeenCalledTimes(3);
+    expect(r.rows[0].hg).toBe('created');
   });
 
   it('ép H.264 cả camera đã có trên HGVision, báo cảnh báo khi đổi codec lỗi', async () => {
