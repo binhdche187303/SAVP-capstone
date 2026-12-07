@@ -798,6 +798,18 @@ describe('removeAttachment', () => {
       service.removeAttachment(minutesId, fileId, authUser),
     ).rejects.toThrow(ConflictException);
   });
+  it.each(['pending', 'approved'])(
+    'biên bản đang ký (%s) → MINUTES_SIGNOFF_LOCKED, không xóa tệp',
+    async (signoffStatus) => {
+      em.query.mockResolvedValue([{ signoff_status: signoffStatus }]);
+      await expect(
+        service.removeAttachment(minutesId, fileId, authUser),
+      ).rejects.toMatchObject({
+        response: { error: { code: 'MINUTES_SIGNOFF_LOCKED' } },
+      });
+      expect(storageService.deleteFile).not.toHaveBeenCalled();
+    },
+  );
   it('should handle storage delete failure gracefully', async () => {
     storageService.deleteFile.mockRejectedValue(new Error('storage down'));
     const result = await service.removeAttachment(minutesId, fileId, authUser);

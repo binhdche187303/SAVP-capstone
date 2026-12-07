@@ -990,6 +990,8 @@ export class MinutesService {
           });
         }
 
+        // Biên bản đang chờ ký / đã ký duyệt: không cho đổi tệp đính kèm / tài liệu liên kết.
+        await this.assertNotSignoffLocked(manager, minutes.meetingId, minutesId);
         if (minutes.status !== MeetingMinutesStatus.DRAFT) {
           throw new ConflictException({
             success: false,
@@ -1146,6 +1148,8 @@ export class MinutesService {
         });
       }
 
+      // Biên bản đang chờ ký / đã ký duyệt: không cho đổi tệp đính kèm / tài liệu liên kết.
+      await this.assertNotSignoffLocked(manager, minutes.meetingId, minutesId);
       if (minutes.status !== MeetingMinutesStatus.DRAFT) {
         throw new ConflictException({
           success: false,
@@ -1981,6 +1985,8 @@ export class MinutesService {
         });
       }
 
+      // Biên bản đang chờ ký / đã ký duyệt: không cho đổi tệp đính kèm / tài liệu liên kết.
+      await this.assertNotSignoffLocked(manager, minutes.meetingId, minutesId);
       if (minutes.status !== MeetingMinutesStatus.DRAFT) {
         throw new ConflictException({
           success: false,

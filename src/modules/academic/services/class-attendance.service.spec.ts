@@ -150,6 +150,44 @@ describe('Class attendance with live data', () => {
       ).rejects.toThrow(/quyền/);
     });
 
+    describe('điểm danh tay chỉ trong ngày hôm nay', () => {
+      const setup = () => {
+        const { service, query } = make(ROLE_PERMS.TEACHER, [{ id: 'rec-1' }]);
+        jest.spyOn(service as any, 'assertClassAccess').mockResolvedValue('class-1');
+        jest.spyOn(service as any, 'getClassStudents').mockResolvedValue([{ id: 's-1', name: 'SV A' }]);
+        const recordEvent = jest.spyOn(service as any, 'recordAttendanceEvent').mockResolvedValue(undefined);
+        const today = (service as any).todayKey() as string;
+        return { service, query, recordEvent, today };
+      };
+      const shift = (key: string, days: number) => {
+        const d = new Date(`${key}T12:00:00`);
+        d.setDate(d.getDate() + days);
+        return (ClassAttendanceService.prototype as any).dateKey.call(null, d) as string;
+      };
+
+      it.each([
+        ['hôm qua (đã hết ngày)', -1],
+        ['ngày mai', 1],
+      ])('%s → khoá, không ghi DB', async (_label, offset) => {
+        const { service, query, recordEvent, today } = setup();
+        await expect(
+          service.updateManual('t-1', { classId: 'class-1', studentId: 's-1', status: 'late', reason: 'x', date: shift(today, offset as number) }),
+        ).rejects.toMatchObject({ response: { code: 'CLASS_ATTENDANCE_DAY_LOCKED' } });
+        expect(query).not.toHaveBeenCalled();
+        expect(recordEvent).not.toHaveBeenCalled();
+      });
+
+      it('ngày hôm nay (hoặc không gửi date) → ghi bình thường', async () => {
+        const { service, query, recordEvent, today } = setup();
+        await service.updateManual('t-1', { classId: 'class-1', studentId: 's-1', status: 'late', reason: 'x', date: today });
+        await service.updateManual('t-1', { classId: 'class-1', studentId: 's-1', status: 'absent', reason: 'x' });
+        expect(query).toHaveBeenCalledTimes(2);
+        expect(query.mock.calls[0][1][2]).toBe(today);
+        expect(query.mock.calls[1][1][2]).toBe(today);
+        expect(recordEvent).toHaveBeenCalledTimes(2);
+      });
+    });
+
     it('xuất CSV cần class.attendance.export', async () => {
       const { service } = make(['class.attendance.manage']);
       await expect(service.exportSemesterCsv('t-1', {})).rejects.toThrow('Bạn không có quyền xuất bảng chuyên cần.');

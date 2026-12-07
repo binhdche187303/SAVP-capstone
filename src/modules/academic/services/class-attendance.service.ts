@@ -799,7 +799,16 @@ export class ClassAttendanceService {
     const student = students.find((item) => item.id === body.studentId);
     if (!student)
       throw new BadRequestException('Sinh viên không thuộc lớp này');
-    const date = body.date ?? this.todayKey();
+    // Chỉ điểm danh thủ công trong ngày hôm nay; hết ngày thì khoá (không sửa quá khứ / tương lai).
+    const today = this.todayKey();
+    const date = body.date?.trim() || today;
+    if (date !== today) {
+      throw new BadRequestException({
+        code: 'CLASS_ATTENDANCE_DAY_LOCKED',
+        message:
+          'Chỉ được điểm danh thủ công trong ngày hôm nay. Điểm danh của ngày khác đã bị khoá.',
+      });
+    }
     const checkIn =
       body.status === 'absent'
         ? null
