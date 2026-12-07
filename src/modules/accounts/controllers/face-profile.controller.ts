@@ -64,6 +64,7 @@ export class FaceProfileController {
         actorId: enrolledBy ?? undefined,
         source: 'admin_upload',
         skipConsent: true,
+        allowReplaceActive: true,
       },
     );
     return {

@@ -247,9 +247,28 @@ describe('BiometricSubmissionService', () => {
     expect(notifySpy).toHaveBeenCalledWith('u1');
   });
 
-  it('đã có bộ active → bộ cũ revoked, mapping kho chân dung hạ về pending', async () => {
+  it('người dùng tự quét khi đã có bộ active → 409 BIOMETRIC_ALREADY_REGISTERED, dọn ảnh, không ghi gì', async () => {
     existing = [{ id: 'old', status: 'active', metadataJson: null }];
-    await service.submitScan('u1', fiveFiles(), POSES, true);
+    await expect(
+      service.submitScan('u1', fiveFiles(), POSES, true),
+    ).rejects.toMatchObject({
+      response: { code: 'BIOMETRIC_ALREADY_REGISTERED' },
+    });
+    expect(updates).toEqual([]);
+    expect(inserts).toEqual([]);
+    expect(cloudinary.deleteImage).toHaveBeenCalledTimes(5);
+    expect(notifySpy).not.toHaveBeenCalled();
+  });
+
+  it('quản trị đăng ký hộ khi đã có bộ active → bộ cũ revoked, mapping kho chân dung hạ về pending', async () => {
+    existing = [{ id: 'old', status: 'active', metadataJson: null }];
+    await service.submitScan('u1', fiveFiles(), POSES, true, {
+      minImages: 1,
+      skipConsent: true,
+      actorId: 'admin-1',
+      source: 'admin_upload',
+      allowReplaceActive: true,
+    });
 
     expect(updates).toEqual([
       expect.objectContaining({
@@ -311,7 +330,13 @@ describe('BiometricSubmissionService', () => {
         matches: [{ faceIdent: 'SV999', score: 0.91 }],
       }),
     });
-    const r = await service.submitScan('u1', fiveFiles(), POSES, true);
+    const r = await service.submitScan('u1', fiveFiles(), POSES, true, {
+      minImages: 1,
+      skipConsent: true,
+      actorId: 'admin-1',
+      source: 'admin_upload',
+      allowReplaceActive: true,
+    });
 
     expect(r.biometricReviewStatus).toBe('approved');
     expect(insertedProfile().status).toBe('active');
