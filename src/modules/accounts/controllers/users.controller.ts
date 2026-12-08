@@ -42,6 +42,7 @@ import type { Request, Response } from 'express';
 
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
+import { ExportRateLimitGuard } from '../../../common/guards/export-rate-limit.guard.js';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
 
 import { UsersService } from '../services/users.service.js';
@@ -95,7 +96,11 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions('accounts.user.create')
   @ApiBearerAuth()
-  @UseInterceptors(FileInterceptor('avatarFile', { limits: { fileSize: UPLOAD_CEILING.avatar } }))
+  @UseInterceptors(
+    FileInterceptor('avatarFile', {
+      limits: { fileSize: UPLOAD_CEILING.avatar },
+    }),
+  )
   @ApiConsumes('multipart/form-data')
   @UsePipes(
     new ValidationPipe({
@@ -173,11 +178,14 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions('accounts.user.import')
   @UseInterceptors(
-    FileFieldsInterceptor([
-      { name: 'file', maxCount: 1 },
-      { name: 'photos', maxCount: MAX_IMPORT_ROWS },
-      { name: 'photosZip', maxCount: 1 },
-    ], { limits: { fileSize: UPLOAD_CEILING.accountImport } }),
+    FileFieldsInterceptor(
+      [
+        { name: 'file', maxCount: 1 },
+        { name: 'photos', maxCount: MAX_IMPORT_ROWS },
+        { name: 'photosZip', maxCount: 1 },
+      ],
+      { limits: { fileSize: UPLOAD_CEILING.accountImport } },
+    ),
   )
   @UsePipes(
     new ValidationPipe({
@@ -291,11 +299,14 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions('account.partner.import')
   @UseInterceptors(
-    FileFieldsInterceptor([
-      { name: 'file', maxCount: 1 },
-      { name: 'photos', maxCount: MAX_PARTNER_IMPORT_ROWS },
-      { name: 'photosZip', maxCount: 1 },
-    ], { limits: { fileSize: UPLOAD_CEILING.accountImport } }),
+    FileFieldsInterceptor(
+      [
+        { name: 'file', maxCount: 1 },
+        { name: 'photos', maxCount: MAX_PARTNER_IMPORT_ROWS },
+        { name: 'photosZip', maxCount: 1 },
+      ],
+      { limits: { fileSize: UPLOAD_CEILING.accountImport } },
+    ),
   )
   @UsePipes(
     new ValidationPipe({
@@ -941,7 +952,7 @@ export class UsersController {
   // nếu không, 'export' sẽ bị pattern ':userId' nuốt (đúng lỗi plan gốc mô tả),
   // Nest sẽ thử parse "export" như 1 UUID và trả 400 thay vì chạy route này.
   @Get('export')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard, ExportRateLimitGuard)
   @RequirePermissions('accounts.user.export')
   @ApiBearerAuth()
   @UsePipes(

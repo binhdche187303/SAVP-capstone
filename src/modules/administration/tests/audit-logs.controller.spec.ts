@@ -12,6 +12,7 @@ import { QueryAuditLogsDto } from '../dto/query-audit-logs.dto.js';
 import { ExportAuditLogsDto } from '../dto/export-audit-logs.dto.js';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
+import { ExportRateLimitGuard } from '../../../common/guards/export-rate-limit.guard.js';
 
 /**
  * Unit tests cho AuditLogsController (T028).
@@ -61,6 +62,8 @@ describe('AuditLogsController', () => {
       ],
     })
       .overrideGuard(JwtAuthGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(ExportRateLimitGuard)
       .useValue({ canActivate: () => true })
       .overrideGuard(PermissionsGuard)
       .useValue({ canActivate: () => true })
@@ -260,6 +263,8 @@ describe('AuditLogsController', () => {
             throw new UnauthorizedException();
           },
         })
+        .overrideGuard(ExportRateLimitGuard)
+        .useValue({ canActivate: () => true })
         .overrideGuard(PermissionsGuard)
         .useValue({ canActivate: () => true })
         .compile();
@@ -286,6 +291,8 @@ describe('AuditLogsController', () => {
         ],
       })
         .overrideGuard(JwtAuthGuard)
+        .useValue({ canActivate: () => true })
+        .overrideGuard(ExportRateLimitGuard)
         .useValue({ canActivate: () => true })
         .overrideGuard(PermissionsGuard)
         .useValue({

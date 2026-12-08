@@ -24,7 +24,9 @@ export const envValidationSchema = Joi.object({
   ),
   // Trang docs Swagger/OpenAPI phơi toàn bộ bề mặt API ra public — bật mặc
   // định cho demo/bảo vệ, có công tắc tắt khi cần (production siết chặt).
-  SWAGGER_ENABLED: Joi.boolean().default(true),
+  SWAGGER_ENABLED: Joi.boolean().default(false),
+  // Số lần xuất dữ liệu nhạy cảm (danh sách người dùng, nhật ký hệ thống) tối đa mỗi giờ cho 1 tài khoản.
+  EXPORT_RATE_LIMIT_PER_HOUR: Joi.number().integer().min(1).default(10),
 
   // ─── B. Database ─────────────────────────────────────────────────────────────
   DB_HOST: Joi.string().required(),

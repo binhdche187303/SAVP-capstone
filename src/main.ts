@@ -41,13 +41,38 @@ async function bootstrap() {
   // Không quảng cáo framework/phiên bản qua header X-Powered-By.
   app.disable('x-powered-by');
 
+  // Header bảo mật cho mọi phản hồi API (không thêm thư viện). CSP chỉ cấm nhúng/plugin/đổi <base>
+  // nên không ảnh hưởng trang HTML tĩnh "Tôi vẫn đến" hay Swagger (nếu bật).
+  app.use(
+    (
+      _req: unknown,
+      res: { setHeader(name: string, value: string): void },
+      next: () => void,
+    ) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader(
+        'Content-Security-Policy',
+        "frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+      );
+      next();
+    },
+  );
+
   useContainer(app.select(AppModule), { fallbackOnErrors: true });
 
   // Avatar lưu local (STORAGE_DRIVER=local) có URL `<STORAGE_PUBLIC_BASE_URL>/avatars/...` nhưng
   // trước đây không route nào serve ⇒ ảnh luôn 404. CHỈ mở thư mục avatars — ảnh sinh trắc vẫn kín.
-  if (app.get(ConfigService).get<string>('STORAGE_DRIVER', 'local') === 'local') {
-    const root = app.get(ConfigService).get<string>('STORAGE_LOCAL_PATH', './uploads');
-    app.useStaticAssets(join(process.cwd(), root, 'avatars'), { prefix: '/uploads/avatars' });
+  if (
+    app.get(ConfigService).get<string>('STORAGE_DRIVER', 'local') === 'local'
+  ) {
+    const root = app
+      .get(ConfigService)
+      .get<string>('STORAGE_LOCAL_PATH', './uploads');
+    app.useStaticAssets(join(process.cwd(), root, 'avatars'), {
+      prefix: '/uploads/avatars',
+    });
   }
   app.setGlobalPrefix('api/v1');
 
@@ -76,13 +101,13 @@ async function bootstrap() {
     credentials: true,
   });
 
-  // Swagger/OpenAPI docs — phơi toàn bộ bề mặt API ra public, gate bằng env
-  // để tắt được khi cần (mặc định bật cho demo/bảo vệ).
-  const swaggerEnabled = configService.get<boolean>('SWAGGER_ENABLED', true);
+  // Swagger/OpenAPI docs phơi toàn bộ bề mặt API ⇒ mặc định TẮT; chỉ bật ở môi trường dev/nội bộ (SWAGGER_ENABLED=true).
+  const swaggerEnabled = configService.get<boolean>('SWAGGER_ENABLED', false);
   if (swaggerEnabled) {
     const document = SwaggerModule.createDocument(app, buildSwaggerConfig());
     SwaggerModule.setup(SWAGGER_DOCS_PATH, app, document, {
-      swaggerOptions: { persistAuthorization: true },
+      // Không lưu token Bearer vào localStorage của trình duyệt.
+      swaggerOptions: { persistAuthorization: false },
     });
   }
 

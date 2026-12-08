@@ -19,7 +19,7 @@ export class AuthConfigService {
   getRefreshTokenTtlSeconds(): number {
     return this.configService.get<number>(
       'AUTH_REFRESH_TOKEN_TTL_SECONDS',
-      60 * 60 * 24 * 30,
+      60 * 60 * 24 * 7,
     );
   }
 

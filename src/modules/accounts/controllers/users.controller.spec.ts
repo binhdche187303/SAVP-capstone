@@ -18,6 +18,7 @@ import { ManageUsersQueryDto } from '../dto/manage-users-query.dto.js';
 import { UpdateUserRolesDto } from '../dto/update-user-roles.dto.js';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
+import { ExportRateLimitGuard } from '../../../common/guards/export-rate-limit.guard.js';
 import { PERMISSIONS_KEY } from '../../auth/decorators/require-permissions.decorator.js';
 
 describe('UsersController', () => {
@@ -84,6 +85,8 @@ describe('UsersController', () => {
       ],
     })
       .overrideGuard(JwtAuthGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(ExportRateLimitGuard)
       .useValue({ canActivate: () => true })
       .overrideGuard(PermissionsGuard)
       .useValue({ canActivate: () => true })
@@ -883,13 +886,13 @@ describe('UsersController', () => {
       expect(res.send).toHaveBeenCalledWith(buffer);
     });
 
-    it('[EX2] Endpoint áp dụng JwtAuthGuard + PermissionsGuard', () => {
+    it('[EX2] Endpoint áp dụng JwtAuthGuard + PermissionsGuard + giới hạn số lần xuất', () => {
       const guards = Reflect.getMetadata(
         GUARDS_METADATA,
         exportUsers,
       ) as unknown[];
 
-      expect(guards).toEqual([JwtAuthGuard, PermissionsGuard]);
+      expect(guards).toEqual([JwtAuthGuard, PermissionsGuard, ExportRateLimitGuard]);
     });
 
     it('[EX3] Yêu cầu permission accounts.user.export', () => {

@@ -19,6 +19,7 @@ import {
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
+import { ExportRateLimitGuard } from '../../../common/guards/export-rate-limit.guard.js';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
 import { AuditLogQueryService } from '../services/audit-log-query.service.js';
 import { AuditLogExportService } from '../services/audit-log-export.service.js';
@@ -142,6 +143,7 @@ export class AuditLogsController {
    * chỉ xuất đúng 5 trường như response list (FR-025) — không JSON chi tiết.
    */
   @Get('export')
+  @UseGuards(ExportRateLimitGuard)
   @HttpCode(HttpStatus.OK)
   @UsePipes(
     new ValidationPipe({
