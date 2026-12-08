@@ -261,11 +261,11 @@ describe('NotificationsService — inbox + BE-07 mark-read', () => {
       });
     });
 
-    it('meta.unread = số chưa đọc (bỏ mức thấp) để chuông hiển thị', async () => {
+    it('meta.unread = số chưa đọc (khớp tab Chưa đọc, gồm cả mức thấp)', async () => {
       queryBuilder.getCount.mockResolvedValue(7);
       const r = await service.listMyNotifications('u1', 1, 20);
       expect(r.meta.unread).toBe(7);
-      expect(conds().join('\n')).toContain("n.priority <> 'low'");
+      expect(conds().join('\n')).not.toContain("n.priority <> 'low'");
     });
 
     it('gom nhóm theo loại + ngày, kèm thông báo mới nhất', async () => {

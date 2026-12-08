@@ -12,6 +12,7 @@ import { ReportCenterService } from './report-center.service.js';
 import { REPORT_FORMATS, type ReportFormat } from './report-file.service.js';
 import { REPORT_DEFINITIONS, isReportType } from './report-definition.registry.js';
 import { ReportTemplateService, type StandardExportOptions } from '../templates/report-template.service.js';
+import { ReportScopeService } from './report-scope.service.js';
 
 export interface ReportCenterExportJobData {
   backgroundJobId: string;
@@ -38,6 +39,7 @@ export class ReportCenterExportService {
     private readonly storage: StorageService,
     private readonly config: ConfigService,
     private readonly templates: ReportTemplateService,
+    private readonly scopes: ReportScopeService,
   ) {}
 
   /** POST /reports/center/:type/exports → 202. Mọi việc dựng file đi qua hàng đợi (ARCH-02). */
@@ -45,6 +47,7 @@ export class ReportCenterExportService {
     const format = String(body['format'] ?? '');
     if (!(REPORT_FORMATS as string[]).includes(format)) throw reportBadRequest('Định dạng xuất không hợp lệ', 'VALIDATION_ERROR');
     const { filters, scope } = await this.center.prepare(type, body, user.userId);
+    if ((body['mode'] ?? 'normal') !== 'normal') await this.scopes.assertStandardAllowed(user.userId);
     // Kiểm mẫu + người ký ngay lúc bấm xuất để báo lỗi tại chỗ, không đợi job chạy rồi mới hỏng.
     const standard = await this.templates.validateStandardExport(type, body, user);
     const mode = standard ? 'standard' : 'normal';
