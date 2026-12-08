@@ -10,7 +10,7 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
-import { JwtQueryOrHeaderAuthGuard } from '../../auth/guards/jwt-query-or-header-auth.guard.js';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator.js';
 import { DeviceEventSnapshotService } from '../services/device-event-snapshot.service.js';
@@ -18,7 +18,7 @@ import { DeviceEventSnapshotService } from '../services/device-event-snapshot.se
 /**
  * IvssDeviceEventSnapshotController (F-F fix) — TÁCH RIÊNG khỏi
  * IvssRoomAccessController để route ảnh snapshot dùng
- * JwtQueryOrHeaderAuthGuard (chấp nhận token qua `?token=` — `<img src>` không gắn
+ * (lịch sử: từng dùng guard nhận `?token=`; nay chỉ JwtAuthGuard + header Bearer —
  * được header Authorization) mà KHÔNG đụng 2 route accessLogAll/accessLog (vẫn
  * JwtAuthGuard gốc, chỉ chấp header — 0 thay đổi, xem git diff
  * ivss-room-access.controller.ts).
@@ -29,7 +29,7 @@ import { DeviceEventSnapshotService } from '../services/device-event-snapshot.se
  */
 @ApiTags('IVSS - Device Event Snapshot')
 @Controller('ivss/device-events')
-@UseGuards(JwtQueryOrHeaderAuthGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 @RequirePermissions('ivss.access_log.read')
 export class IvssDeviceEventSnapshotController {
   constructor(
@@ -39,7 +39,7 @@ export class IvssDeviceEventSnapshotController {
   @Get(':eventId/snapshot')
   @ApiOperation({
     summary:
-      'Lấy ảnh snapshot của 1 sự kiện thiết bị (khuôn mặt/xe) — yêu cầu quyền ivss.access_log.read, chấp nhận token qua query string (?token=) để dùng trực tiếp trong thẻ <img>',
+      'Lấy ảnh snapshot của 1 sự kiện thiết bị (khuôn mặt/xe) — yêu cầu quyền ivss.access_log.read, token qua header Authorization',
   })
   async snapshot(
     @Param('eventId', ParseUUIDPipe) eventId: string,
@@ -53,8 +53,10 @@ export class IvssDeviceEventSnapshotController {
       type === 'plate' ? 'plate' : 'full',
     );
     // Ảnh HGVision: cho trình duyệt cache để mở lại không gọi HGVision lần nữa.
-    if (snapshot.remote)
-      res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader(
+      'Cache-Control',
+      snapshot.remote ? 'private, max-age=3600' : 'private, max-age=300',
+    );
     res.setHeader('Content-Type', snapshot.mimeType);
     res.setHeader(
       'Content-Disposition',

@@ -58,11 +58,9 @@ export class RequestIdentityResolver {
     }
   }
 
-  /** Header `Authorization: Bearer` trước; `?token=` (route ảnh dùng JwtQueryOrHeaderAuthGuard) sau. */
+  /** Chỉ header `Authorization: Bearer` — KHÔNG nhận token qua query string (lộ qua log/Referer/history). */
   private extractToken(request: Request): string | undefined {
     const [type, token] = request.headers.authorization?.split(' ') ?? [];
-    if (type === 'Bearer' && token) return token;
-    const fromQuery = request.query?.['token'];
-    return typeof fromQuery === 'string' && fromQuery ? fromQuery : undefined;
+    return type === 'Bearer' && token ? token : undefined;
   }
 }

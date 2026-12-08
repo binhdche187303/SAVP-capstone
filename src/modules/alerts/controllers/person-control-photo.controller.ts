@@ -10,7 +10,7 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { DataSource } from 'typeorm';
 import type { Response } from 'express';
-import { JwtQueryOrHeaderAuthGuard } from '../../auth/guards/jwt-query-or-header-auth.guard.js';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
 import { StorageService } from '../../storage/storage.service.js';
@@ -19,11 +19,11 @@ import { PersonControlListService } from '../services/person-control-list.servic
 /**
  * PersonControlPhotoController — trả ảnh chân dung của 1 bản ghi danh sách kiểm soát.
  * Tách riêng khỏi PersonControlListController (mirror IvssDeviceEventSnapshotController)
- * để dùng JwtQueryOrHeaderAuthGuard: thẻ `<img src>` chỉ gắn token qua `?token=`.
+ * Chỉ nhận token qua header Authorization (FE tải ảnh bằng fetch + Bearer, KHÔNG `?token=`).
  */
 @ApiTags('Person Control List')
 @Controller('person-control-list')
-@UseGuards(JwtQueryOrHeaderAuthGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 @RequirePermissions('person_control_list.read')
 export class PersonControlPhotoController {
   constructor(
@@ -35,7 +35,7 @@ export class PersonControlPhotoController {
   @Get(':id/photo')
   @ApiOperation({
     summary:
-      'Ảnh chân dung của người trong danh sách kiểm soát (chấp nhận ?token= để dùng trong <img>)',
+      'Ảnh chân dung của người trong danh sách kiểm soát (token qua header Authorization)',
   })
   async photo(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
     const entity = await this.personControlListService.findOne(id);
@@ -58,6 +58,7 @@ export class PersonControlPhotoController {
     }
     const buffer = await this.storageService.downloadFile(media.storage_key);
     res.setHeader('Content-Type', media.mime_type);
+    res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader(
       'Content-Disposition',
       `inline; filename="${media.file_name}"`,

@@ -27,7 +27,6 @@ import { IvssPortraitAdminController } from './controllers/ivss-portrait-admin.c
 import { IvssRoomAccessLogService } from './services/ivss-room-access-log.service.js';
 import { IvssZoneAccessLogService } from './services/ivss-zone-access-log.service.js';
 import { DeviceEventSnapshotService } from './services/device-event-snapshot.service.js';
-import { JwtQueryOrHeaderAuthGuard } from '../auth/guards/jwt-query-or-header-auth.guard.js';
 import { IvssOccupancyIngestService } from './services/ivss-occupancy-ingest.service.js';
 import { IvssPresenceConfigService } from './services/ivss-presence-config.service.js';
 
@@ -67,8 +66,7 @@ import { IvssPresenceConfigService } from './services/ivss-presence-config.servi
     // Zone Access Log (đường B, FIX 2026-08-11): nhật ký ra/vào theo zone khu vực —
     // prefix `ivss/zones`, mirror IvssRoomAccessController, đọc iot_device_events.zone_id.
     IvssZoneAccessController,
-    // F-F fix: TÁCH RIÊNG khỏi IvssRoomAccessController — route ảnh snapshot cần
-    // JwtQueryOrHeaderAuthGuard (fallback ?token=), 2 route access-log KHÔNG đụng.
+    // F-F fix: route ảnh snapshot tách riêng khỏi IvssRoomAccessController.
     IvssDeviceEventSnapshotController,
     // Phương án c, phần 2: force re-sync mapping portrait theo yêu cầu admin.
     IvssPortraitAdminController,
@@ -76,8 +74,6 @@ import { IvssPresenceConfigService } from './services/ivss-presence-config.servi
   providers: [
     ivssBridgeProvider,
     IvssInternalTokenGuard,
-    // F-F fix: guard riêng cho route snapshot (<img src> không gắn được header).
-    JwtQueryOrHeaderAuthGuard,
     // DefaultIvssEventHandler giữ registered (fallback/log), KHÔNG bind token.
     DefaultIvssEventHandler,
     IvssPresenceIngestionService,
