@@ -103,8 +103,9 @@ export class VisitorVerificationService {
     }
     const endpoint = this.config.get<string>('ZALO_ZBS_ENDPOINT', 'https://business.openapi.zalo.me/message/template');
     const expiresMinutes = Math.max(1, Math.ceil(this.config.get<number>('VISITOR_VERIFICATION_TTL_SECONDS', 300) / 60));
-    const response = await fetch(`${endpoint}?access_token=${encodeURIComponent(token)}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+    // Token gửi qua header `access_token` (theo API Zalo ZNS), KHÔNG đặt trên URL (lộ qua log proxy).
+    const response = await fetch(endpoint, {
+      method: 'POST', headers: { 'content-type': 'application/json', access_token: token },
       body: JSON.stringify({ phone: this.toZaloPhone(phone), template_id: templateId, template_data: { otp, expire_minutes: expiresMinutes }, tracking_id: `visitor-${randomUUID()}` }),
     });
     const body = await response.json().catch(() => null) as { error?: number; message?: string } | null;

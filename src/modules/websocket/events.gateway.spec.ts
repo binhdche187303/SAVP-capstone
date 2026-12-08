@@ -10,11 +10,15 @@ import { GuestAttendanceService } from '../guest-access/services/guest-attendanc
 import { MeetingEntity } from '../meetings/entities/meeting.entity';
 import { MeetingParticipantEntity } from '../meetings/entities/meeting-participant.entity';
 import { AuthzReadRepository } from '../auth/repositories/authz-read.repository';
+import { RedisService } from '../redis/redis.service';
 
-function buildSocket(auth: Record<string, unknown> = {}) {
+function buildSocket(
+  auth: Record<string, unknown> = {},
+  query: Record<string, unknown> = {},
+) {
   return {
     id: 'socket-1',
-    handshake: { auth, query: {} },
+    handshake: { auth, query },
     data: {} as { identity?: unknown },
     join: jest.fn(),
     leave: jest.fn(),
@@ -32,6 +36,7 @@ describe('EventsGateway', () => {
   let participantFindOne: jest.Mock;
   let dataSource: { getRepository: jest.Mock };
   let authzRepo: { getEffectiveRolesAndPermissions: jest.Mock };
+  let redisService: { exists: jest.Mock; get: jest.Mock };
 
   beforeEach(async () => {
     jwtService = { verifyAsync: jest.fn() };
@@ -61,6 +66,11 @@ describe('EventsGateway', () => {
         .mockResolvedValue({ roles: [], permissions: ['meeting_request.read'] }),
     };
 
+    redisService = {
+      exists: jest.fn().mockResolvedValue(false),
+      get: jest.fn().mockResolvedValue(null),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EventsGateway,
@@ -75,6 +85,7 @@ describe('EventsGateway', () => {
         { provide: GuestAttendanceService, useValue: guestAttendanceService },
         { provide: DataSource, useValue: dataSource },
         { provide: AuthzReadRepository, useValue: authzRepo },
+        { provide: RedisService, useValue: redisService },
       ],
     }).compile();
 
@@ -140,6 +151,106 @@ describe('EventsGateway', () => {
       const socket = buildSocket({ token: 'garbage' });
       await gateway.handleConnection(socket);
       expect(socket.data.identity).toBeNull();
+    });
+  });
+
+  describe('handleConnection — token hardening', () => {
+    it('ignores a token passed in the handshake query string', async () => {
+      jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1' });
+      const socket = buildSocket({}, { token: 'employee-jwt' });
+      await gateway.handleConnection(socket);
+      expect(socket.data.identity).toBeNull();
+      expect(jwtService.verifyAsync).not.toHaveBeenCalled();
+    });
+
+    it('rejects an employee token whose jti was blacklisted (logged out)', async () => {
+      jwtService.verifyAsync.mockResolvedValueOnce({ sub: 'user-1', jti: 'j1' });
+      jwtService.verifyAsync.mockRejectedValueOnce(new Error('bad guest'));
+      redisService.exists.mockResolvedValue(true);
+      const socket = buildSocket({ token: 'employee-jwt' });
+      await gateway.handleConnection(socket);
+      expect(socket.data.identity).toBeNull();
+      expect(redisService.exists).toHaveBeenCalledWith('blacklist:j1');
+    });
+
+    it('rejects an employee token issued before invalid_after (password changed)', async () => {
+      const now = Date.now();
+      jwtService.verifyAsync.mockResolvedValueOnce({
+        sub: 'user-1',
+        jti: 'j1',
+        iat: Math.floor(now / 1000) - 60,
+      });
+      jwtService.verifyAsync.mockRejectedValueOnce(new Error('bad guest'));
+      redisService.get.mockResolvedValue(String(now));
+      const socket = buildSocket({ token: 'employee-jwt' });
+      await gateway.handleConnection(socket);
+      expect(socket.data.identity).toBeNull();
+    });
+  });
+
+  describe('agenda:present — chỉ chủ trì/tổ chức/thư ký được trình chiếu', () => {
+    const MEETING = '11111111-1111-1111-1111-111111111111';
+    const AGENDA = '22222222-2222-2222-2222-222222222222';
+    const FILE = '33333333-3333-3333-3333-333333333333';
+    let emit: jest.Mock;
+
+    beforeEach(() => {
+      emit = jest.fn();
+      (gateway as any).server = { to: jest.fn(() => ({ emit })) };
+    });
+
+    it('từ chối socket ẩn danh', async () => {
+      const socket = buildSocket({});
+      socket.data.identity = null;
+      const res = await gateway.handleAgendaPresent(socket, {
+        meetingId: MEETING,
+        agendaId: AGENDA,
+        fileId: FILE,
+      });
+      expect(res).toEqual({ ok: false });
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('từ chối người tham dự thường', async () => {
+      meetingFindOne.mockResolvedValue({
+        id: MEETING,
+        hostId: 'host',
+        organizerId: 'org',
+        secretaryId: null,
+        deletedAt: null,
+      });
+      const socket = buildSocket({});
+      socket.data.identity = { type: 'employee', userId: 'someone-else' };
+      const res = await gateway.handleAgendaPresent(socket, {
+        meetingId: MEETING,
+        agendaId: AGENDA,
+        fileId: FILE,
+      });
+      expect(res).toEqual({ ok: false });
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('cho phép chủ trì phát lệnh trình chiếu và dừng', async () => {
+      meetingFindOne.mockResolvedValue({
+        id: MEETING,
+        hostId: 'host',
+        organizerId: 'org',
+        secretaryId: null,
+        deletedAt: null,
+      });
+      const socket = buildSocket({});
+      socket.data.identity = { type: 'employee', userId: 'host' };
+      await expect(
+        gateway.handleAgendaPresent(socket, {
+          meetingId: MEETING,
+          agendaId: AGENDA,
+          fileId: FILE,
+        }),
+      ).resolves.toEqual({ ok: true });
+      await expect(
+        gateway.handleAgendaPresentStop(socket, { meetingId: MEETING }),
+      ).resolves.toEqual({ ok: true });
+      expect(emit).toHaveBeenCalledTimes(2);
     });
   });
 

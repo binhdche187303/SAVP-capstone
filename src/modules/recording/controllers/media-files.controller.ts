@@ -23,6 +23,24 @@ import { VisibilityDto } from '../dto/visibility.dto.js';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
+import { createHash } from 'crypto';
+
+function currentUserId(req: Request): string {
+  const user = (req as any).user;
+  return user?.userId || user?.sub || user?.id || '';
+}
+
+/** Chỉ các định dạng này được trình duyệt hiển thị inline; còn lại (kể cả SVG/HTML) ép tải về. */
+const INLINE_SAFE_MIME =
+  /^(application\/pdf|image\/(png|jpe?g|gif|webp|bmp)|video\/[\w.+-]+|audio\/[\w.+-]+)$/i;
+
+function contentDisposition(
+  kind: 'inline' | 'attachment',
+  fileName: string,
+): string {
+  const ascii = fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
+}
 
 @Controller()
 export class MediaFilesController {
@@ -40,8 +58,13 @@ export class MediaFilesController {
   async list(
     @Param('meetingId', ParseUUIDPipe) meetingId: string,
     @Query() query: ListMediaQueryDto,
+    @Req() req: Request,
   ) {
-    const { items, meta } = await this.mediaFilesService.list(meetingId, query);
+    const { items, meta } = await this.mediaFilesService.list(
+      meetingId,
+      query,
+      currentUserId(req),
+    );
     return {
       success: true,
       message: 'Media files retrieved',
@@ -55,8 +78,11 @@ export class MediaFilesController {
   @HttpCode(200)
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions('recording.files.read')
-  async detail(@Param('fileId', ParseUUIDPipe) fileId: string) {
-    const data = await this.mediaFilesService.detail(fileId);
+  async detail(
+    @Param('fileId', ParseUUIDPipe) fileId: string,
+    @Req() req: Request,
+  ) {
+    const data = await this.mediaFilesService.detail(fileId, currentUserId(req));
     return {
       success: true,
       message: 'Media file retrieved',
@@ -73,7 +99,10 @@ export class MediaFilesController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    const m = await this.mediaFilesService.resolvePlayback(fileId);
+    const m = await this.mediaFilesService.resolvePlayback(
+      fileId,
+      currentUserId(req),
+    );
     res.setHeader('Content-Type', m.mimeType);
     await this.streamWithRangeSupport(req, res, m);
   }
@@ -207,8 +236,25 @@ export class MediaFilesController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
+    // Token nằm trên URL: không cho cache/proxy lưu, không gửi Referer kèm URL này đi nơi khác.
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     const result = this.storageService.verifySignedDownloadToken(token);
-    if (!result || result.mediaFileId !== fileId) {
+    // Link dùng 1 lần theo client: lần đầu (trước hạn) nhận nonce cho IP này; sau đó chỉ
+    // đúng IP đó được dùng tiếp (Range/tua media). URL lộ qua log/lịch sử ⇒ vô dụng.
+    const clientKey = createHash('sha256')
+      .update(String(req.ip ?? ''))
+      .digest('hex');
+    if (
+      !result ||
+      result.mediaFileId !== fileId ||
+      !(await this.mediaFilesService.claimSignedDownload(
+        result.nonce,
+        result.expiresAtMs,
+        clientKey,
+      ))
+    ) {
       res.status(403).json({
         success: false,
         message: 'Forbidden',
@@ -234,17 +280,15 @@ export class MediaFilesController {
     // ép trình duyệt tải file nên iframe/img luôn trống — chỉ những định dạng
     // FE tự render inline mới bỏ "attachment"; các định dạng khác (docx/pptx/...)
     // vẫn ép tải để không đổi hành vi nút "Tải xuống" hiện có.
-    const isInlineViewable =
-      m.mimeType === 'application/pdf' ||
-      m.mimeType.startsWith('image/') ||
-      m.mimeType.startsWith('video/') ||
-      m.mimeType.startsWith('audio/');
+    // SVG/HTML... phục vụ inline cùng origin với web ⇒ chạy script (Stored XSS) — chỉ inline
+    // các định dạng an toàn, còn lại ép tải về.
+    const isInlineViewable = INLINE_SAFE_MIME.test(m.mimeType);
     res.setHeader(
       'Content-Disposition',
-      (isInlineViewable ? 'inline' : 'attachment') +
-        '; filename="' +
-        filename +
-        '"',
+      contentDisposition(
+        isInlineViewable ? 'inline' : 'attachment',
+        filename || 'file',
+      ),
     );
     await this.streamWithRangeSupport(req, res, m);
   }

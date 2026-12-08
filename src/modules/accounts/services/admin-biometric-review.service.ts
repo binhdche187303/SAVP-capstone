@@ -530,7 +530,7 @@ export class AdminBiometricReviewService {
     );
     const ttl = this.configService.get<number>(
       'MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS',
-      600,
+      120,
     );
 
     let signed: { token: string; expiresAt: string };

@@ -370,7 +370,7 @@ export class ReportTemplateService implements OnApplicationBootstrap {
   }
 
   private assetUrl(mediaFileId: string): string {
-    const ttl = this.config.get<number>('MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS', 600);
+    const ttl = this.config.get<number>('MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS', 120);
     const base = this.config.get<string>('API_PUBLIC_BASE_URL', 'http://localhost:3000').replace(/\/$/, '');
     const { token } = this.storage.generateSignedDownloadToken(mediaFileId, ttl);
     return `${base}/api/v1/media-files/${mediaFileId}/secure-download?token=${token}`;

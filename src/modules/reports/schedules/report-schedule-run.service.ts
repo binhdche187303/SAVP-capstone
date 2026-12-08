@@ -113,7 +113,7 @@ export class ReportScheduleRunService {
       [run.output_file_ids ?? [], `%.${format}`],
     );
     if (!files[0]) throw reportConflict('Lần chạy này không có file ở định dạng đã chọn', 'RUN_FORMAT_MISSING');
-    const ttl = this.config.get<number>('MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS', 600);
+    const ttl = this.config.get<number>('MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS', 120);
     const base = this.config.get<string>('API_PUBLIC_BASE_URL', 'http://localhost:3000').replace(/\/$/, '');
     const { token } = this.storage.generateSignedDownloadToken(files[0].id, ttl);
     return { fileName: files[0].file_name, format, downloadUrl: `${base}/api/v1/media-files/${files[0].id}/secure-download?token=${token}` };

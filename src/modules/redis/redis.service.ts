@@ -75,6 +75,19 @@ export class RedisService {
   }
 
   /**
+   * Set giá trị với TTL CHỈ KHI key chưa tồn tại (SET NX EX) — nguyên tử.
+   * Trả về true nếu set được (người đầu tiên), false nếu key đã có.
+   */
+  async setNxWithTtl(
+    key: string,
+    value: string,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    const result = await this.client.set(key, value, 'EX', ttlSeconds, 'NX');
+    return result === 'OK';
+  }
+
+  /**
    * Set JSON object với TTL (giây).
    */
   async setJsonWithTtl<T>(

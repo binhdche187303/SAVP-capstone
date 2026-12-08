@@ -113,7 +113,7 @@ export class ReportCenterExportService {
     const job = rows[0];
     if (!job) throw reportNotFound('Không tìm thấy yêu cầu xuất', 'EXPORT_NOT_FOUND');
     if (job.status !== 'completed' || !job.output_file_id) throw reportConflict('File chưa sẵn sàng để tải', 'EXPORT_NOT_READY');
-    const ttl = this.config.get<number>('MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS', 600);
+    const ttl = this.config.get<number>('MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS', 120);
     const base = this.config.get<string>('API_PUBLIC_BASE_URL', 'http://localhost:3000').replace(/\/$/, '');
     const { token } = this.storage.generateSignedDownloadToken(job.output_file_id, ttl);
     return { fileName: job.file_name, downloadUrl: `${base}/api/v1/media-files/${job.output_file_id}/secure-download?token=${token}` };

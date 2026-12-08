@@ -37,6 +37,9 @@ async function bootstrap() {
   app.use(json({ limit: BODY_LIMIT }));
   app.use(urlencoded({ limit: BODY_LIMIT, extended: true }));
 
+  // Không quảng cáo framework/phiên bản qua header X-Powered-By.
+  app.disable('x-powered-by');
+
   useContainer(app.select(AppModule), { fallbackOnErrors: true });
 
   // Avatar lưu local (STORAGE_DRIVER=local) có URL `<STORAGE_PUBLIC_BASE_URL>/avatars/...` nhưng

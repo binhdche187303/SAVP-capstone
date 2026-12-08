@@ -3,12 +3,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import * as path from 'path';
 import * as fs from 'fs';
 import { MediaFilesService } from './media-files.service.js';
 import { MediaFileEntity } from '../entities/media-file.entity.js';
 import { StorageService } from '../../storage/storage.service.js';
+import { RedisService } from '../../redis/redis.service.js';
 
 jest.mock('fs');
 const fsMock = fs as jest.Mocked<typeof fs>;
@@ -45,6 +46,8 @@ describe('MediaFilesService (REC-006)', () => {
   });
 
   let storageServiceMock: any;
+  let dbQuery: jest.Mock;
+  let redisMock: { setNxWithTtl: jest.Mock; get: jest.Mock };
 
   beforeEach(async () => {
     qbMock = {
@@ -73,6 +76,12 @@ describe('MediaFilesService (REC-006)', () => {
       getObjectSize: jest.fn().mockResolvedValue(2048),
     };
 
+    dbQuery = jest.fn().mockResolvedValue([{ role_code: 'SYSTEM_ADMIN' }]);
+    redisMock = {
+      setNxWithTtl: jest.fn().mockResolvedValue(true),
+      get: jest.fn().mockResolvedValue(null),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MediaFilesService,
@@ -91,13 +100,10 @@ describe('MediaFilesService (REC-006)', () => {
         {
           provide: DataSource,
           useValue: {
-            manager: {
-              query: jest
-                .fn()
-                .mockResolvedValue([{ role_code: 'SYSTEM_ADMIN' }]),
-            },
+            manager: { query: dbQuery },
           },
         },
+        { provide: RedisService, useValue: redisMock },
       ],
     }).compile();
     service = module.get(MediaFilesService);
@@ -105,13 +111,113 @@ describe('MediaFilesService (REC-006)', () => {
 
   afterEach(() => jest.clearAllMocks());
 
+  // ─── QUYỀN ĐỌC (chống IDOR) ───
+  describe('assertCanReadMediaFile', () => {
+    const asUser = (rows: unknown[][]) => {
+      dbQuery.mockReset();
+      rows.forEach((r) => dbQuery.mockResolvedValueOnce(r));
+      dbQuery.mockResolvedValue([]);
+    };
+
+    it('từ chối nhân viên KHÔNG thuộc cuộc họp xem file của cuộc họp đó', async () => {
+      repoMock.findOne.mockResolvedValue(baseRow({ meetingId: 'm1' }));
+      asUser([[{ role_code: 'EMPLOYEE', permission_code: 'recording.files.read' }], []]);
+      await expect(service.detail('f1', 'u-other')).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('cho phép người tham dự cuộc họp', async () => {
+      repoMock.findOne.mockResolvedValue(baseRow({ meetingId: 'm1' }));
+      asUser([[{ role_code: 'EMPLOYEE', permission_code: null }], [{ '?column?': 1 }]]);
+      await expect(service.detail('f1', 'u-member')).resolves.toMatchObject({
+        id: 'f1',
+      });
+    });
+
+    it('từ chối file ảnh sinh trắc (face_profile) của người khác', async () => {
+      repoMock.findOne.mockResolvedValue(
+        baseRow({
+          meetingId: null,
+          relatedEntityType: 'face_profile',
+          uploadedBy: 'owner',
+        }),
+      );
+      asUser([[{ role_code: 'EMPLOYEE', permission_code: null }], []]);
+      await expect(service.detail('f1', 'u-other')).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('cho phép người yêu cầu xuất báo cáo tải file của chính mình', async () => {
+      repoMock.findOne.mockResolvedValue(
+        baseRow({ meetingId: null, relatedEntityType: 'report_center' }),
+      );
+      asUser([[{ role_code: 'MANAGER', permission_code: null }], [{ '?column?': 1 }]]);
+      await expect(service.detail('f1', 'u-req')).resolves.toMatchObject({
+        id: 'f1',
+      });
+    });
+
+    it('list: từ chối người không thuộc cuộc họp', async () => {
+      asUser([[{ role_code: 'EMPLOYEE', permission_code: null }], []]);
+      await expect(service.list('m1', {}, 'u-other')).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(qbMock.getManyAndCount).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── LINK KÝ DÙNG 1 LẦN THEO CLIENT ───
+  describe('claimSignedDownload', () => {
+    it('lần dùng đầu trước hạn → nhận nonce cho client', async () => {
+      await expect(
+        service.claimSignedDownload('n1', Date.now() + 60_000, 'client-a'),
+      ).resolves.toBe(true);
+      expect(redisMock.setNxWithTtl).toHaveBeenCalledWith(
+        'media-dl:claim:n1',
+        'client-a',
+        expect.any(Number),
+      );
+    });
+
+    it('client khác dùng lại link đã được nhận → từ chối', async () => {
+      redisMock.setNxWithTtl.mockResolvedValue(false);
+      redisMock.get.mockResolvedValue('client-a');
+      await expect(
+        service.claimSignedDownload('n1', Date.now() + 60_000, 'client-b'),
+      ).resolves.toBe(false);
+    });
+
+    it('đúng client đó được dùng tiếp (Range/tua) kể cả sau hạn', async () => {
+      redisMock.get.mockResolvedValue('client-a');
+      await expect(
+        service.claimSignedDownload('n1', Date.now() - 1, 'client-a'),
+      ).resolves.toBe(true);
+      expect(redisMock.setNxWithTtl).not.toHaveBeenCalled();
+    });
+
+    it('hết hạn mà chưa ai nhận → từ chối', async () => {
+      await expect(
+        service.claimSignedDownload('n1', Date.now() - 1, 'client-a'),
+      ).resolves.toBe(false);
+    });
+
+    it('Redis lỗi → từ chối (fail-closed)', async () => {
+      redisMock.setNxWithTtl.mockRejectedValue(new Error('down'));
+      await expect(
+        service.claimSignedDownload('n1', Date.now() + 60_000, 'client-a'),
+      ).resolves.toBe(false);
+    });
+  });
+
   // ─── LIST ───
   it('list: filter deleted (WHERE) + paginate + meta', async () => {
     qbMock.getManyAndCount.mockResolvedValue([
       [baseRow(), baseRow({ id: 'f2' })],
       5,
     ]);
-    const r = await service.list('m1', { page: 2, limit: 2 });
+    const r = await service.list('m1', { page: 2, limit: 2 }, 'u1');
     expect(qbMock.where).toHaveBeenCalledWith('m.meetingId = :meetingId', {
       meetingId: 'm1',
     });
@@ -134,13 +240,13 @@ describe('MediaFilesService (REC-006)', () => {
       [baseRow({ channelUserId: 'user-a' })],
       1,
     ]);
-    const r = await service.list('m1', {});
+    const r = await service.list('m1', {}, 'u1');
     expect(r.items[0].channelUserId).toBe('user-a');
   });
 
   it('list: fileType csv → IN', async () => {
     qbMock.getManyAndCount.mockResolvedValue([[], 0]);
-    await service.list('m1', { fileType: 'video, audio' });
+    await service.list('m1', { fileType: 'video, audio' }, 'u1');
     expect(qbMock.andWhere).toHaveBeenCalledWith('m.fileType IN (:...types)', {
       types: ['video', 'audio'],
     });
@@ -148,7 +254,7 @@ describe('MediaFilesService (REC-006)', () => {
 
   it('list: default page/limit + clamp limit ≤100', async () => {
     qbMock.getManyAndCount.mockResolvedValue([[], 0]);
-    const r = await service.list('m1', { limit: 999 });
+    const r = await service.list('m1', { limit: 999 }, 'u1');
     expect(qbMock.take).toHaveBeenCalledWith(100);
     expect(r.meta.page).toBe(1);
   });
@@ -156,7 +262,7 @@ describe('MediaFilesService (REC-006)', () => {
   // ─── DETAIL ───
   it('detail: full + metadataJson.probe', async () => {
     repoMock.findOne.mockResolvedValue(baseRow());
-    const r = await service.detail('f1');
+    const r = await service.detail('f1', 'u1');
     expect(r.checksum).toBe('sha-x');
     expect(r.recordingSessionId).toBe('sess-1');
     expect((r.metadataJson as any).probe.source).toBe('ffprobe');
@@ -164,12 +270,12 @@ describe('MediaFilesService (REC-006)', () => {
 
   it('detail: 404 nếu thiếu/đã xóa', async () => {
     repoMock.findOne.mockResolvedValue(null);
-    await expect(service.detail('f1')).rejects.toThrow(NotFoundException);
+    await expect(service.detail('f1', 'u1')).rejects.toThrow(NotFoundException);
   });
 
   it('detail: local storage → downloadUrl chứa signed token (UC-140)', async () => {
     repoMock.findOne.mockResolvedValue(baseRow({ storageProvider: 'local' }));
-    const r = await service.detail('f1');
+    const r = await service.detail('f1', 'u1');
     expect(storageServiceMock.generateSignedDownloadToken).toHaveBeenCalledWith(
       'f1',
       600,
@@ -184,7 +290,7 @@ describe('MediaFilesService (REC-006)', () => {
         fileUrl: 'https://cdn/x.pdf',
       }),
     );
-    const r = await service.detail('f1');
+    const r = await service.detail('f1', 'u1');
     expect(r.downloadUrl).toBe('https://cdn/x.pdf');
     expect(
       storageServiceMock.generateSignedDownloadToken,
@@ -196,7 +302,7 @@ describe('MediaFilesService (REC-006)', () => {
       throw new Error('boom');
     });
     repoMock.findOne.mockResolvedValue(baseRow({ storageProvider: 'local' }));
-    const r = await service.detail('f1');
+    const r = await service.detail('f1', 'u1');
     expect(r.downloadUrl).toBeNull();
   });
 

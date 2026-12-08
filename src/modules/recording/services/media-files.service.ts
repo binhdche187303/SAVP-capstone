@@ -16,6 +16,28 @@ import {
 import { ListMediaQueryDto } from '../dto/list-media-query.dto.js';
 import { VisibilityDto } from '../dto/visibility.dto.js';
 import { StorageService } from '../../storage/storage.service.js';
+import { RedisService } from '../../redis/redis.service.js';
+
+/** Vai trò xem được MỌI file media (quản trị). */
+const MEDIA_READ_ALL_ROLES = ['BUSINESS_ADMIN', 'SYSTEM_ADMIN'];
+/** Quyền xem mọi cuộc họp ⇒ xem được file gắn với cuộc họp. */
+const MEETING_READ_ALL_PERMISSION = 'meeting.read.all';
+/**
+ * File KHÔNG gắn cuộc họp nhưng vốn dùng chung giữa người tạo và người duyệt/xử lý
+ * (đính kèm yêu cầu đặt phòng, thiết bị, phòng...) — giữ hành vi cũ (chỉ cần quyền
+ * recording.files.read). Mọi loại khác (ảnh sinh trắc, ảnh camera/sự kiện an ninh,
+ * file báo cáo xuất...) chỉ người tải lên/người yêu cầu xuất hoặc quản trị mới đọc được.
+ */
+const SHARED_NON_MEETING_TYPES = new Set([
+  'meeting_request',
+  'equipment',
+  'room',
+  'room_booking',
+  'no_show_case',
+  'notification',
+]);
+/** Sau lần dùng đầu, link ký chỉ còn hiệu lực cho đúng client đó trong cửa sổ này (để tua video/audio). */
+const SIGNED_DOWNLOAD_STREAM_WINDOW_SECONDS = 30 * 60;
 
 /**
  * Kết quả resolve 1 media file để stream. `local` = đọc từ đĩa, `remote` = đọc từ
@@ -65,16 +87,19 @@ export class MediaFilesService {
     private readonly configService: ConfigService,
     private readonly storageService: StorageService,
     private readonly dataSource: DataSource,
+    private readonly redisService: RedisService,
   ) {}
 
   /** UC-120: list theo meeting, phân trang, ẩn deleted. */
   async list(
     meetingId: string,
     query: ListMediaQueryDto,
+    userId: string,
   ): Promise<{
     items: MediaSummary[];
     meta: { page: number; limit: number; total: number; totalPages: number };
   }> {
+    await this.assertCanReadMeetingMedia(meetingId, userId);
     const page = query.page ?? 1;
     const limit = Math.min(query.limit ?? 20, 100);
 
@@ -105,8 +130,12 @@ export class MediaFilesService {
   }
 
   /** UC-121/UC-140: chi tiết đầy đủ (gồm metadataJson.probe + Signed URL khi cần). */
-  async detail(fileId: string): Promise<Record<string, unknown>> {
+  async detail(
+    fileId: string,
+    userId: string,
+  ): Promise<Record<string, unknown>> {
     const m = await this.loadActive(fileId);
+    await this.assertCanReadMediaFile(m, userId);
     return {
       id: m.id,
       fileCode: m.fileCode,
@@ -146,7 +175,7 @@ export class MediaFilesService {
         .replace(/\/$/, '');
       const ttl = this.configService.get<number>(
         'MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS',
-        600,
+        120,
       );
       const signed = this.storageService.generateSignedDownloadToken(m.id, ttl);
       return `${baseUrl}/api/v1/media-files/${m.id}/secure-download?token=${signed.token}`;
@@ -170,8 +199,13 @@ export class MediaFilesService {
    * STORAGE_DRIVER=s3 thì MỌI file upload đều 404 (kể cả file tồn tại thật trong bucket) —
    * kéo theo cả secure-download vì nó gọi lại hàm này.
    */
-  async resolvePlayback(fileId: string): Promise<ResolvedMedia> {
+  async resolvePlayback(
+    fileId: string,
+    userId?: string,
+  ): Promise<ResolvedMedia> {
     const m = await this.loadActive(fileId);
+    // userId bỏ trống CHỈ khi gọi từ resolveSecureDownload (đã xác thực bằng link ký).
+    if (userId !== undefined) await this.assertCanReadMediaFile(m, userId);
     if (!m.storageKey) {
       throw this.notFound();
     }
@@ -305,6 +339,151 @@ export class MediaFilesService {
     // soft_delete
     await this.repo.softDelete(fileId);
     return { fileId, isActive: m.isActive, updatedAt };
+  }
+
+  /**
+   * Quyền ĐỌC 1 file media (chi tiết / link tải / phát lại). Trước đây chỉ cần quyền chung
+   * recording.files.read (mọi EMPLOYEE đều có) ⇒ biết UUID là tải được file của người khác
+   * (ghi âm cuộc họp khác, ảnh sinh trắc, file báo cáo...). Nay:
+   *  - người tải lên / chủ kênh ghi âm, hoặc quản trị (BUSINESS_ADMIN/SYSTEM_ADMIN): luôn được;
+   *  - file gắn cuộc họp: người tổ chức / chủ trì / thư ký / người tham dự, hoặc có meeting.read.all;
+   *  - file báo cáo xuất: người đã yêu cầu xuất (background_jobs.requested_by);
+   *  - loại dùng chung (SHARED_NON_MEETING_TYPES): giữ hành vi cũ;
+   *  - còn lại: từ chối.
+   */
+  async assertCanReadMediaFile(
+    m: MediaFileEntity,
+    userId: string,
+  ): Promise<void> {
+    if (!userId) throw this.readDenied();
+    if (m.uploadedBy === userId || m.channelUserId === userId) return;
+
+    const authz = await this.loadReadAuthz(userId);
+    if (authz.isAdmin) return;
+
+    if (m.meetingId) {
+      if (
+        authz.meetingReadAll ||
+        (await this.isMeetingMember(m.meetingId, userId))
+      ) {
+        return;
+      }
+      throw this.readDenied();
+    }
+
+    const jobRows: unknown[] = await this.dataSource.manager.query(
+      `SELECT 1 FROM background_jobs
+        WHERE requested_by = $2
+          AND (output_file_id = $1 OR id::text = $3)
+        LIMIT 1`,
+      [m.id, userId, m.relatedEntityId ?? ''],
+    );
+    if (jobRows.length > 0) return;
+
+    if (m.relatedEntityType && SHARED_NON_MEETING_TYPES.has(m.relatedEntityType)) {
+      return;
+    }
+    throw this.readDenied();
+  }
+
+  /** Danh sách file của 1 cuộc họp: chỉ thành viên cuộc họp hoặc người xem được mọi cuộc họp. */
+  private async assertCanReadMeetingMedia(
+    meetingId: string,
+    userId: string,
+  ): Promise<void> {
+    if (!userId) throw this.readDenied();
+    const authz = await this.loadReadAuthz(userId);
+    if (authz.isAdmin || authz.meetingReadAll) return;
+    if (await this.isMeetingMember(meetingId, userId)) return;
+    throw this.readDenied();
+  }
+
+  private async loadReadAuthz(
+    userId: string,
+  ): Promise<{ isAdmin: boolean; meetingReadAll: boolean }> {
+    const rows: Array<{ role_code: string | null; permission_code: string | null }> =
+      await this.dataSource.manager.query(
+        `SELECT DISTINCT r.role_code, p.permission_code
+           FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+           LEFT JOIN role_permissions rp ON rp.role_id = r.id
+           LEFT JOIN permissions p ON p.id = rp.permission_id AND p.is_active = true
+          WHERE ur.user_id = $1
+            AND ur.is_active = true
+            AND (ur.expired_at IS NULL OR ur.expired_at > now())
+            AND r.is_active = true`,
+        [userId],
+      );
+    return {
+      isAdmin: rows.some(
+        (r) => !!r.role_code && MEDIA_READ_ALL_ROLES.includes(r.role_code),
+      ),
+      meetingReadAll: rows.some(
+        (r) => r.permission_code === MEETING_READ_ALL_PERMISSION,
+      ),
+    };
+  }
+
+  private async isMeetingMember(
+    meetingId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const rows: unknown[] = await this.dataSource.manager.query(
+      `SELECT 1
+         FROM meetings mt
+        WHERE mt.id = $1
+          AND mt.deleted_at IS NULL
+          AND (
+            mt.organizer_id = $2::uuid
+            OR mt.host_id = $2::uuid
+            OR mt.secretary_id = $2::uuid
+            OR EXISTS (
+              SELECT 1 FROM meeting_participants mp
+               WHERE mp.meeting_id = mt.id AND mp.user_id = $2::uuid
+            )
+          )
+        LIMIT 1`,
+      [meetingId, userId],
+    );
+    return rows.length > 0;
+  }
+
+  private readDenied(): ForbiddenException {
+    return new ForbiddenException({
+      code: 'PERMISSION_DENIED',
+      message: 'Bạn không có quyền xem file này.',
+    });
+  }
+
+  /**
+   * Link ký (secure-download) dùng 1 lần theo client: lần dùng ĐẦU (phải trước khi token hết
+   * hạn) "nhận" nonce cho client đó; các request sau (tua video/audio, Range) chỉ được chấp
+   * nhận từ đúng client này trong cửa sổ ngắn. Ai nhặt được URL từ log/lịch sử sau đó đều bị từ chối.
+   * Redis lỗi ⇒ từ chối (fail-closed).
+   */
+  async claimSignedDownload(
+    nonce: string,
+    expiresAtMs: number,
+    clientKey: string,
+  ): Promise<boolean> {
+    const key = `media-dl:claim:${nonce}`;
+    try {
+      if (Date.now() <= expiresAtMs) {
+        const claimed = await this.redisService.setNxWithTtl(
+          key,
+          clientKey,
+          SIGNED_DOWNLOAD_STREAM_WINDOW_SECONDS,
+        );
+        if (claimed) return true;
+      }
+      const owner = await this.redisService.get(key);
+      return owner !== null && owner === clientKey;
+    } catch (err) {
+      this.logger.warn(
+        `Không kiểm tra được link ký tải file: ${err instanceof Error ? err.message : err}`,
+      );
+      return false;
+    }
   }
 
   private async assertCanManageMediaFile(

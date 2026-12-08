@@ -22,6 +22,7 @@ import { GuestJwtPayload } from '../guest-access/types/guest-jwt-payload.type.js
 import { MeetingParticipantEntity } from '../meetings/entities/meeting-participant.entity.js';
 import { MeetingEntity } from '../meetings/entities/meeting.entity.js';
 import { AuthzReadRepository } from '../auth/repositories/authz-read.repository.js';
+import { RedisService } from '../redis/redis.service.js';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -89,6 +90,7 @@ export class EventsGateway
     private readonly guestAttendanceService: GuestAttendanceService,
     private readonly dataSource: DataSource,
     private readonly authzReadRepository: AuthzReadRepository,
+    private readonly redisService: RedisService,
   ) {}
 
   afterInit(server: Server): void {
@@ -136,11 +138,15 @@ export class EventsGateway
     if (!token) return null;
 
     try {
-      const payload = await this.jwtService.verifyAsync<{ sub: string }>(
-        token,
-        { secret: this.authConfigService.getAccessTokenSecret() },
-      );
+      const payload = await this.jwtService.verifyAsync<{
+        sub: string;
+        jti?: string;
+        iat?: number;
+      }>(token, { secret: this.authConfigService.getAccessTokenSecret() });
       if (payload?.sub) {
+        // Cùng quy tắc thu hồi với JwtAuthGuard: token đã đăng xuất (blacklist jti) hoặc
+        // cấp trước mốc đổi mật khẩu/khoá tài khoản (invalid_after) không được dùng cho WS.
+        if (await this.isEmployeeTokenRevoked(payload)) return null;
         return { type: 'employee', userId: payload.sub };
       }
     } catch {
@@ -176,11 +182,38 @@ export class EventsGateway
     if (typeof authToken === 'string' && authToken.length > 0) {
       return authToken;
     }
-    const queryToken: unknown = client.handshake.query?.['token'];
-    if (typeof queryToken === 'string' && queryToken.length > 0) {
-      return queryToken;
-    }
+    // KHÔNG nhận token qua query string (?token=) — URL lọt vào log proxy/máy chủ.
+    // FE luôn gửi qua `auth` của handshake (socket.io-client `auth: cb => cb({ token })`).
     return undefined;
+  }
+
+  private async isEmployeeTokenRevoked(payload: {
+    sub: string;
+    jti?: string;
+    iat?: number;
+  }): Promise<boolean> {
+    try {
+      if (payload.jti && (await this.redisService.exists(`blacklist:${payload.jti}`))) {
+        return true;
+      }
+      const invalidAfter = await this.redisService.get(
+        `auth:user:${payload.sub}:invalid_after`,
+      );
+      if (
+        invalidAfter !== null &&
+        typeof payload.iat === 'number' &&
+        payload.iat * 1000 < parseInt(invalidAfter, 10)
+      ) {
+        return true;
+      }
+      return false;
+    } catch (error) {
+      // Fail-closed như JwtAuthGuard: không đọc được trạng thái thu hồi thì không cấp danh tính.
+      this.logger.warn(
+        `[WS] Không kiểm tra được thu hồi token: ${(error as Error).message}`,
+      );
+      return true;
+    }
   }
 
   /**
@@ -432,7 +465,8 @@ export class EventsGateway
    * trách nhiệm chỉ hiện nút "Trình chiếu" cho host.
    */
   @SubscribeMessage('agenda:present')
-  handleAgendaPresent(
+  async handleAgendaPresent(
+    @ConnectedSocket() client: Socket,
     @MessageBody()
     body: {
       meetingId?: string;
@@ -441,7 +475,7 @@ export class EventsGateway
       fileName?: string;
       presentedBy?: string;
     },
-  ): { ok: boolean } {
+  ): Promise<{ ok: boolean }> {
     const { meetingId, agendaId, fileId } = body ?? {};
     if (
       typeof meetingId !== 'string' ||
@@ -451,6 +485,9 @@ export class EventsGateway
       typeof fileId !== 'string' ||
       !UUID_RE.test(fileId)
     ) {
+      return { ok: false };
+    }
+    if (!(await this.canPresent(client, meetingId))) {
       return { ok: false };
     }
     const room = MEETING_ROOM(meetingId);
@@ -471,15 +508,50 @@ export class EventsGateway
    * mọi client gỡ banner "đang trình chiếu" đang hiện.
    */
   @SubscribeMessage('agenda:present_stop')
-  handleAgendaPresentStop(@MessageBody() body: { meetingId?: string }): {
-    ok: boolean;
-  } {
+  async handleAgendaPresentStop(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { meetingId?: string },
+  ): Promise<{ ok: boolean }> {
     const meetingId = body?.meetingId;
     if (typeof meetingId !== 'string' || !UUID_RE.test(meetingId)) {
+      return { ok: false };
+    }
+    if (!(await this.canPresent(client, meetingId))) {
       return { ok: false };
     }
     const room = MEETING_ROOM(meetingId);
     this.server.to(room).emit('agenda:present_stopped', { meetingId });
     return { ok: true };
+  }
+
+  /**
+   * Chỉ chủ trì / người tổ chức / thư ký của cuộc họp (tài khoản nội bộ) được phát lệnh
+   * trình chiếu. Trước đây socket ẩn danh cũng phát được `agenda:presented` (giả mạo
+   * tên file / người trình chiếu) vào phòng của bất kỳ cuộc họp nào.
+   */
+  private async canPresent(client: Socket, meetingId: string): Promise<boolean> {
+    const identity = (client.data as { identity?: SocketIdentity | null })
+      .identity;
+    if (!identity || identity.type !== 'employee') {
+      this.logger.warn(
+        `[WS] agenda:present rejected — no valid employee identity (socket=${client.id}, meetingId=${meetingId})`,
+      );
+      return false;
+    }
+    const meeting = await this.dataSource
+      .getRepository(MeetingEntity)
+      .findOne({ where: { id: meetingId } });
+    const allowed =
+      !!meeting &&
+      !meeting.deletedAt &&
+      [meeting.hostId, meeting.organizerId, meeting.secretaryId].includes(
+        identity.userId,
+      );
+    if (!allowed) {
+      this.logger.warn(
+        `[WS] agenda:present rejected — user ${identity.userId} is not host/organizer/secretary of meeting ${meetingId}`,
+      );
+    }
+    return allowed;
   }
 }

@@ -15,7 +15,11 @@ describe('RefreshTokenService', () => {
     getRefreshTokenSecret: jest.Mock;
     getAccessTokenTtlSeconds: jest.Mock;
   };
-  let redisService: { exists: jest.Mock; setWithTtl: jest.Mock };
+  let redisService: {
+    exists: jest.Mock;
+    get: jest.Mock;
+    setNxWithTtl: jest.Mock;
+  };
   let usersAuthRepository: { findById: jest.Mock };
   let tokenService: {
     generateAccessToken: jest.Mock;
@@ -40,7 +44,8 @@ describe('RefreshTokenService', () => {
     };
     redisService = {
       exists: jest.fn().mockResolvedValue(false),
-      setWithTtl: jest.fn().mockResolvedValue(undefined),
+      get: jest.fn().mockResolvedValue(null),
+      setNxWithTtl: jest.fn().mockResolvedValue(true),
     };
     usersAuthRepository = { findById: jest.fn().mockResolvedValue(activeUser) };
     tokenService = {
@@ -108,7 +113,7 @@ describe('RefreshTokenService', () => {
     await service.refresh('valid-refresh-token');
 
     const expectedTtlSeconds = Math.ceil((payload.exp * 1000 - now) / 1000);
-    expect(redisService.setWithTtl).toHaveBeenCalledWith(
+    expect(redisService.setNxWithTtl).toHaveBeenCalledWith(
       'blacklist:old-jti',
       '1',
       expectedTtlSeconds,
@@ -160,7 +165,7 @@ describe('RefreshTokenService', () => {
     });
   });
 
-  it('khong goi setWithTtl khi TTL con lai <= 0 (mirror logout.service)', async () => {
+  it('khong goi setNxWithTtl khi TTL con lai <= 0 (mirror logout.service)', async () => {
     const payload = {
       sub: 'user-1',
       jti: 'old-jti',
@@ -170,16 +175,56 @@ describe('RefreshTokenService', () => {
 
     await service.refresh('valid-refresh-token');
 
-    expect(redisService.setWithTtl).not.toHaveBeenCalled();
+    expect(redisService.setNxWithTtl).not.toHaveBeenCalled();
   });
 
   it('fails closed (401) when Redis is unreachable while blacklisting the old jti', async () => {
     jwtService.verifyAsync.mockResolvedValue(validPayload());
-    redisService.setWithTtl.mockRejectedValue(new Error('Redis down'));
+    redisService.setNxWithTtl.mockRejectedValue(new Error('Redis down'));
 
     await expect(service.refresh('valid-refresh-token')).rejects.toThrow(
       UnauthorizedException,
     );
+  });
+
+  it('throws 401 REFRESH_TOKEN_REVOKED when token was issued before invalid_after (password changed)', async () => {
+    const now = Date.now();
+    jwtService.verifyAsync.mockResolvedValue({
+      ...validPayload(),
+      iat: Math.floor(now / 1000) - 60,
+    });
+    redisService.get.mockResolvedValue(String(now));
+
+    await expect(service.refresh('valid-refresh-token')).rejects.toMatchObject({
+      response: { code: 'REFRESH_TOKEN_REVOKED' },
+    });
+    expect(redisService.get).toHaveBeenCalledWith(
+      'auth:user:user-1:invalid_after',
+    );
+    expect(tokenService.generateAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('allows refresh when token was issued after invalid_after', async () => {
+    const now = Date.now();
+    jwtService.verifyAsync.mockResolvedValue({
+      ...validPayload(),
+      iat: Math.floor(now / 1000) + 1,
+    });
+    redisService.get.mockResolvedValue(String(now));
+
+    await expect(service.refresh('valid-refresh-token')).resolves.toMatchObject({
+      accessToken: 'new-access-token',
+    });
+  });
+
+  it('rejects a concurrent reuse of the same refresh token (SET NX lost)', async () => {
+    jwtService.verifyAsync.mockResolvedValue(validPayload());
+    redisService.setNxWithTtl.mockResolvedValue(false);
+
+    await expect(service.refresh('valid-refresh-token')).rejects.toMatchObject({
+      response: { code: 'REFRESH_TOKEN_REVOKED' },
+    });
+    expect(tokenService.generateAccessToken).not.toHaveBeenCalled();
   });
 
   describe('PTA account expiry in RefreshTokenService', () => {
