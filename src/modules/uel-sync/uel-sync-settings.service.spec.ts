@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import type { SchedulerRegistry } from '@nestjs/schedule';
+import type { DataSource } from 'typeorm';
+import type { NotificationsService } from '../notifications/notifications.service';
 import {
   cronOf,
   intervalDueOf,
@@ -15,7 +16,7 @@ import type {
   UelSyncSettings,
   UelSyncSettingsService,
 } from './uel-sync-settings.service';
-import { scheduleLabelOf, UelSyncScheduler } from './uel-sync.scheduler';
+import { UelSyncScheduler } from './uel-sync.scheduler';
 import { runStatusOf } from './uel-sync.service';
 import type { UelSyncService, UelSyncStepResult } from './uel-sync.service';
 
@@ -198,55 +199,28 @@ describe('runStatusOf', () => {
 });
 
 describe('UelSyncScheduler', () => {
-  function make(
-    flags: Record<string, boolean>,
-    configured = true,
-    settings: UelSyncSettings = SETTINGS,
-  ) {
+  function make(flags: Record<string, boolean>, configured = true, run: unknown = { status: 'succeeded', results: [] }) {
     const config = {
       get: (k: string, d: boolean) => (k in flags ? flags[k] : d),
     } as unknown as ConfigService;
-    const sync = {
-      configured,
-      startAll: jest.fn().mockResolvedValue({}),
-      lastScheduledRunAt: jest.fn().mockResolvedValue(null),
-    };
-    const settingsService = {
-      getSettings: jest.fn().mockResolvedValue(settings),
-    };
-    const registry = {
-      addCronJob: jest.fn(),
-      deleteCronJob: jest.fn(),
-    };
+    const sync = { configured, startAll: jest.fn().mockResolvedValue(run) };
+    const settingsService = { getSettings: jest.fn().mockResolvedValue(SETTINGS) };
+    const dataSource = { query: jest.fn().mockResolvedValue([{ id: 'admin-1' }]) };
+    const notifications = { createNotification: jest.fn().mockResolvedValue({}) };
     const s = new UelSyncScheduler(
       config,
       sync as unknown as UelSyncService,
       settingsService as unknown as UelSyncSettingsService,
-      registry as unknown as SchedulerRegistry,
+      dataSource as unknown as DataSource,
+      notifications as unknown as NotificationsService,
     );
-    return { s, sync, registry };
+    return { s, sync, notifications };
   }
 
-  it('env mặc định tắt → không tạo job, không chạy', async () => {
-    const { s, sync, registry } = make({});
-    await s.onApplicationBootstrap();
-    expect(registry.addCronJob).not.toHaveBeenCalled();
-    expect(s.enabled).toBe(false);
-    expect(s.nextRunAt).toBeNull();
+  it('env mặc định tắt → không chạy', async () => {
+    const { s, sync } = make({});
     await s.tick();
     expect(sync.startAll).not.toHaveBeenCalled();
-  });
-
-  it('env bật + cài đặt bật → tạo job, có lần chạy kế tiếp; tắt trong cài đặt → gỡ job', async () => {
-    const { s, registry } = make({ SCHEDULER_UEL_SYNC_ENABLED: true });
-    await s.onApplicationBootstrap();
-    expect(registry.addCronJob).toHaveBeenCalledTimes(1);
-    expect(s.enabled).toBe(true);
-    expect(s.nextRunAt).toEqual(expect.any(String));
-    s.apply({ ...SETTINGS, autoEnabled: false });
-    expect(registry.deleteCronJob).toHaveBeenCalled();
-    expect(s.enabled).toBe(false);
-    s.onModuleDestroy();
   });
 
   it('bật nhưng chưa có API key → không chạy', async () => {
@@ -255,15 +229,25 @@ describe('UelSyncScheduler', () => {
     expect(sync.startAll).not.toHaveBeenCalled();
   });
 
-  it('tick → đồng bộ toàn bộ trigger schedule; đang có lượt khác thì không ném', async () => {
-    const { s, sync } = make({ SCHEDULER_UEL_SYNC_ENABLED: true });
+  it('tick → đồng bộ toàn bộ trigger schedule; đang có lượt khác thì không ném, không báo', async () => {
+    const { s, sync, notifications } = make({ SCHEDULER_UEL_SYNC_ENABLED: true });
     await s.tick();
-    expect(sync.startAll).toHaveBeenCalledWith(
-      expect.objectContaining({ termMode: 'auto' }),
-      { trigger: 'schedule' },
-    );
+    expect(sync.startAll).toHaveBeenCalledWith(expect.objectContaining({ termMode: 'auto' }), {
+      trigger: 'schedule',
+    });
     sync.startAll.mockRejectedValueOnce(new ConflictException());
     await expect(s.tick()).resolves.toBeUndefined();
+    expect(notifications.createNotification).not.toHaveBeenCalled();
+  });
+
+  it('lượt lỗi → báo Admin một lần, lỗi tiếp không báo lại', async () => {
+    const { s, notifications } = make({ SCHEDULER_UEL_SYNC_ENABLED: true }, true, {
+      status: 'partial',
+      results: [{ step: 'staff', error: 'timeout' }],
+    });
+    await s.tick();
+    await s.tick();
+    expect(notifications.createNotification).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -300,11 +284,6 @@ describe('lịch mỗi N ngày', () => {
     expect(cronOf({ frequency: 'interval', weekday: 0, time: '03:15' })).toBe(
       '0 15 3 * * *',
     ));
-
-  it('nhãn', () =>
-    expect(
-      scheduleLabelOf({ ...SETTINGS, frequency: 'interval', intervalDays: 30 }),
-    ).toBe('02:00 mỗi 30 ngày'));
 });
 
 describe('UelSyncSettingsService — số ngày của lịch mỗi N ngày', () => {
@@ -356,45 +335,3 @@ describe('UelSyncSettingsService — số ngày của lịch mỗi N ngày', () 
   });
 });
 
-describe('UelSyncScheduler — lịch mỗi N ngày', () => {
-  const INTERVAL: UelSyncSettings = {
-    ...SETTINGS,
-    frequency: 'interval',
-    intervalDays: 3,
-  };
-  function make(last: string | null) {
-    const config = { get: () => true } as unknown as ConfigService;
-    const sync = {
-      configured: true,
-      startAll: jest.fn().mockResolvedValue({}),
-      lastScheduledRunAt: jest.fn().mockResolvedValue(last),
-    };
-    const s = new UelSyncScheduler(
-      config,
-      sync as unknown as UelSyncService,
-      {
-        getSettings: jest.fn().mockResolvedValue(INTERVAL),
-      } as unknown as UelSyncSettingsService,
-      {
-        addCronJob: jest.fn(),
-        deleteCronJob: jest.fn(),
-      } as unknown as SchedulerRegistry,
-    );
-    return { s, sync };
-  }
-  afterEach(() => jest.useRealTimers());
-
-  it('chưa đủ N ngày từ lượt tự động trước ⇒ bỏ qua', async () => {
-    jest.useFakeTimers({ now: new Date('2026-11-16T19:00:00Z') });
-    const { s, sync } = make('2026-11-15T19:00:00Z');
-    await s.tick();
-    expect(sync.startAll).not.toHaveBeenCalled();
-  });
-
-  it('đủ N ngày ⇒ chạy', async () => {
-    jest.useFakeTimers({ now: new Date('2026-11-16T19:00:00Z') });
-    const { s, sync } = make('2026-11-13T19:00:00Z');
-    await s.tick();
-    expect(sync.startAll).toHaveBeenCalledTimes(1);
-  });
-});

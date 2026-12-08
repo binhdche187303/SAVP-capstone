@@ -66,6 +66,8 @@ export enum NotificationType {
   DEVICE_OFFLINE_ALERT = 'device_offline_alert',
   // Doi soat bien so SAVP <-> HGVision: khoi phuc bien bi xoa / lech / thieu qua nhieu -> bao SA.
   HGVISION_PLATE_RECONCILE = 'hgvision_plate_reconcile',
+  // Dong bo nen (VPDT / Dao tao UEL) loi -> bao SA (chi khi chuyen tu thanh cong sang loi).
+  DATA_SYNC_FAILED = 'data_sync_failed',
   // Canh bao an ninh moi (security_alerts, recordAlert isNew) -> bao nguoi co quyen
   // security_alert.read (SecurityAlertNotifierService).
   SECURITY_ALERT = 'security_alert',
