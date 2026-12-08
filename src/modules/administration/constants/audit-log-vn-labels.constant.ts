@@ -12,6 +12,52 @@
  * hình và file Excel giống nhau. Gồm cả mã cũ của tài liệu export (CREATE_USER, LOCK_USER...).
  */
 export const ACTION_TYPE_VN_MAP: Record<string, string> = {
+  'account.partner.create': 'Tạo tài khoản đối tác',
+  'configure_floor_plan': 'Cấu hình ảnh mặt bằng',
+  'remove_floor_plan': 'Xóa ảnh mặt bằng',
+  'configure_layout': 'Cấu hình vị trí camera trên sơ đồ',
+  'configure_recording': 'Cấu hình ghi hình camera',
+  'hgvision_cameras_import_create': 'Nhập danh sách camera vào HGVision',
+  'anpr_admin_vehicle_registrations_hgvision_sync_create': 'Đồng bộ đăng ký phương tiện sang HGVision',
+  'notifications_read_update': 'Đánh dấu thông báo đã đọc',
+  'minutes.ai_draft.generated': 'Tạo bản nháp biên bản họp tự động',
+  'report_document_export': 'Xuất báo cáo theo mẫu',
+  'report_template_create': 'Tạo mẫu báo cáo',
+  'report_template_update': 'Cập nhật mẫu báo cáo',
+  'report_template_delete': 'Xóa mẫu báo cáo',
+  'report_schedule_create': 'Tạo lịch gửi báo cáo',
+  'report_schedule_update': 'Cập nhật lịch gửi báo cáo',
+  'report_schedule_enable': 'Kích hoạt lịch gửi báo cáo',
+  'report_schedule_disable': 'Tạm dừng lịch gửi báo cáo',
+  'report_schedule_duplicate': 'Sao chép lịch gửi báo cáo',
+  'report_schedule_delete': 'Xóa lịch gửi báo cáo',
+  'report_schedule_runs_retry_create': 'Gửi lại báo cáo theo lịch',
+  'visitor_visit_approve': 'Duyệt lượt khách',
+  'visitor_visit_reject': 'Từ chối lượt khách',
+  'visitor_visit_cancel': 'Hủy lượt khách',
+  'visitor_visit_extend': 'Gia hạn lượt khách',
+  'visitor_visit_check_in': 'Ghi nhận khách vào khuôn viên',
+  'visitor_visit_check_out': 'Ghi nhận khách rời khuôn viên',
+  'visitor_visit_reassign_host': 'Đổi người tiếp khách',
+  'visitor_visit_revoke': 'Thu hồi quyền ra vào của khách',
+  'visitor_visit_update_access': 'Cập nhật quyền ra vào của khách',
+  'visitor_visit_photo': 'Cập nhật ảnh của khách',
+  'visitor_visit_close_manual': 'Đóng lượt khách thủ công',
+  'visitor_visit_close_not_found': 'Đóng lượt khách không tìm thấy trong khuôn viên',
+  iot_devices_check_availability_create: 'Kiểm tra kết nối thiết bị',
+  iot_devices_probe_status_create: 'Kiểm tra trạng thái thiết bị',
+  iot_devices_assign_room_create: 'Gán thiết bị vào phòng',
+  iot_devices_disable_create: 'Vô hiệu hóa thiết bị',
+  iot_devices_enable_create: 'Kích hoạt thiết bị',
+  iot_devices_rtsp_config_update: 'Cấu hình luồng hình ảnh thiết bị',
+  iot_devices_ai_config_update: 'Cấu hình nhận diện tự động của thiết bị',
+  iot_devices_recording_policy_update: 'Cập nhật chính sách ghi hình thiết bị',
+  iot_devices_layout_update: 'Cập nhật vị trí camera trên sơ đồ',
+  iot_devices_layout_floor_plan_update: 'Cập nhật ảnh mặt bằng',
+  iot_devices_layout_floor_plan_delete: 'Xóa ảnh mặt bằng',
+  iot_devices_face_server_configure_create: 'Cấu hình máy chủ nhận diện khuôn mặt',
+  iot_devices_face_server_revoke_create: 'Thu hồi kết nối máy chủ nhận diện khuôn mặt',
+  iot_devices_face_server_rotate_create: 'Đổi khóa kết nối máy chủ nhận diện khuôn mặt',
   anpr_admin_vehicle_registrations_create: 'Thêm đăng ký phương tiện',
   anpr_admin_vehicle_registrations_update: 'Cập nhật đăng ký phương tiện',
   anpr_admin_vehicle_registrations_delete: 'Xóa đăng ký phương tiện',
@@ -143,6 +189,7 @@ export const ACTION_TYPE_VN_MAP: Record<string, string> = {
   'biometric.approve': 'Duyệt dữ liệu khuôn mặt',
   'biometric.auto_approve': 'Tự động duyệt dữ liệu khuôn mặt',
   'biometric.auto_approve_legacy': 'Tự động duyệt dữ liệu khuôn mặt cũ',
+  'biometric.revoke': 'Thu hồi dữ liệu khuôn mặt',
   'biometric.reject': 'Từ chối dữ liệu khuôn mặt',
   'biometric.delete': 'Xóa dữ liệu khuôn mặt',
   'biometric.import_upload': 'Nhập hàng loạt dữ liệu khuôn mặt',
@@ -234,12 +281,28 @@ export const SEVERITY_VN_MAP: Record<string, string> = {
  * dịch từ khóa phổ biến, viết hoa chữ cái đầu.
  */
 const GENERIC_ACTION_VERBS: Record<string, string> = {
-  create: 'Tạo mới', update: 'Cập nhật', delete: 'Xóa', soft_delete: 'Lưu trữ',
+  confirm: 'Xác nhận', create: 'Tạo mới', update: 'Cập nhật', delete: 'Xóa', soft_delete: 'Lưu trữ',
   view_detail: 'Xem chi tiết', approve: 'Phê duyệt', reject: 'Từ chối',
   enable: 'Kích hoạt', disable: 'Vô hiệu hóa', deactivate: 'Ngừng hoạt động',
   reactivate: 'Kích hoạt lại', expire: 'Hết hạn', export: 'Xuất dữ liệu',
 };
 const ACTION_ENTITY_NAMES: Record<string, string> = {
+  vpdt_sync: 'đồng bộ lịch Văn phòng điện tử',
+  auth: 'thông tin xác thực',
+  auth_sso: 'đăng nhập qua tài khoản trường',
+  room_camera: 'camera phòng họp',
+  face_access_stranger_alerts: 'cảnh báo người lạ',
+  face_access_unmapped_verifies: 'xác minh lượt nhận diện',
+  admin_biometric_submissions: 'hồ sơ đăng ký khuôn mặt',
+  admin_ivss_portrait: 'ảnh nhận diện khuôn mặt',
+  attendance_violation_rules: 'quy định điểm chuyên cần',
+  meetings_attendance_excuse: 'lý do vắng họp',
+  meetings_attendance: 'điểm danh cuộc họp',
+  guest_invites: 'lời mời khách',
+  notifications: 'thông báo',
+  visitor_visits: 'lượt khách',
+  report_schedule: 'lịch gửi báo cáo',
+  report_template: 'mẫu báo cáo',
   admin: 'Quản trị',
   alert_rules: 'quy tắc cảnh báo',
   analytics: 'thống kê',
@@ -308,6 +371,17 @@ export function translateActionTypeToVn(raw: string, entityType?: string): strin
   if (verb) return entity ? `${verb} ${entity}` : `${verb} dữ liệu (chưa xác định đối tượng)`;
   const mapped = ACTION_TYPE_VN_MAP[raw.toLowerCase()];
   if (mapped) return mapped;
+
+  // Không đưa đoạn mã thao tác trong route vào tên hiển thị.
+  const auto = /^(.+)_(create|update|delete)$/.exec(raw.toLowerCase());
+  if (auto) {
+    const parts = auto[1].split('_');
+    const verbs: Record<string, string> = { create: 'Thêm', update: 'Cập nhật', delete: 'Xóa' };
+    for (let i = parts.length; i > 0; i--) {
+      const resource = ACTION_ENTITY_NAMES[parts.slice(0, i).join('_')];
+      if (resource) return `${verbs[auto[2]]} ${resource}`;
+    }
+  }
 
   let normalized = raw
     .toLowerCase()
