@@ -470,14 +470,12 @@ export class NotificationsService {
       .take(limit)
       .getManyAndCount();
 
-    // Số trên chuông: chưa đọc, bỏ mức thấp (xe lạ thông thường chỉ gom nhóm, không làm phiền).
+    // Số trên chuông = đúng số ở tab "Chưa đọc" (gồm cả mức thấp như xe lạ).
     const unread = await this.applyInboxFilters(
       this.inboxQuery(userId),
       { isRead: false },
       readState,
-    )
-      .andWhere("n.priority <> 'low'")
-      .getCount();
+    ).getCount();
     const noShowLiveStatusMap = await this.fetchNoShowLiveStatusMap(items);
     const data: NotificationListItemDto[] = items.map((item) => {
       const noShowCaseId =

@@ -7,6 +7,11 @@ import type { ReportDefinition, ReportFilters, ResolvedScope } from './report-mo
 /** Báo cáo chuyên cần sinh viên lọc theo `department_id` của sinh viên → chỉ có nghĩa với đơn vị có sinh viên (khoa). */
 const NO_STUDENT_REASON = 'Đơn vị bạn quản lý không có sinh viên.';
 
+/** Bảo vệ chỉ xuất được báo cáo sự kiện an ninh (toàn hệ thống, đúng phạm vi trang Cảnh báo an ninh của họ), chỉ bản thường. */
+const GUARD_REPORT_TYPES = new Set(['security-alert']);
+const isGuardOnly = (roles: string[]) =>
+  roles.includes('GUARD') && !roles.some((r) => ['SYSTEM_ADMIN', 'BUSINESS_ADMIN', 'MANAGER'].includes(r));
+
 const forbid = (message: string, code: string) =>
   new ForbiddenException({ success: false, message, error: { code, details: {} } });
 
@@ -28,12 +33,19 @@ export class ReportScopeService {
   async unavailableReason(userId: string, definition: ReportDefinition): Promise<string | null> {
     const { roles } = await this.authz.getEffectiveRolesAndPermissions(userId);
     if (roles.includes('SYSTEM_ADMIN') || roles.includes('BUSINESS_ADMIN')) return null;
+    if (isGuardOnly(roles)) return GUARD_REPORT_TYPES.has(definition.type) ? null : 'Bạn không có quyền xem báo cáo này.';
     if (!roles.includes('MANAGER')) return 'Bạn không có quyền xem báo cáo này.';
     if (!definition.hasDepartmentScope) return 'Báo cáo này không có phạm vi theo đơn vị của bạn.';
     if (definition.type === 'student-attendance' && !(await this.hasStudents(await this.managedDepartments(userId)))) {
       return NO_STUDENT_REASON;
     }
     return null;
+  }
+
+  /** Bản quy chuẩn (NĐ30) chỉ dành cho quản trị / quản lý; bảo vệ chỉ xuất bản thường. */
+  async assertStandardAllowed(userId: string): Promise<void> {
+    const { roles } = await this.authz.getEffectiveRolesAndPermissions(userId);
+    if (isGuardOnly(roles)) throw forbid('Bảo vệ chỉ được xuất bản thường.', 'STANDARD_EXPORT_FORBIDDEN');
   }
 
   /** Đơn vị MANAGER quản lý (Ban giám hiệu — có `leadership_title` — quản lý mọi đơn vị). */
@@ -63,6 +75,10 @@ export class ReportScopeService {
   async resolve(userId: string, definition: ReportDefinition, filters: ReportFilters): Promise<ResolvedScope> {
     const { roles } = await this.authz.getEffectiveRolesAndPermissions(userId);
     if (roles.includes('SYSTEM_ADMIN') || roles.includes('BUSINESS_ADMIN')) {
+      return { unrestricted: true, departmentIds: null };
+    }
+    if (isGuardOnly(roles)) {
+      if (!GUARD_REPORT_TYPES.has(definition.type)) throw forbid('Bạn không có quyền xem báo cáo này.', 'PERMISSION_DENIED');
       return { unrestricted: true, departmentIds: null };
     }
     if (!roles.includes('MANAGER')) throw forbid('Bạn không có quyền xem báo cáo này.', 'PERMISSION_DENIED');

@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
-import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
+import { RequireAnyPermissions } from '../../auth/decorators/require-permissions.decorator.js';
 import { CampusMapService } from '../services/campus-map.service.js';
 import { QueryCampusMapDto } from '../dto/query-campus-map.dto.js';
 
@@ -28,7 +28,8 @@ export class CampusMapController {
 
   @Get('map')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermissions('campus_dashboard.overview.read')
+  // iot.device.read: sơ đồ lắp đặt camera (cả bản chỉ xem của bảo vệ) cần gán camera ↔ khu vực.
+  @RequireAnyPermissions('campus_dashboard.overview.read', 'iot.device.read')
   @UsePipes(CAMPUS_MAP_PIPE)
   async getMap(@Query() query: QueryCampusMapDto) {
     const data = await this.service.getMap(query);
