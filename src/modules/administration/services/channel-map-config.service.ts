@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ConfigService } from '@nestjs/config';
 import {
   CHANNEL_MAP_CONFIG_ENTRIES,
   findChannelMapConfigEntry,
@@ -38,6 +39,7 @@ export class ChannelMapConfigService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
+    private readonly configService: ConfigService = new ConfigService(),
   ) {}
 
   async list(): Promise<ChannelMapConfigItemDto[]> {
@@ -72,8 +74,22 @@ export class ChannelMapConfigService {
         configGroup: entry.configGroup,
         description: entry.description,
         updatedAt: row?.updated_at ?? null,
+        ...(entry.kind === 'threshold'
+          ? { effectiveValue: this.effectiveThreshold(entry.key, value) }
+          : {}),
       };
     });
+  }
+
+  private effectiveThreshold(key: string, value: unknown): number {
+    const min = key === 'attendance.late_grace_minutes' ? 0 : 1;
+    if (typeof value === 'number' && Number.isInteger(value) && value >= min)
+      return value;
+    if (key === 'ivss.presence.gap_threshold_seconds') return 120;
+    if (key === 'campus.journey.gap_threshold_seconds') return 600;
+    return Number(
+      this.configService.get<number>('ATTENDANCE_LATE_GRACE_MINUTES', 0),
+    );
   }
 
   async upsert(
@@ -202,10 +218,15 @@ export class ChannelMapConfigService {
     configJson: Record<string, string> | null;
   }> {
     if (entry.kind === 'threshold') {
-      if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+      const min = entry.key === 'attendance.late_grace_minutes' ? 0 : 1;
+      if (
+        typeof value !== 'number' ||
+        !Number.isInteger(value) ||
+        value < min
+      ) {
         throw new BadRequestException({
           success: false,
-          message: `Value cho key '${entry.key}' phải là số nguyên dương (>0).`,
+          message: `Giá trị '${entry.key}' phải là số nguyên từ ${min} trở lên.`,
           error: {
             code: 'INVALID_CHANNEL_MAP_VALUE',
             details: { key: entry.key, field: 'value', value },

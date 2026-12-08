@@ -112,3 +112,63 @@ describe('PermissionsGuard', () => {
     );
   });
 });
+
+describe('PermissionsGuard denied exports', () => {
+  const reflector = {
+    getAllAndOverride: jest.fn(() => ['report.center.export']),
+  };
+  const repo = {
+    getEffectiveRolesAndPermissions: jest.fn(async () => ({ permissions: [] })),
+  };
+  const audit = { logAction: jest.fn(async () => undefined) };
+  const request = {
+    user: { userId: 'guard-user' },
+    method: 'POST',
+    originalUrl: '/api/v1/reports/center/visitor/exports?token=secret',
+    ip: '127.0.0.1',
+    get: () => 'test-browser',
+  };
+  const context = {
+    getHandler: () => ({}),
+    getClass: () => ({}),
+    switchToHttp: () => ({ getRequest: () => request }),
+  } as unknown as ExecutionContext;
+
+  beforeEach(() => {
+    audit.logAction.mockClear();
+  });
+
+  it('logs denied export without recording query secrets and still rejects it', async () => {
+    const guard = new PermissionsGuard(
+      reflector as any,
+      repo as any,
+      audit as any,
+    );
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(audit.logAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'guard-user',
+        actionType: 'export_permission_denied',
+        metadataJson: {
+          method: 'POST',
+          path: '/api/v1/reports/center/visitor/exports',
+          status: 403,
+        },
+      }),
+    );
+  });
+
+  it('keeps rejecting the export if logging fails', async () => {
+    audit.logAction.mockRejectedValueOnce(new Error('audit unavailable'));
+    const guard = new PermissionsGuard(
+      reflector as any,
+      repo as any,
+      audit as any,
+    );
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+});

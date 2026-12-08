@@ -3,14 +3,17 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 /**
  * AuditLogItemDto — 1 bản ghi audit log trả về cho client.
  *
- * Chỉ trả đúng 5 trường hiển thị theo spec:
+ * Các thông tin hiển thị trên màn nhật ký quản trị:
  *   Timestamp (createdAt), Actor (actorUserId + actorName),
- *   Action (actionType), Entity (entityType + entityId), Severity.
+ *   Action (actionType), Entity (entityType + entityId), Severity và IP nguồn.
  *
  * KHÔNG bao gồm: oldValueJson, newValueJson, metadataJson,
- * ipAddress, userAgent, requestId (FR-025).
+ * userAgent, requestId. IP được trả cho cột Địa chỉ IP trong nhật ký quản trị.
  */
 export class AuditLogItemDto {
+  @ApiPropertyOptional({ description: 'IP nguồn của thao tác; null nếu không ghi nhận được', nullable: true })
+  ipAddress?: string | null;
+
   @ApiProperty({ description: 'UUID của bản ghi audit log' })
   id: string;
 
@@ -79,6 +82,9 @@ export class AuditLogListResponseDto {
  * Dùng cho GET /audit-logs/action-types (nguồn dựng dropdown lọc phía FE).
  */
 export class AuditActionTypeDto {
+  @ApiPropertyOptional({ description: 'Các loại dữ liệu được tác động bởi hành động', type: [String] })
+  entityTypes?: string[];
+
   @ApiProperty({ description: 'Giá trị action_type thật (e.g. "login")' })
   actionType: string;
 

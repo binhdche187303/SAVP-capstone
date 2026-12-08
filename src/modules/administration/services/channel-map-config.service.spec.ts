@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
 import { BadRequestException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ChannelMapConfigService } from './channel-map-config.service.js';
 import { AuditLogsService } from './audit-logs.service.js';
 
@@ -40,12 +41,9 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
   });
 
   describe('upsert() — threshold key', () => {
-    it('value không phải số nguyên dương → 400', async () => {
+    it('ngưỡng đi muộn âm, thập phân hoặc chuỗi → 400', async () => {
       await expect(
         service.upsert('attendance.late_grace_minutes', -1, 'user-1'),
-      ).rejects.toThrow(BadRequestException);
-      await expect(
-        service.upsert('attendance.late_grace_minutes', 0, 'user-1'),
       ).rejects.toThrow(BadRequestException);
       await expect(
         service.upsert('attendance.late_grace_minutes', 1.5, 'user-1'),
@@ -53,6 +51,34 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
       await expect(
         service.upsert('attendance.late_grace_minutes', '5' as any, 'user-1'),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('cho phép ân hạn đi muộn bằng 0 nhưng ngưỡng nối sự kiện phải dương', async () => {
+      em.query.mockImplementation((sql: string) =>
+        Promise.resolve(
+          sql.includes('INSERT INTO system_configs')
+            ? [
+                {
+                  config_key: 'attendance.late_grace_minutes',
+                  config_value: '0',
+                  config_json: null,
+                  updated_at: new Date(),
+                },
+              ]
+            : [],
+        ),
+      );
+      expect(
+        (await service.upsert('attendance.late_grace_minutes', 0, 'u1')).value,
+      ).toBe(0);
+      for (const key of [
+        'ivss.presence.gap_threshold_seconds',
+        'campus.journey.gap_threshold_seconds',
+      ]) {
+        await expect(service.upsert(key, 0, 'u1')).rejects.toThrow(
+          BadRequestException,
+        );
+      }
     });
 
     it('value hợp lệ → INSERT (không có row cũ) → 200, đọc lại đúng', async () => {
@@ -382,6 +408,27 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
   });
 
   describe('list()', () => {
+    it('trả ngưỡng đang áp dụng khi chưa lưu và giữ nguyên value=null', async () => {
+      dataSource.manager.query.mockResolvedValue([]);
+      const config = new ConfigService({ ATTENDANCE_LATE_GRACE_MINUTES: 12 });
+      service = new ChannelMapConfigService(
+        dataSource,
+        auditLogsService,
+        config,
+      );
+      const result = await service.list();
+      for (const [key, expected] of Object.entries({
+        'ivss.presence.gap_threshold_seconds': 120,
+        'campus.journey.gap_threshold_seconds': 600,
+        'attendance.late_grace_minutes': 12,
+      })) {
+        expect(result.find((item) => item.key === key)).toMatchObject({
+          value: null,
+          effectiveValue: expected,
+        });
+      }
+    });
+
     it('trả đủ 7 key, key chưa set → value=null', async () => {
       dataSource.manager.query.mockResolvedValue([
         {
@@ -405,6 +452,7 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
         (r) => r.key === 'attendance.late_grace_minutes',
       );
       expect(grace?.value).toBe(5);
+      expect(grace?.effectiveValue).toBe(5);
 
       const roomMap = result.find((r) => r.key === 'ivss.channel_room_map');
       expect(roomMap?.value).toEqual({ '5': ROOM_UUID });

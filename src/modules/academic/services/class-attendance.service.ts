@@ -235,7 +235,7 @@ export class ClassAttendanceService {
     const scan = Number(next.autoScanIntervalSeconds);
     if (!Number.isInteger(scan) || scan < 2 || scan > 300) {
       throw new BadRequestException(
-        'Chu kỳ quét tự động phải là số nguyên từ 2 đến 300 giây.',
+        'Chu kỳ cập nhật phải là số nguyên từ 2 đến 300 giây.',
       );
     }
     next.lateThresholdMinutes = late;
@@ -2769,7 +2769,7 @@ export class ClassAttendanceService {
     if (key === CLASS_ATTENDANCE_LATE_THRESHOLD_KEY) {
       return 'Số phút cho phép sau giờ vào học trước khi đánh dấu đi muộn';
     }
-    return 'Chu kỳ quét FaceID tự động cho điểm danh lớp học';
+    return 'Chu kỳ cập nhật danh sách điểm danh lớp học';
   }
 
   private isLate(

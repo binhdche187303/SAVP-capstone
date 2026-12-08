@@ -28,12 +28,14 @@ export interface AuditLogRow {
   user_full_name: string | null;
   // Chỉ có ở findPaginated (list). findAllForExport KHÔNG select cột này.
   user_avatar_url?: string | null;
+  ip_address?: string | null;
 }
 
 /** Một giá trị action_type có trong dữ liệu + số bản ghi tương ứng. */
 export interface ActionTypeCountRow {
   action_type: string;
   count: number;
+  entity_types?: string[];
 }
 
 /**
@@ -95,6 +97,7 @@ export class AuditLogQueryRepository {
         al.entity_type,
         al.entity_id,
         al.severity,
+        al.ip_address,
         u.full_name AS user_full_name,
         u.avatar_url AS user_avatar_url
       FROM audit_logs al
@@ -172,16 +175,18 @@ export class AuditLogQueryRepository {
    */
   async findDistinctActionTypes(): Promise<ActionTypeCountRow[]> {
     const query = `
-      SELECT al.action_type, COUNT(*) AS count
+      SELECT al.action_type, COUNT(*) AS count,
+        ARRAY_REMOVE(ARRAY_AGG(DISTINCT al.entity_type ORDER BY al.entity_type), NULL) AS entity_types
       FROM audit_logs al
       GROUP BY al.action_type
       ORDER BY COUNT(*) DESC, al.action_type ASC
     `;
-    const rows: Array<{ action_type: string; count: string }> =
+    const rows: Array<{ action_type: string; count: string; entity_types?: string[] }> =
       await this.dataSource.query(query);
     return rows.map((r) => ({
       action_type: r.action_type,
       count: parseInt(r.count ?? '0', 10),
+      ...(r.entity_types ? { entity_types: r.entity_types } : {}),
     }));
   }
 

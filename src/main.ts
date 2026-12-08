@@ -8,6 +8,7 @@ import { AppModule } from './app.module';
 import { useContainer } from 'class-validator';
 import { buildSwaggerConfig, SWAGGER_DOCS_PATH } from './config/swagger.config';
 import { deviceCallbackTimeout } from './config/device-callback-timeout.middleware';
+import { auditRequestContextMiddleware } from './common/utils/audit-request-context';
 
 // Nest mac dinh dung body-parser cua express voi limit 100kb — qua nho cho
 // payload device callback kem anh base64 (vd /internal/ivss/events: JPEG
@@ -65,6 +66,7 @@ async function bootstrap() {
   if (trustProxy.length > 0) {
     app.set('trust proxy', trustProxy);
   }
+  app.use(auditRequestContextMiddleware);
 
   app.enableCors({
     origin: configService
