@@ -1,0 +1,6 @@
+{
+  "name": "savp-be-api-tests",
+  "private": true,
+  "scripts": { "test": "playwright test", "report": "playwright show-report" },
+  "devDependencies": { "@playwright/test": "1.64.0" }
+}
