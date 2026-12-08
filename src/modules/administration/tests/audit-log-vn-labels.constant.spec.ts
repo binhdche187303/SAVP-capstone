@@ -117,3 +117,154 @@ describe('audit-log-vn-labels.constant', () => {
     });
   });
 });
+
+test.each([
+    ['iot_devices_check_availability_create', 'Kiểm tra kết nối thiết bị'],
+    ['iot_devices_enable_create', 'Kích hoạt thiết bị'],
+    ['iot_devices_rtsp_config_update', 'Cấu hình luồng hình ảnh thiết bị'],
+    ['camera_groups_custom_route_update', 'Cập nhật nhóm camera'],
+    ['visitors_custom_route_delete', 'Xóa khách'],
+])('exports a Vietnamese label for %s', (code, label) => {
+  expect(translateActionTypeToVn(code)).toBe(label);
+});
+
+test('translates biometric revocation', () => {
+  expect(translateActionTypeToVn('biometric.revoke')).toBe('Thu hồi dữ liệu khuôn mặt');
+});
+
+test.each([
+  [
+    "account.partner.create",
+    "Tạo tài khoản đối tác"
+  ],
+  [
+    "configure_floor_plan",
+    "Cấu hình ảnh mặt bằng"
+  ],
+  [
+    "remove_floor_plan",
+    "Xóa ảnh mặt bằng"
+  ],
+  [
+    "configure_layout",
+    "Cấu hình vị trí camera trên sơ đồ"
+  ],
+  [
+    "configure_recording",
+    "Cấu hình ghi hình camera"
+  ],
+  [
+    "hgvision_cameras_import_create",
+    "Nhập danh sách camera vào HGVision"
+  ],
+  [
+    "anpr_admin_vehicle_registrations_hgvision_sync_create",
+    "Đồng bộ đăng ký phương tiện sang HGVision"
+  ],
+  [
+    "notifications_read_update",
+    "Đánh dấu thông báo đã đọc"
+  ],
+  [
+    "minutes.ai_draft.generated",
+    "Tạo bản nháp biên bản họp tự động"
+  ],
+  [
+    "report_document_export",
+    "Xuất báo cáo theo mẫu"
+  ],
+  [
+    "report_template_create",
+    "Tạo mẫu báo cáo"
+  ],
+  [
+    "report_template_update",
+    "Cập nhật mẫu báo cáo"
+  ],
+  [
+    "report_template_delete",
+    "Xóa mẫu báo cáo"
+  ],
+  [
+    "report_schedule_create",
+    "Tạo lịch gửi báo cáo"
+  ],
+  [
+    "report_schedule_update",
+    "Cập nhật lịch gửi báo cáo"
+  ],
+  [
+    "report_schedule_enable",
+    "Kích hoạt lịch gửi báo cáo"
+  ],
+  [
+    "report_schedule_disable",
+    "Tạm dừng lịch gửi báo cáo"
+  ],
+  [
+    "report_schedule_duplicate",
+    "Sao chép lịch gửi báo cáo"
+  ],
+  [
+    "report_schedule_delete",
+    "Xóa lịch gửi báo cáo"
+  ],
+  [
+    "report_schedule_runs_retry_create",
+    "Gửi lại báo cáo theo lịch"
+  ],
+  [
+    "visitor_visit_approve",
+    "Duyệt lượt khách"
+  ],
+  [
+    "visitor_visit_reject",
+    "Từ chối lượt khách"
+  ],
+  [
+    "visitor_visit_cancel",
+    "Hủy lượt khách"
+  ],
+  [
+    "visitor_visit_extend",
+    "Gia hạn lượt khách"
+  ],
+  [
+    "visitor_visit_check_in",
+    "Ghi nhận khách vào khuôn viên"
+  ],
+  [
+    "visitor_visit_check_out",
+    "Ghi nhận khách rời khuôn viên"
+  ],
+  [
+    "visitor_visit_reassign_host",
+    "Đổi người tiếp khách"
+  ],
+  [
+    "visitor_visit_revoke",
+    "Thu hồi quyền ra vào của khách"
+  ],
+  [
+    "visitor_visit_update_access",
+    "Cập nhật quyền ra vào của khách"
+  ],
+  [
+    "visitor_visit_photo",
+    "Cập nhật ảnh của khách"
+  ],
+  [
+    "visitor_visit_close_manual",
+    "Đóng lượt khách thủ công"
+  ],
+  [
+    "visitor_visit_close_not_found",
+    "Đóng lượt khách không tìm thấy trong khuôn viên"
+  ]
+])('translates remaining audit action %s', (code, label) => {
+  expect(translateActionTypeToVn(code)).toBe(label);
+});
+
+test('describes equipment confirmation', () => {
+  expect(translateActionTypeToVn('confirm', 'equipment')).toBe('Xác nhận trang thiết bị');
+});
