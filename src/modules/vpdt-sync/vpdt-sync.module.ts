@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthModule } from '../auth/auth.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 import { VpdtApiClient } from './vpdt-api.client.js';
 import { VpdtPublicApiGuard } from './vpdt-public-api.guard.js';
 import { VpdtPublicController } from './vpdt-public.controller.js';
@@ -12,7 +13,7 @@ import { VPDT_API_CLIENT, VpdtSyncService } from './vpdt-sync.service.js';
 
 /** Đồng bộ lịch cơ quan VPĐT → meetings + cổng JSON điểm danh cho VPĐT. */
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, NotificationsModule],
   controllers: [VpdtSyncStatusController, VpdtSyncController, VpdtPublicController],
   providers: [
     {
