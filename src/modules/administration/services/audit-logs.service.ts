@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
+import { auditRequestContext, normalizeAuditIp } from '../../../common/utils/audit-request-context';
 import {
   AuditLogEntity,
   AuditLogSeverity,
@@ -144,6 +145,7 @@ export class AuditLogsService {
    */
   private async write(data: Partial<AuditLogEntity>): Promise<void> {
     try {
+      data.ipAddress = normalizeAuditIp(data.ipAddress ?? auditRequestContext.getStore()?.ipAddress);
       const entry = this.repo.create(data);
       await this.repo.save(entry);
     } catch (error) {

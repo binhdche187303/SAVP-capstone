@@ -102,7 +102,7 @@ export async function renderAuditLogExportXlsx(
       formatVnDateTime(row.createdAt),
       row.actorName,
       row.actorUserId ?? '',
-      translateActionTypeToVn(row.actionType),
+      translateActionTypeToVn(row.actionType, row.entityType),
       translateEntityTypeToVn(row.entityType),
       row.entityId ?? '',
       translateSeverityToVn(row.severity),

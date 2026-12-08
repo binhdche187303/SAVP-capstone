@@ -1,0 +1,22 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { Request, Response, NextFunction } from 'express';
+
+/** Request-local metadata; background jobs have no client IP. */
+export const auditRequestContext = new AsyncLocalStorage<{
+  ipAddress: string | null;
+}>();
+
+export const normalizeAuditIp = (ip?: string | null): string | null =>
+  ip?.replace(/^::ffff:/i, '') || null;
+
+export function auditRequestContextMiddleware(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): void {
+  // Express only honours forwarded addresses from the configured TRUST_PROXY list.
+  auditRequestContext.run(
+    { ipAddress: normalizeAuditIp(req.ip ?? req.socket.remoteAddress) },
+    next,
+  );
+}

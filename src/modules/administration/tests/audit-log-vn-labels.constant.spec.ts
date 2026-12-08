@@ -11,7 +11,27 @@ import {
 describe('audit-log-vn-labels.constant', () => {
   describe('translateActionTypeToVn', () => {
     it.each([
+      ['delete', 'zones', 'Xóa khu vực giám sát'],
+      ['update', 'report_schedules', 'Cập nhật lịch báo cáo'],
+      ['enable', 'iot_devices', 'Kích hoạt thiết bị'],
+      ['disable', 'iot_devices', 'Vô hiệu hóa thiết bị'],
+      ['update', 'department', 'Cập nhật phòng ban'],
+      ['update', 'meeting', 'Cập nhật cuộc họp'],
+      ['create', 'recording_configs', 'Tạo mới cấu hình ghi hình'],
+      ['approve', 'meeting_request', 'Phê duyệt yêu cầu đặt phòng họp'],
+    ])('describes %s for %s in exports', (action, entity, label) => {
+      expect(translateActionTypeToVn(action, entity)).toBe(label);
+    });
+    it.each([
+      ['enable', 'Kích hoạt dữ liệu (chưa xác định đối tượng)'],
+      ['disable', 'Vô hiệu hóa dữ liệu (chưa xác định đối tượng)'],
+      ['biometric.auto_approve_legacy', 'Tự động duyệt dữ liệu khuôn mặt cũ'],
       ['LOGIN', 'Đăng nhập'],
+      ['anpr_admin_vehicle_registrations_create', 'Thêm đăng ký phương tiện'],
+      ['anpr_admin_vehicle_registrations_delete', 'Xóa đăng ký phương tiện'],
+      ['anpr_vehicle_registrations_status_update', 'Cập nhật trạng thái đăng ký phương tiện'],
+      ['anpr_vehicle_registrations_create', 'Thêm đăng ký phương tiện'],
+      ['export_permission_denied', 'Từ chối xuất dữ liệu do không có quyền'],
       ['LOGIN_FAILED', 'Đăng nhập thất bại'],
       ['LOGOUT', 'Đăng xuất'],
       ['CREATE_USER', 'Thêm tài khoản'],
@@ -35,7 +55,7 @@ describe('audit-log-vn-labels.constant', () => {
     });
 
     it('falls back to lowercase + underscore-to-space + keyword translation + capitalize', () => {
-      expect(translateActionTypeToVn('view_detail')).toBe('Xem chi tiết');
+      expect(translateActionTypeToVn('view_detail')).toBe('Xem chi tiết dữ liệu (chưa xác định đối tượng)');
       expect(translateActionTypeToVn('read_analytics')).toBe('Xem thống kê');
     });
 
@@ -54,7 +74,7 @@ describe('audit-log-vn-labels.constant', () => {
       expect(translateActionTypeToVn('export_audit_logs')).toBe(
         'Xuất nhật ký hệ thống',
       );
-      expect(translateActionTypeToVn('expire')).toBe('Hết hạn');
+      expect(translateActionTypeToVn('expire')).toBe('Hết hạn dữ liệu (chưa xác định đối tượng)');
       expect(translateActionTypeToVn('assign_room')).toBe('Gán phòng');
       expect(translateActionTypeToVn('Assign Room')).toBe('Gán phòng');
     });

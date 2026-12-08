@@ -4,6 +4,7 @@ import {
   InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
+import { normalizeAuditIp } from '../../../common/utils/audit-request-context';
 import {
   AuditLogQueryRepository,
   AuditLogFilters,
@@ -111,7 +112,7 @@ export class AuditLogQueryService {
    * - userId có giá trị → actorUserId=userId, actorName=user.full_name
    *
    * KHÔNG map: oldValueJson, newValueJson, metadataJson,
-   * ipAddress, userAgent, requestId (FR-025).
+   * userAgent, requestId. IP nguồn được trả để hiển thị trong nhật ký quản trị.
    */
   private mapRow(row: {
     id: string;
@@ -123,6 +124,7 @@ export class AuditLogQueryService {
     severity: string;
     user_full_name: string | null;
     user_avatar_url?: string | null;
+    ip_address?: string | null;
   }): AuditLogItemDto {
     const actorUserId = row.user_id ?? null;
     const actorName =
@@ -141,6 +143,7 @@ export class AuditLogQueryService {
       entityType: row.entity_type,
       entityId: row.entity_id ?? null,
       severity: row.severity,
+      ipAddress: normalizeAuditIp(row.ip_address),
     };
   }
 
@@ -154,6 +157,7 @@ export class AuditLogQueryService {
       return rows.map((r) => ({
         actionType: r.action_type,
         count: r.count,
+        ...(r.entity_types ? { entityTypes: r.entity_types } : {}),
       }));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';

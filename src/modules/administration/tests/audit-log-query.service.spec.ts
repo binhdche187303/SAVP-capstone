@@ -34,6 +34,7 @@ describe('AuditLogQueryService', () => {
       severity: string;
       user_full_name: string | null;
       user_avatar_url: string | null;
+      ip_address: string | null;
     }> = {},
   ) => ({
     id: 'uuid-1',
@@ -299,6 +300,14 @@ describe('AuditLogQueryService', () => {
   // listActionTypes — nguồn dựng dropdown lọc từ dữ liệu thật
   // ---------------------------------------------------------------------------
   describe('listActionTypes', () => {
+    it('returns entity types so generic actions have precise filter labels', async () => {
+      repositoryMock.findDistinctActionTypes.mockResolvedValue([
+        { action_type: 'enable', count: 2, entity_types: ['iot_devices'] },
+      ]);
+      expect(await service.listActionTypes()).toEqual([
+        { actionType: 'enable', count: 2, entityTypes: ['iot_devices'] },
+      ]);
+    });
     it('should map repository rows to { actionType, count }', async () => {
       repositoryMock.findDistinctActionTypes.mockResolvedValue([
         { action_type: 'login', count: 120 },
@@ -329,7 +338,7 @@ describe('AuditLogQueryService', () => {
   // ---------------------------------------------------------------------------
   describe('T025 — response shape', () => {
     it('should only include allowed fields in each item', async () => {
-      const row = makeRow();
+      const row = makeRow({ ip_address: '::ffff:192.168.1.15' });
       repositoryMock.findPaginated.mockResolvedValue([row]);
       repositoryMock.countMatching.mockResolvedValue(1);
 
@@ -350,7 +359,7 @@ describe('AuditLogQueryService', () => {
       expect(item).not.toHaveProperty('oldValueJson');
       expect(item).not.toHaveProperty('newValueJson');
       expect(item).not.toHaveProperty('metadataJson');
-      expect(item).not.toHaveProperty('ipAddress');
+      expect(item.ipAddress).toBe('192.168.1.15');
       expect(item).not.toHaveProperty('userAgent');
       expect(item).not.toHaveProperty('requestId');
     });

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { auditRequestContext } from '../../../common/utils/audit-request-context';
 import {
   AuditLogsService,
   LogActionDto,
@@ -47,6 +48,46 @@ describe('AuditLogsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('inherits each request IP independently for service logs without an explicit IP', async () => {
+    const module = await buildModule(true, true);
+    service = module.get<AuditLogsService>(AuditLogsService);
+    await Promise.all(
+      ['192.168.1.10', '192.168.1.20'].map((ipAddress) =>
+        auditRequestContext.run({ ipAddress }, async () => {
+          await new Promise((resolve) => setImmediate(resolve));
+          await service.logAction({
+            actionType: ipAddress,
+            entityType: 'analytics',
+          });
+        }),
+      ),
+    );
+    for (const ip of ['192.168.1.10', '192.168.1.20']) {
+      expect(mockRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ actionType: ip, ipAddress: ip }),
+      );
+    }
+    await service.logAction({ actionType: 'background', entityType: 'system' });
+    expect(mockRepo.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ipAddress: null }),
+    );
+  });
+
+  it('preserves an explicitly supplied IP over the current request IP', async () => {
+    const module = await buildModule(true, true);
+    service = module.get<AuditLogsService>(AuditLogsService);
+    await auditRequestContext.run({ ipAddress: '192.168.1.10' }, () =>
+      service.logAction({
+        actionType: 'test',
+        entityType: 'system',
+        ipAddress: '::ffff:192.168.1.30',
+      }),
+    );
+    expect(mockRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ ipAddress: '192.168.1.30' }),
+    );
   });
 
   describe('when AUDIT_LOG_ENABLED=true', () => {

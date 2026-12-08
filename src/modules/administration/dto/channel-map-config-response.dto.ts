@@ -8,6 +8,8 @@ export class ChannelMapConfigItemDto {
   key: string;
   kind: 'map' | 'threshold';
   value: Record<string, string> | number | null;
+  /** Giá trị đang được áp dụng, gồm giá trị dự phòng khi chưa cấu hình. */
+  effectiveValue?: number;
   configGroup: string;
   description: string;
   updatedAt: Date | null;

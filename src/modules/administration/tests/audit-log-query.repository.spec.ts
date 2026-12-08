@@ -36,6 +36,7 @@ describe('AuditLogQueryRepository', () => {
         unknown[],
       ];
       expect(sql).not.toMatch(/WHERE/i);
+      expect(sql).toContain('al.ip_address');
       expect(params).toEqual([20, 0]); // limit=20, offset=0
     });
 
@@ -146,6 +147,7 @@ describe('AuditLogQueryRepository', () => {
 
       const [sql] = mockDataSource.query.mock.calls[0] as [string, unknown[]];
       expect(sql).toMatch(/GROUP BY al\.action_type/i);
+      expect(sql).toMatch(/ARRAY_AGG\(DISTINCT al\.entity_type/i);
       expect(sql).toMatch(/ORDER BY COUNT\(\*\) DESC/i);
     });
 
