@@ -59,11 +59,13 @@ export const envValidationSchema = Joi.object({
 
   // --- D1. Signed Download Token ---
   MEDIA_DOWNLOAD_TOKEN_SECRET: Joi.string().min(16).required(),
+  // Thời hạn để DÙNG LẦN ĐẦU link ký (?token=) — ngắn vì token nằm trên URL. Sau lần dùng
+  // đầu, link chỉ còn hiệu lực cho đúng client đó (xem MediaFilesService.claimSignedDownload).
   MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS: Joi.number()
     .integer()
-    .min(60)
+    .min(30)
     .max(3600)
-    .default(600),
+    .default(120),
   API_PUBLIC_BASE_URL: Joi.string().uri().default('http://localhost:3000'),
 
   // ─── E. OTP ──────────────────────────────────────────────────────────────────

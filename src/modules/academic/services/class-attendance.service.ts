@@ -5,6 +5,21 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+
+/**
+ * Ảnh bằng chứng được FE hiển thị qua <img src> và <a href> — chỉ nhận data URL ảnh
+ * (png/jpeg/webp). Chặn lưu `javascript:...` / URL ngoài (Stored XSS, theo dõi người xem).
+ */
+const EVIDENCE_IMAGE_RE = /^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=\s]+$/;
+function assertEvidenceImage(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || !EVIDENCE_IMAGE_RE.test(value)) {
+    throw new BadRequestException(
+      'Ảnh bằng chứng không hợp lệ (chỉ nhận ảnh PNG/JPEG/WEBP dạng base64).',
+    );
+  }
+  return value;
+}
 import { HgVisionRecognizedFace, HgVisionService } from './hgvision.service.js';
 import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
 
@@ -598,6 +613,8 @@ export class ClassAttendanceService {
     if (!body.classId) {
       throw new BadRequestException('classId is required');
     }
+    body.snapshotImageBase64 =
+      assertEvidenceImage(body.snapshotImageBase64) ?? undefined;
     const classId = await this.assertClassAccess(currentUserId, body.classId, [
       PERM.MANAGE,
     ]);
@@ -792,6 +809,7 @@ export class ClassAttendanceService {
         'classId, studentId, status và reason là bắt buộc',
       );
     }
+    body.evidenceImage = assertEvidenceImage(body.evidenceImage) ?? undefined;
     const classId = await this.assertClassAccess(currentUserId, body.classId, [
       PERM.MANAGE,
     ]);

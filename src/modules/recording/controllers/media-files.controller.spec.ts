@@ -228,16 +228,18 @@ describe('MediaFilesController list/detail/visibility (REC-006)', () => {
   });
 
   it('list → data + meta', async () => {
-    const r = await controller.list('m1', { page: 1 });
-    expect(serviceMock.list).toHaveBeenCalledWith('m1', { page: 1 });
+    const r = await controller.list('m1', { page: 1 }, {
+      user: { userId: 'u1' },
+    } as any);
+    expect(serviceMock.list).toHaveBeenCalledWith('m1', { page: 1 }, 'u1');
     expect(r.success).toBe(true);
     expect(r.data).toHaveLength(1);
     expect(r.meta).toEqual({ total: 1 });
   });
 
   it('detail → data', async () => {
-    const r = await controller.detail('f1');
-    expect(serviceMock.detail).toHaveBeenCalledWith('f1');
+    const r = await controller.detail('f1', { user: { userId: 'u1' } } as any);
+    expect(serviceMock.detail).toHaveBeenCalledWith('f1', 'u1');
     expect(r.data).toMatchObject({ id: 'f1' });
   });
 
@@ -265,6 +267,7 @@ describe('MediaFilesController.secureDownload — Content-Disposition theo mimeT
 
   const setupResolved = (mimeType: string) => {
     serviceMock = {
+      claimSignedDownload: jest.fn().mockResolvedValue(true),
       resolveSecureDownload: jest.fn().mockResolvedValue({
         kind: 'local',
         path: '/rec/f1.bin',
@@ -276,7 +279,11 @@ describe('MediaFilesController.secureDownload — Content-Disposition theo mimeT
     storageServiceMock = {
       verifySignedDownloadToken: jest
         .fn()
-        .mockReturnValue({ mediaFileId: 'f1' }),
+        .mockReturnValue({
+          mediaFileId: 'f1',
+          nonce: 'n'.repeat(32),
+          expiresAtMs: Date.now() + 60_000,
+        }),
     };
     controller = new MediaFilesController(storageServiceMock, serviceMock);
     stream = new FakeStream();
@@ -317,6 +324,45 @@ describe('MediaFilesController.secureDownload — Content-Disposition theo mimeT
     },
   );
 
+  it.each([['image/svg+xml'], ['text/html']])(
+    'mimeType=%s → ép attachment (chặn Stored XSS cùng origin)',
+    async (mimeType) => {
+      setupResolved(mimeType);
+      const res = fakeRes();
+      await controller.secureDownload('tok', 'f1', { url: '/x' } as any, res);
+      expect(res.setHeader).toHaveBeenCalledWith(
+        'Content-Disposition',
+        expect.stringMatching(/^attachment;/),
+      );
+    },
+  );
+
+  it('đặt header chống cache/Referer cho URL chứa token', async () => {
+    setupResolved('application/pdf');
+    const res = fakeRes();
+    await controller.secureDownload('tok', 'f1', { url: '/x' } as any, res);
+    expect(res.setHeader).toHaveBeenCalledWith(
+      'Cache-Control',
+      'private, no-store',
+    );
+    expect(res.setHeader).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer');
+  });
+
+  it('link đã được client khác dùng → 403', async () => {
+    setupResolved('application/pdf');
+    serviceMock.claimSignedDownload.mockResolvedValue(false);
+    const res = fakeRes();
+    res.json = jest.fn();
+    await controller.secureDownload(
+      'tok',
+      'f1',
+      { url: '/x', ip: '10.0.0.9' } as any,
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(serviceMock.resolveSecureDownload).not.toHaveBeenCalled();
+  });
+
   it('token không hợp lệ → 403, không lộ nhánh Content-Disposition', async () => {
     setupResolved('application/pdf');
     storageServiceMock.verifySignedDownloadToken.mockReturnValue(null);
@@ -341,6 +387,7 @@ describe('MediaFilesController.secureDownload — Range/206 (FIX 2026-08-15)', (
 
   beforeEach(() => {
     serviceMock = {
+      claimSignedDownload: jest.fn().mockResolvedValue(true),
       resolveSecureDownload: jest.fn().mockResolvedValue({
         kind: 'local',
         path: '/rec/f1.mp4',
@@ -352,7 +399,11 @@ describe('MediaFilesController.secureDownload — Range/206 (FIX 2026-08-15)', (
     storageServiceMock = {
       verifySignedDownloadToken: jest
         .fn()
-        .mockReturnValue({ mediaFileId: 'f1' }),
+        .mockReturnValue({
+          mediaFileId: 'f1',
+          nonce: 'n'.repeat(32),
+          expiresAtMs: Date.now() + 60_000,
+        }),
     };
     controller = new MediaFilesController(storageServiceMock, serviceMock);
     stream = new FakeStream();

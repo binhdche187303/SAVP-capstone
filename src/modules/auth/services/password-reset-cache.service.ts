@@ -2,7 +2,9 @@ import {
   Injectable,
   InternalServerErrorException,
   Logger,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PasswordResetOtpSession } from '../types/password-reset.types';
 import { RedisService } from '../../redis/redis.service';
 
@@ -14,7 +16,10 @@ export class PasswordResetCacheService {
   private readonly LIMIT_PREFIX = 'otp_limit:password_reset:';
   private readonly BLOCK_PREFIX = 'otp_blocked:password_reset:';
 
-  constructor(private readonly redisService: RedisService) {}
+  constructor(
+    private readonly redisService: RedisService,
+    @Optional() private readonly configService?: ConfigService,
+  ) {}
 
   async getOtpSession(email: string): Promise<PasswordResetOtpSession | null> {
     try {
@@ -160,7 +165,15 @@ export class PasswordResetCacheService {
   async invalidateUserTokens(userId: string, ttlMs: number): Promise<void> {
     try {
       const key = `auth:user:${userId}:invalid_after`;
-      const ttlSeconds = Math.ceil(ttlMs / 1000);
+      // Mốc phải sống ít nhất bằng vòng đời refresh token: hết hạn sớm hơn thì refresh token
+      // cũ (cấp trước khi đổi mật khẩu) lại dùng được.
+      const refreshTtlSeconds = Number(
+        this.configService?.get<number>('AUTH_REFRESH_TOKEN_TTL_SECONDS') ?? 0,
+      );
+      const ttlSeconds = Math.max(
+        Math.ceil(ttlMs / 1000),
+        Number.isFinite(refreshTtlSeconds) ? refreshTtlSeconds : 0,
+      );
       await this.redisService.setWithTtl(key, String(Date.now()), ttlSeconds);
     } catch (error) {
       this.logger.error(

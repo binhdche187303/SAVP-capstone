@@ -31,6 +31,9 @@ export interface SaveFileResult {
  * Mọi path đều resolve từ STORAGE_LOCAL_PATH (mặc định: ./uploads).
  * URL public được build từ STORAGE_PUBLIC_BASE_URL.
  */
+const SIGNED_DOWNLOAD_TOKEN_VERSION = 'v2';
+const SIGNED_DOWNLOAD_TOKEN_SCOPE = 'media:read';
+
 @Injectable()
 export class StorageService implements OnModuleInit {
   private readonly logger = new Logger(StorageService.name);
@@ -372,8 +375,12 @@ export class StorageService implements OnModuleInit {
   }
 
   /**
-   * Generate a signed download token (HMAC-SHA256) for a media file.
-   * Token contains mediaFileId + expiry, signed with MEDIA_DOWNLOAD_TOKEN_SECRET.
+   * Link ký tải file (HMAC-SHA256, MEDIA_DOWNLOAD_TOKEN_SECRET).
+   * Payload: `v2|media:read|<mediaFileId>|<expiresAtMs>|<nonce>`
+   *  - phạm vi cố định `media:read`: chỉ ĐỌC đúng 1 file, không dùng được cho việc khác;
+   *  - nonce ngẫu nhiên: route secure-download "nhận" nonce cho client dùng đầu tiên
+   *    (MediaFilesService.claimSignedDownload) ⇒ link dùng 1 lần theo client;
+   *  - thời hạn ngắn (MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS, mặc định 120 giây).
    */
   generateSignedDownloadToken(
     mediaFileId: string,
@@ -386,14 +393,21 @@ export class StorageService implements OnModuleInit {
     if (!secret) {
       throw new Error('MEDIA_DOWNLOAD_TOKEN_SECRET is not configured');
     }
-    const defaultTtl = this.configService.get<number>(
-      'MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS',
-      600,
+    const defaultTtl = Number(
+      this.configService.get<number>('MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS', 120),
     );
-    const ttl = ttlSeconds ?? defaultTtl;
+    // Không cho caller kéo dài quá mức cấu hình chung.
+    const ttl = Math.min(ttlSeconds ?? defaultTtl, defaultTtl);
     const expiresAtEpochMs = Date.now() + ttl * 1000;
     const expiresAt = new Date(expiresAtEpochMs).toISOString();
-    const payload = mediaFileId + '|' + expiresAtEpochMs;
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const payload = [
+      SIGNED_DOWNLOAD_TOKEN_VERSION,
+      SIGNED_DOWNLOAD_TOKEN_SCOPE,
+      mediaFileId,
+      expiresAtEpochMs,
+      nonce,
+    ].join('|');
     const hmac = crypto
       .createHmac('sha256', secret)
       .update(payload, 'utf8')
@@ -403,15 +417,21 @@ export class StorageService implements OnModuleInit {
   }
 
   /**
-   * Verify a signed download token. Returns the mediaFileId if valid, null otherwise.
+   * Kiểm tra chữ ký + phạm vi của link ký. KHÔNG kiểm tra hết hạn ở đây — route
+   * secure-download quyết định (cho phép client đã "nhận" link tiếp tục tua media
+   * sau mốc hết hạn, xem MediaFilesService.claimSignedDownload).
    */
-  verifySignedDownloadToken(token: string): { mediaFileId: string } | null {
+  verifySignedDownloadToken(token: string): {
+    mediaFileId: string;
+    nonce: string;
+    expiresAtMs: number;
+  } | null {
     const secret = this.configService.get<string>(
       'MEDIA_DOWNLOAD_TOKEN_SECRET',
       '',
     );
-    if (!secret) return null;
-    let decoded;
+    if (!secret || typeof token !== 'string' || !token) return null;
+    let decoded: string;
     try {
       decoded = Buffer.from(token, 'base64url').toString('utf8');
     } catch {
@@ -426,23 +446,28 @@ export class StorageService implements OnModuleInit {
       .update(payload, 'utf8')
       .digest('hex');
     if (receivedHmac.length !== expectedHmac.length) return null;
-    try {
-      if (
-        !crypto.timingSafeEqual(
-          Buffer.from(receivedHmac, 'utf8'),
-          Buffer.from(expectedHmac, 'utf8'),
-        )
+    if (
+      !crypto.timingSafeEqual(
+        Buffer.from(receivedHmac, 'utf8'),
+        Buffer.from(expectedHmac, 'utf8'),
       )
-        return null;
-    } catch {
+    ) {
       return null;
     }
-    const lastPipe = payload.lastIndexOf('|');
-    if (lastPipe === -1) return null;
-    const mediaFileId = payload.slice(0, lastPipe);
-    const expiresAtEpochMs = parseInt(payload.slice(lastPipe + 1), 10);
-    if (Date.now() > expiresAtEpochMs) return null;
-    return { mediaFileId };
+    const parts = payload.split('|');
+    if (parts.length !== 5) return null;
+    const [version, scope, mediaFileId, expiresAtRaw, nonce] = parts;
+    if (
+      version !== SIGNED_DOWNLOAD_TOKEN_VERSION ||
+      scope !== SIGNED_DOWNLOAD_TOKEN_SCOPE ||
+      !mediaFileId ||
+      !/^[0-9a-f]{32}$/.test(nonce)
+    ) {
+      return null;
+    }
+    const expiresAtMs = parseInt(expiresAtRaw, 10);
+    if (!Number.isFinite(expiresAtMs)) return null;
+    return { mediaFileId, nonce, expiresAtMs };
   }
   getDriver(): string {
     return this.storageDriver;

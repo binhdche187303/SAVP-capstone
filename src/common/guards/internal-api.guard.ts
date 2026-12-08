@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
+import { timingSafeEqual } from 'crypto';
 
 @Injectable()
 export class InternalApiGuard implements CanActivate {
@@ -41,7 +42,7 @@ export class InternalApiGuard implements CanActivate {
       });
     }
 
-    if (apiKey !== this.validApiKey) {
+    if (!this.constantTimeEqual(apiKey, this.validApiKey)) {
       throw new UnauthorizedException({
         message: 'Invalid API key',
         error: 'INVALID_API_KEY',
@@ -49,5 +50,12 @@ export class InternalApiGuard implements CanActivate {
     }
 
     return true;
+  }
+
+  private constantTimeEqual(a: string, b: string): boolean {
+    const ab = Buffer.from(a);
+    const bb = Buffer.from(b);
+    if (ab.length !== bb.length) return false;
+    return timingSafeEqual(ab, bb);
   }
 }

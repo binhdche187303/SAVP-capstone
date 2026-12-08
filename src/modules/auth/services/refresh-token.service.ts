@@ -16,6 +16,7 @@ interface RefreshTokenPayload {
   sub: string;
   jti: string;
   exp: number;
+  iat?: number;
 }
 
 export interface RefreshResult {
@@ -71,6 +72,23 @@ export class RefreshTokenService {
       });
     }
 
+    // Đổi/đặt lại mật khẩu, xoá/khoá tài khoản ghi mốc auth:user:{id}:invalid_after.
+    // JwtAuthGuard đã chặn access token cũ theo mốc này; refresh token cũng phải bị chặn,
+    // nếu không kẻ giữ refresh token vẫn xin được access token MỚI sau khi nạn nhân đổi mật khẩu.
+    const invalidAfter = await this.redisService.get(
+      `auth:user:${payload.sub}:invalid_after`,
+    );
+    if (
+      invalidAfter !== null &&
+      typeof payload.iat === 'number' &&
+      payload.iat * 1000 < parseInt(invalidAfter, 10)
+    ) {
+      throw new UnauthorizedException({
+        code: AUTH_ERROR_CODES.REFRESH_TOKEN_REVOKED,
+        message: 'Refresh token has been revoked.',
+      });
+    }
+
     const user = await this.usersAuthRepository.findById(payload.sub);
     if (!user) {
       // Khong phan biet "user khong ton tai" vs "user bi khoa" ra ngoai API (SEC-02).
@@ -97,24 +115,16 @@ export class RefreshTokenService {
       });
     }
 
-    const newJti = randomUUID();
-    const [newAccessToken, newRefreshToken] = await Promise.all([
-      this.tokenService.generateAccessToken({
-        sub: user.id,
-        jti: newJti,
-        email: user.email,
-      }),
-      this.tokenService.generateRefreshToken({ sub: user.id, jti: newJti }),
-    ]);
-
+    // Thu hồi jti cũ NGUYÊN TỬ (SET NX): 2 request refresh đồng thời cùng 1 token
+    // chỉ 1 bên thắng — bên còn lại bị coi là dùng lại token đã xoay vòng.
     const ttlMillis = payload.exp * 1000 - Date.now();
     if (ttlMillis > 0) {
+      let claimed: boolean;
       try {
-        const ttlSeconds = Math.ceil(ttlMillis / 1000);
-        await this.redisService.setWithTtl(
+        claimed = await this.redisService.setNxWithTtl(
           `blacklist:${payload.jti}`,
           '1',
-          ttlSeconds,
+          Math.ceil(ttlMillis / 1000),
         );
       } catch (error) {
         this.logger.error(
@@ -126,7 +136,23 @@ export class RefreshTokenService {
           message: 'Cannot process refresh at the moment.',
         });
       }
+      if (!claimed) {
+        throw new UnauthorizedException({
+          code: AUTH_ERROR_CODES.REFRESH_TOKEN_REVOKED,
+          message: 'Refresh token has been revoked.',
+        });
+      }
     }
+
+    const newJti = randomUUID();
+    const [newAccessToken, newRefreshToken] = await Promise.all([
+      this.tokenService.generateAccessToken({
+        sub: user.id,
+        jti: newJti,
+        email: user.email,
+      }),
+      this.tokenService.generateRefreshToken({ sub: user.id, jti: newJti }),
+    ]);
 
     return {
       accessToken: newAccessToken,
