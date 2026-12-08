@@ -154,4 +154,35 @@ describe('JwtAuthGuard', () => {
     const result = await guard.canActivate(context);
     expect(result).toBe(true);
   });
+
+  describe('token qua query string bị từ chối', () => {
+    const ctx = (request: any): ExecutionContext =>
+      ({
+        switchToHttp: () => ({ getRequest: () => request }),
+        getHandler: () => jest.fn(),
+      }) as any;
+
+    it('chỉ có ?token= (không header) → 401, không verify', async () => {
+      jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1' });
+      await expect(
+        guard.canActivate(ctx({ headers: {}, query: { token: 'valid-token' } })),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(jwtService.verifyAsync).not.toHaveBeenCalled();
+    });
+
+    it('header Bearer → hợp lệ (query bị bỏ qua)', async () => {
+      jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1', jti: 'j' });
+      redisService.exists.mockResolvedValue(false);
+      redisService.get.mockResolvedValue(null);
+      const request: any = {
+        headers: { authorization: 'Bearer header-token' },
+        query: { token: 'query-token' },
+      };
+      await expect(guard.canActivate(ctx(request))).resolves.toBe(true);
+      expect(jwtService.verifyAsync).toHaveBeenCalledWith(
+        'header-token',
+        expect.anything(),
+      );
+    });
+  });
 });

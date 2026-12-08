@@ -1,14 +1,13 @@
 import { Reflector } from '@nestjs/core';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { IvssDeviceEventSnapshotController } from './ivss-device-event-snapshot.controller.js';
-import { JwtQueryOrHeaderAuthGuard } from '../../auth/guards/jwt-query-or-header-auth.guard.js';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
 import { PERMISSIONS_KEY } from '../../auth/decorators/require-permissions.decorator.js';
 
 /**
  * RBAC metadata (F-F fix) — xác nhận route snapshot dùng ĐÚNG
- * JwtQueryOrHeaderAuthGuard (KHÔNG phải JwtAuthGuard gốc — đó là lý do tách
+ * JwtAuthGuard gốc (chỉ header Bearer; trước đây từng dùng guard nhận ?token=, đã bỏ)
  * controller riêng) + cùng permission `ivss.access_log.read` như bản gốc.
  */
 describe('IvssDeviceEventSnapshotController — RBAC metadata (F-F fix)', () => {
@@ -22,16 +21,14 @@ describe('IvssDeviceEventSnapshotController — RBAC metadata (F-F fix)', () => 
     expect(perms).toEqual(['ivss.access_log.read']);
   });
 
-  it('gắn JwtQueryOrHeaderAuthGuard (KHÔNG phải JwtAuthGuard gốc) + PermissionsGuard', () => {
+  it('gắn JwtAuthGuard gốc (chỉ header, KHÔNG ?token=) + PermissionsGuard', () => {
     const guards = (Reflect.getMetadata(
       GUARDS_METADATA,
       IvssDeviceEventSnapshotController,
     ) ?? []) as unknown[];
     expect(guards).toEqual(
-      expect.arrayContaining([JwtQueryOrHeaderAuthGuard, PermissionsGuard]),
+      expect.arrayContaining([JwtAuthGuard, PermissionsGuard]),
     );
-    // JwtAuthGuard gốc KHÔNG được gắn trực tiếp — chỉ subclass của nó.
-    expect(guards).not.toContain(JwtAuthGuard);
   });
 
   it('snapshot: không tự đặt permission riêng đè lên class', () => {
