@@ -26,7 +26,7 @@ interface IdRow {
 }
 interface UserRow {
   id: string;
-  user_id: string;
+  user_id: string | null;
 }
 interface ConfigRow {
   config_json: Record<string, unknown> | null;
@@ -34,7 +34,7 @@ interface ConfigRow {
 
 /** Kết quả resolve biển → chủ xe (QC-7): user + đăng ký xe (cho gate_access_logs). */
 interface ResolvedVehicle {
-  userId: string;
+  userId: string | null;
   vehicleRegistrationId: string;
 }
 
@@ -114,8 +114,8 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
 
       // ĐIỂM CHÈN 1 (QĐ-9) — UC9/UC-108 (VCC-001) đã DỜI XUỐNG SAU khối INSERT theo FR-008b:
       // evaluate() cần source_event_id lấy từ RETURNING id. Xem "ĐIỂM CHÈN 1 (dời)" bên dưới.
-      const matchState = userId ? 'matched' : 'unmatched';
-      const processedStatus = userId ? 'processed' : 'unmatched';
+      const matchState = resolved ? 'matched' : 'unmatched';
+      const processedStatus = resolved ? 'processed' : 'unmatched';
       const { eventTime, utcFallback } = this.parseUtc(evt.utc);
 
       // GAW-001 (UC-105): resolve zone (QĐ-2) + gate-direction (QĐ-3, channel_direction_map
@@ -254,7 +254,7 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
           { channelId: evt.channelId, direction },
           eventId ?? undefined,
           // STT 20 (perf): matched = đăng ký active đã resolve ở trên → evaluate bỏ query đăng ký.
-          { registeredActive: userId !== null },
+          { registeredActive: resolved !== null },
         )
         .catch((e: unknown) =>
           this.logger.error(
@@ -517,10 +517,10 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
   ): Promise<ResolvedVehicle | null> {
     const rows: UserRow[] = await this.dataSource.manager.query(
       `SELECT vr.id, vr.user_id FROM vehicle_registrations vr
-       JOIN users u ON u.id = vr.user_id
+       LEFT JOIN users u ON u.id = vr.user_id
        WHERE vr.plate_number = $1 AND vr.status = 'active' AND vr.deleted_at IS NULL
-         AND u.deleted_at IS NULL
-         AND (u.account_expires_at IS NULL OR u.account_expires_at >= NOW())
+         AND (vr.owner_type = 'school' OR (u.id IS NOT NULL AND u.deleted_at IS NULL
+         AND (u.account_expires_at IS NULL OR u.account_expires_at >= NOW())))
        LIMIT 1`,
       [plateNumber],
     );

@@ -109,9 +109,13 @@ export class VehicleRegistrationService {
   }
 
   async register(
-    userId: string,
+    userId: string | null,
     dto: CreateVehicleRegistrationDto,
+    ownerType: 'personal' | 'school' = 'personal',
   ): Promise<VehicleRegistrationEntity> {
+    if (ownerType === 'personal' && !userId) {
+      throw new BadRequestException('Vui lòng chọn chủ xe cá nhân.');
+    }
     const plateNumber = this.checkedPlate(dto.plateRaw);
 
     // OQ-3: pre-check trùng biển đang sống — KHÔNG lộ user nào giữ biển.
@@ -123,7 +127,8 @@ export class VehicleRegistrationService {
     }
 
     const entity = this.repo.create({
-      userId,
+      userId: ownerType === 'school' ? null : userId,
+      ownerType,
       plateRaw: dto.plateRaw,
       plateNumber,
       vehicleType: dto.vehicleType ?? null,
@@ -306,9 +311,12 @@ export class VehicleRegistrationService {
       qb.andWhere('vr.userId = :uid', { uid: query.userId });
     }
     if (query.owner) {
-      qb.andWhere('(u.fullName ILIKE :o OR u.email ILIKE :o)', {
-        o: `%${query.owner}%`,
-      });
+      qb.andWhere(
+        "(u.fullName ILIKE :o OR u.email ILIKE :o OR (vr.ownerType = 'school' AND unaccent('Trường Đại học Kinh tế – Luật') ILIKE unaccent(:o)))",
+        {
+          o: `%${query.owner}%`,
+        },
+      );
     }
     if (query.search) {
       // Escape ký tự đặc biệt của LIKE để từ khóa được so khớp nguyên văn
@@ -316,7 +324,7 @@ export class VehicleRegistrationService {
       const plate = normalizePlate(query.search);
       const plateCond = plate ? ' OR vr.plateNumber ILIKE :sp' : '';
       qb.andWhere(
-        `(unaccent(u.fullName) ILIKE unaccent(:s) OR u.email ILIKE :s${plateCond})`,
+        `(unaccent(u.fullName) ILIKE unaccent(:s) OR u.email ILIKE :s OR (vr.ownerType = 'school' AND unaccent('Trường Đại học Kinh tế – Luật') ILIKE unaccent(:s))${plateCond})`,
         { s: kw, ...(plate ? { sp: `%${plate}%` } : {}) },
       );
     }
@@ -327,7 +335,10 @@ export class VehicleRegistrationService {
       .select('COUNT(*)', 'total')
       .addSelect(`COUNT(*) FILTER (WHERE vr.status = 'active')`, 'active')
       .addSelect(`COUNT(*) FILTER (WHERE vr.status = 'disabled')`, 'disabled')
-      .addSelect('COUNT(DISTINCT vr.userId)', 'owners')
+      .addSelect(
+        "COUNT(DISTINCT CASE WHEN vr.owner_type = 'school' THEN 'school' ELSE vr.user_id::text END)",
+        'owners',
+      )
       .getRawOne<Record<keyof VehicleRegistrationSummary, string | number>>();
     const summary: VehicleRegistrationSummary = {
       total: Number(summaryRaw?.total ?? 0),

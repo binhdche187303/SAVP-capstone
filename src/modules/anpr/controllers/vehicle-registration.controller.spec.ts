@@ -62,10 +62,14 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
       userId: 'target-user',
       plateRaw: '30A-123.45',
     });
-    expect(service.register).toHaveBeenCalledWith('target-user', {
-      userId: 'target-user',
-      plateRaw: '30A-123.45',
-    });
+    expect(service.register).toHaveBeenCalledWith(
+      'target-user',
+      {
+        userId: 'target-user',
+        plateRaw: '30A-123.45',
+      },
+      'personal',
+    );
     expect(r.data).toMatchObject({ plate_number: '30A12345' });
     expect(r.message).toBe('Vehicle registered successfully');
   });

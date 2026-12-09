@@ -26,6 +26,7 @@ interface HistoryRow {
   user_id?: string | null;
   owner_id?: string | null;
   owner_full_name?: string | null;
+  owner_type?: string | null;
   owner_avatar_url?: string | null;
   owner_email?: string | null;
   owner_department?: string | null;
@@ -80,6 +81,7 @@ export interface VehicleHistoryItem {
    * design — xem comment userId, và DTO ownerName).
    */
   owner?: VehicleOwnerInfo | null;
+  ownerName?: string | null;
 }
 
 export interface VehicleOwnerInfo {
@@ -348,6 +350,7 @@ export class VehicleHistoryService {
     const ownerCols = includeUserId
       ? `, u.id                 AS owner_id,
               u.full_name       AS owner_full_name,
+              vr.owner_type     AS owner_type,
               u.avatar_url      AS owner_avatar_url,
               u.email           AS owner_email,
               d.department_name AS owner_department`
@@ -420,6 +423,8 @@ export class VehicleHistoryService {
         };
         if (includeUserId) {
           item.userId = r.user_id ?? null;
+          item.ownerName =
+            r.owner_type === 'school' ? 'Trường Đại học Kinh tế – Luật' : null;
           item.owner = r.owner_id
             ? {
                 id: r.owner_id,

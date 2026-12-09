@@ -851,7 +851,7 @@ export class UsersController {
   @ApiForbiddenResponse({
     description: 'Không đủ quyền hạn (thiếu permission accounts.user.list).',
   })
-  async listUsers(@Query() query: ListUsersQueryDto): Promise<{
+  async listUsers(@Query() query: ListUsersQueryDto, @Req() request?: Request): Promise<{
     success: boolean;
     message: string;
     data: UserListItemDto[];
@@ -859,7 +859,7 @@ export class UsersController {
   }> {
     const page = query.page || 1;
     const limit = query.limit || 20;
-    const { data, total } = await this.usersService.listUsers(query);
+    const { data, total } = await this.usersService.listUsers(query, (request?.['user'] as { userId?: string } | undefined)?.userId);
 
     return {
       success: true,

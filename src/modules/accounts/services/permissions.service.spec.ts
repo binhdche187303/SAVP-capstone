@@ -99,6 +99,14 @@ describe('PermissionsService', () => {
     });
   });
 
+  it('uses an ID tie-breaker for stable permission pages', async () => {
+    repo.findAndCount.mockResolvedValue([[], 0]);
+    await service.findAll({ page: 2, limit: 100 });
+    expect(repo.findAndCount).toHaveBeenCalledWith(expect.objectContaining({
+      order: { createdAt: 'desc', id: 'ASC' }, skip: 100, take: 100,
+    }));
+  });
+
   describe('findOne', () => {
     it('[AC-003] should return permission by id', async () => {
       repo.findOne.mockResolvedValue(mockPermission);

@@ -73,6 +73,42 @@ export class EquipmentService {
     private readonly notificationsService: NotificationsService,
   ) {}
 
+  async getReportRooms(userId: string) {
+    const guards: { allowed: boolean }[] = await this.dataSource.query(
+      `SELECT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+        WHERE ur.user_id = $1 AND ur.is_active AND r.is_active
+          AND (ur.expired_at IS NULL OR ur.expired_at > NOW())
+          AND r.role_code = 'GUARD') AS allowed`,
+      [userId],
+    );
+    const allRooms = guards[0]?.allowed === true;
+    const rooms: {
+      id: string;
+      roomName: string;
+      roomCode: string;
+      location: string | null;
+    }[] = await this.dataSource.query(
+      `SELECT r.id, r.room_name AS "roomName", r.room_code AS "roomCode",
+          r.location_description AS location
+       FROM rooms r WHERE r.deleted_at IS NULL AND (
+         $2::boolean OR EXISTS (
+           SELECT 1 FROM meetings m WHERE m.room_id = r.id AND m.deleted_at IS NULL
+             AND m.status = 'completed' AND m.end_time <= NOW()
+             AND (m.organizer_id = $1 OR m.host_id = $1 OR EXISTS (
+               SELECT 1 FROM meeting_participants mp WHERE mp.meeting_id = m.id AND mp.user_id = $1))
+         ) OR EXISTS (
+           SELECT 1 FROM class_sections cs WHERE cs.lecturer_user_id = $1
+             AND cs.deleted_at IS NULL AND cs.status <> 'cancelled'
+             AND (cs.default_room_id = r.id OR EXISTS (
+               SELECT 1 FROM class_sessions sess WHERE sess.class_section_id = cs.id
+                 AND sess.room_id = r.id AND sess.status <> 'cancelled'))
+         )
+       ) ORDER BY r.room_name, r.room_code`,
+      [userId, allRooms],
+    );
+    return { rooms, scope: allRooms ? 'all' : 'personal' };
+  }
+
   /**
    * Kiểm serial_number đã tồn tại (kể cả soft-deleted). Chỉ gọi khi serial có giá trị.
    */

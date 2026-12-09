@@ -212,6 +212,19 @@ describe('HgvisionPlateSyncService', () => {
       expect(lastRegMark()).toMatchObject({ hgvisionSyncStatus: 'synced' });
     });
 
+    it('xe nhà trường gửi tên trường thay cho tài khoản cá nhân', async () => {
+      const { svc, client } = setup({
+        reg: { ...reg, ownerType: 'school', userId: null, user: undefined },
+      });
+      await svc.syncPlate('51A12345');
+      expect(client.createPlate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ident: 'Trường Đại học Kinh tế – Luật',
+          isBlacklist: false,
+        }),
+      );
+    });
+
     it('không có mã NV → chỉ họ tên', async () => {
       const { svc, client } = setup({
         reg: { ...reg, user: { fullName: 'B', employeeCode: null } as never },

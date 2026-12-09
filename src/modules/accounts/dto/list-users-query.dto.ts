@@ -1,4 +1,5 @@
-import { IsOptional, IsString, IsBoolean, Min, Max } from 'class-validator';
+import type { FilterSelection } from '../../../common/utils/filter-selection.js';
+import { IsOptional, IsString, IsBoolean, IsUUID, Min, Max } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 
 export class ListUsersQueryDto {
@@ -16,6 +17,15 @@ export class ListUsersQueryDto {
   @IsOptional()
   @IsString({ message: 'search phải là chuỗi ký tự' })
   search?: string;
+
+  @IsOptional()
+  @IsUUID('4', { each: true, message: 'departmentId phải là định dạng UUID' })
+  departmentId?: FilterSelection<string>;
+
+  @Transform(({ value }) => value === undefined ? undefined : value === true || value === 'true')
+  @IsOptional()
+  @IsBoolean()
+  staffOnly?: boolean;
 
   /**
    * Khi true: loại các tài khoản role BUSINESS_ADMIN/SYSTEM_ADMIN khỏi kết quả.

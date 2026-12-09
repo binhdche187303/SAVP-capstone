@@ -126,6 +126,22 @@ describe('VehicleResolveService (VRE-001 / UC5)', () => {
     expect(p.plateRaw).toBe('30A-123.45');
   });
 
+  it('xe nhà trường khớp biển đăng ký dù không có userId', async () => {
+    wire({ user: [{ id: 'school-reg', user_id: null }] });
+    await service.onVehicleEvent(evt());
+    expect(insert()!.params[3]).toBe('processed');
+    expect(payloadOf().matchState).toBe('matched');
+    expect(payloadOf().userId).toBeNull();
+    expect(alertMock.evaluate).toHaveBeenCalledWith(
+      '30A12345',
+      expect.anything(),
+      'evt1',
+      {
+        registeredActive: true,
+      },
+    );
+  });
+
   it('unmatched: biển không có/disabled/đã-xóa (resolve null) → INSERT unmatched + userId null', async () => {
     wire({ user: [] });
     await service.onVehicleEvent(evt());

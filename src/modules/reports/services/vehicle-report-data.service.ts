@@ -69,7 +69,8 @@ export class VehicleReportDataService {
       full_name: string | null;
     }> = await this.dataSource.query(
       `SELECT vr.plate_raw, vr.plate_number, vr.vehicle_type, vr.status, vr.note,
-              vr.created_at, u.employee_code, u.full_name
+              vr.created_at, u.employee_code,
+              CASE WHEN vr.owner_type = 'school' THEN 'Trường Đại học Kinh tế – Luật' ELSE u.full_name END AS full_name
          FROM vehicle_registrations vr
          LEFT JOIN users u ON u.id = vr.user_id
         WHERE ${conditions.join(' AND ')}

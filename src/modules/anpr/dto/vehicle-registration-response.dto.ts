@@ -9,8 +9,16 @@ export class VehicleRegistrationResponseDto {
   @ApiProperty({ description: 'ID bản ghi đăng ký xe' })
   id: string;
 
-  @ApiProperty({ description: 'ID user sở hữu biển số này' })
-  user_id: string;
+  @ApiProperty({
+    nullable: true,
+    description: 'ID chủ xe cá nhân; null với xe nhà trường',
+  })
+  user_id: string | null;
+
+  @ApiProperty({ enum: ['personal', 'school'], description: 'Loại chủ sở hữu' })
+  owner_type: 'personal' | 'school';
+  @ApiProperty({ nullable: true, description: 'Tên chủ sở hữu nhà trường' })
+  owner_name: string | null;
 
   @ApiProperty({ description: 'Biển số dạng thô (chưa chuẩn hoá)' })
   plate_raw: string;
@@ -59,6 +67,9 @@ export function toVehicleRegistrationResponse(
   return {
     id: entity.id,
     user_id: entity.userId,
+    owner_type: entity.ownerType ?? 'personal',
+    owner_name:
+      entity.ownerType === 'school' ? 'Trường Đại học Kinh tế – Luật' : null,
     plate_raw: entity.plateRaw,
     plate_number: entity.plateNumber,
     vehicle_type: entity.vehicleType,

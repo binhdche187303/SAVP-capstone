@@ -249,8 +249,9 @@ export class VehicleRegistrationController {
   })
   async registerForUser(@Body() dto: AdminCreateVehicleRegistrationDto) {
     const entity = await this.vehicleRegistrationService.register(
-      dto.userId,
+      dto.ownerType === 'school' ? null : dto.userId!,
       dto,
+      dto.ownerType ?? 'personal',
     );
     return {
       success: true,
