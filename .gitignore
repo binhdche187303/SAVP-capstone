@@ -101,3 +101,7 @@ backups/
 /tests/
 
 tests/.auth/
+
+# Tài khoản test tải (k6) — chứa mật khẩu, không commit
+accounts.csv
+scripts/loadtest/*.csv

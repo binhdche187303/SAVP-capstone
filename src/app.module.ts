@@ -14,6 +14,7 @@ import { HealthModule } from './modules/health/health.module.js';
 import { QueueModule } from './modules/queue/queue.module.js';
 import { SchedulerModule } from './modules/scheduler/scheduler.module.js';
 import { WebsocketModule } from './modules/websocket/websocket.module.js';
+import { MetricsModule } from './modules/metrics/metrics.module.js';
 // Business modules
 import { AccountsModule } from './modules/accounts/accounts.module';
 import { AdministrationModule } from './modules/administration/administration.module';
@@ -110,6 +111,7 @@ void loadDevModule; // suppress unused warning
     HealthModule,
     SchedulerModule,
     WebsocketModule,
+    MetricsModule, // đếm CCU: /api/v1/metrics/ccu
     // ─── Business modules ──────────────────────────────────────────────────────
     AuthModule,
     AccountsModule,

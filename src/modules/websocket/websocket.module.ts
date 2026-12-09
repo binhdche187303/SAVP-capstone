@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthModule } from '../auth/auth.module.js';
 import { GuestAccessModule } from '../guest-access/guest-access.module.js';
+import { MetricsModule } from '../metrics/metrics.module.js';
 import { EventsGateway } from './events.gateway.js';
 import { WebsocketService } from './websocket.service.js';
 
@@ -24,6 +25,7 @@ import { WebsocketService } from './websocket.service.js';
     JwtModule.register({}),
     AuthModule,
     GuestAccessModule,
+    MetricsModule,
   ],
   providers: [EventsGateway, WebsocketService],
   exports: [WebsocketService],

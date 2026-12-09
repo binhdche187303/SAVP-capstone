@@ -9,7 +9,7 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
@@ -23,6 +23,7 @@ import { MeetingParticipantEntity } from '../meetings/entities/meeting-participa
 import { MeetingEntity } from '../meetings/entities/meeting.entity.js';
 import { AuthzReadRepository } from '../auth/repositories/authz-read.repository.js';
 import { RedisService } from '../redis/redis.service.js';
+import { CcuService } from '../metrics/ccu.service.js';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -91,6 +92,8 @@ export class EventsGateway
     private readonly dataSource: DataSource,
     private readonly authzReadRepository: AuthzReadRepository,
     private readonly redisService: RedisService,
+    // Optional: test dựng gateway không có MetricsModule vẫn chạy được.
+    @Optional() private readonly ccuService?: CcuService,
   ) {}
 
   afterInit(server: Server): void {
@@ -109,10 +112,15 @@ export class EventsGateway
     this.logger.debug(`[WS] Client connected: ${client.id}`);
     const identity = await this.resolveIdentity(client);
     (client.data as { identity?: SocketIdentity | null }).identity = identity;
+    // Client có thể đã rớt trong lúc chờ xác thực; đừng đếm kết nối đã đóng.
+    if (client.connected) {
+      this.ccuService?.trackSocketConnect(client.id, identity);
+    }
   }
 
   handleDisconnect(client: Socket): void {
     this.logger.debug(`[WS] Client disconnected: ${client.id}`);
+    this.ccuService?.trackSocketDisconnect(client.id);
     const identity = (client.data as { identity?: SocketIdentity | null })
       .identity;
     if (identity?.type === 'guest') {

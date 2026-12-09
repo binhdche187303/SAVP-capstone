@@ -460,6 +460,11 @@ export const envValidationSchema = Joi.object({
     .email({ tlds: { allow: false } })
     .default('noreply@capstone.local'),
   MAIL_TIMEOUT_MS: Joi.number().integer().default(10000),
+
+  // Đếm CCU (MetricsModule) — xem src/modules/metrics/ccu.service.ts
+  CCU_METRICS_ENABLED: Joi.boolean().default(true),
+  CCU_ACTIVE_WINDOW_SECONDS: Joi.number().integer().min(30).default(300),
+  CCU_SAMPLE_INTERVAL_SECONDS: Joi.number().integer().min(0).default(60),
 })
   .unknown(true) // cho phép các env chưa định nghĩa (tránh strict-mode phá build)
   .options({ allowUnknown: true });
