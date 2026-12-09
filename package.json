@@ -61,7 +61,7 @@
     "joi": "^18.2.1",
     "jszip": "^3.10.1",
     "minio": "^8.0.7",
-    "nodemailer": "^8.0.11",
+    "nodemailer": "^10.6.5",
     "pdfkit": "^0.19.1",
     "pg": "^8.21.0",
     "reflect-metadata": "^0.2.2",
@@ -97,6 +97,12 @@
     "tsx": "^4.22.5",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.20.0"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    }
   },
   "jest": {
     "moduleFileExtensions": [
