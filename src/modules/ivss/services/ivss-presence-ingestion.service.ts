@@ -194,6 +194,17 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         isParticipant,
         isZoneContext,
       );
+      // [PAUSE 2026-12-09] Tạm dừng ghi người lạ hoàn toàn (unmatched_both): toàn trường
+      // chưa định danh khuôn mặt nên đụng ai cũng thành "người lạ" (~37k chờ xử lý/tuần) →
+      // không kiểm soát được + nặng DB. Bỏ qua TRƯỚC khi lưu ảnh/insert. Hệ quả: các
+      // sự kiện này cũng không vào hiện diện khu vực / xâm nhập vùng cấm. Bật lại bằng
+      // env STRANGER_CAPTURE_ENABLED=true khi đã enroll khuôn mặt đủ diện rộng.
+      if (
+        matchState === 'unmatched_both' &&
+        !this.configService.get<boolean>('STRANGER_CAPTURE_ENABLED', false)
+      ) {
+        return;
+      }
       const processedStatus =
         matchState === 'matched' ? 'processed' : 'unmatched';
 

@@ -99,3 +99,5 @@ clean_demo_seed.sql
 scripts/hgvision/.capture/
 backups/
 /tests/
+
+tests/.auth/

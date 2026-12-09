@@ -38,6 +38,8 @@ export enum MeetingEventType {
   // moc t=0 - recording_sessions CHUA ton tai luc nay (chi tao khi upload),
   // nen phai neo qua event nay thay vi recording_sessions.started_at.
   RECORDING_START_MARKER = 'recording_start_marker',
+  // 2026-12-09: VPĐT đổi giờ/phòng/chủ trì/tiêu đề; old/new_value_json chỉ chứa trường đổi.
+  VPDT_SCHEDULE_CHANGED = 'vpdt_schedule_changed',
 }
 
 export enum MeetingEventSourceType {

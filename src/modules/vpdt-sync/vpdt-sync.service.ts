@@ -116,6 +116,7 @@ export class VpdtSyncService {
         `VPĐT sync ${r.from}→${r.to} [${r.status}] fetched=${r.fetched} created=${r.created} updated=${r.updated} ` +
           `cancelled=${r.cancelled} +${r.participantsAdded}/-${r.participantsRemoved} missing=${r.missingCodes.length}`,
       );
+      if (r.errors.length) this.logger.warn(`VPĐT sync lỗi: ${r.errors.slice(0, 5).join(' | ')}`);
     }
     return r;
   }
@@ -247,7 +248,8 @@ export class VpdtSyncService {
   ): Promise<void> {
     await this.dataSource.transaction(async (tx) => {
       const [existing] = await tx.query(
-        `SELECT id FROM meetings WHERE external_source = $1 AND external_event_id = $2 AND deleted_at IS NULL
+        `SELECT id, title, start_time, end_time, room_id, external_location, organizer_id
+           FROM meetings WHERE external_source = $1 AND external_event_id = $2 AND deleted_at IS NULL
           FOR UPDATE`,
         [VPDT_SOURCE, m.eventId],
       );
@@ -287,6 +289,7 @@ export class VpdtSyncService {
           ],
         );
         r.updated++;
+        await this.recordScheduleChange(tx, existing, m, roomId, organizerId);
       }
 
       // Thành viên: thêm người mới; gỡ người không còn trong VPĐT nếu chưa có điểm danh.
@@ -308,5 +311,54 @@ export class VpdtSyncService {
       );
       r.participantsRemoved += (Array.isArray(removed[0]) ? removed[0] : removed).length;
     });
+  }
+
+  /**
+   * Đổi lịch từ VPĐT (2026-12-09): so giá trị cũ ↔ mới của các trường người dự quan tâm
+   * (giờ, phòng, chủ trì, tiêu đề) → ghi 1 dòng meeting_events 'vpdt_schedule_changed'
+   * (old/new_value_json chỉ chứa trường đổi). FE đọc dòng mới nhất để gắn tag + tô vàng.
+   */
+  private async recordScheduleChange(
+    tx: { query: (sql: string, params?: unknown[]) => Promise<any> },
+    old: { id: string; title: string; start_time: Date; end_time: Date; room_id: string | null;
+           external_location: string | null; organizer_id: string },
+    m: VpdtMappedEvent,
+    roomId: string | null,
+    organizerId: string,
+  ): Promise<void> {
+    const t = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
+    const oldV: Record<string, unknown> = {};
+    const newV: Record<string, unknown> = {};
+    const diff = (k: string, a: unknown, b: unknown) => {
+      if ((a ?? null) !== (b ?? null)) { oldV[k] = a ?? null; newV[k] = b ?? null; }
+    };
+    diff('title', old.title, m.title);
+    diff('startTime', t(old.start_time), t(m.startTime));
+    diff('endTime', t(old.end_time), t(m.endTime));
+    if ((old.room_id ?? null) !== (roomId ?? null) || (old.external_location ?? null) !== (m.location ?? null)) {
+      const names: Array<{ id: string; name: string }> = await tx.query(
+        `SELECT id, room_name AS name FROM rooms WHERE id = ANY($1::uuid[])`,
+        [[old.room_id, roomId].filter(Boolean)],
+      );
+      const nameOf = (id: string | null, loc: string | null) =>
+        names.find((x) => x.id === id)?.name ?? loc ?? null;
+      oldV.room = nameOf(old.room_id, old.external_location);
+      newV.room = nameOf(roomId, m.location);
+      if (oldV.room === newV.room) { delete oldV.room; delete newV.room; }
+    }
+    if (old.organizer_id !== organizerId) {
+      const users: Array<{ id: string; full_name: string }> = await tx.query(
+        `SELECT id, full_name FROM users WHERE id = ANY($1::uuid[])`,
+        [[old.organizer_id, organizerId]],
+      );
+      oldV.organizer = users.find((x) => x.id === old.organizer_id)?.full_name ?? null;
+      newV.organizer = users.find((x) => x.id === organizerId)?.full_name ?? m.organizerName;
+    }
+    if (!Object.keys(newV).length) return;
+    await tx.query(
+      `INSERT INTO meeting_events (meeting_id, event_type, source_type, description, old_value_json, new_value_json, metadata_json)
+       VALUES ($1, 'vpdt_schedule_changed', 'system', 'Đổi lịch trên VPĐT', $2, $3, $4)`,
+      [old.id, oldV, newV, { externalEventId: m.eventId, externalUpdatedAt: m.updatedAt }],
+    );
   }
 }

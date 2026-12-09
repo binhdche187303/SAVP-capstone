@@ -12,6 +12,7 @@ import {
   In,
   Not,
   Between,
+  Raw,
   MoreThanOrEqual,
   LessThanOrEqual,
   type FindOptionsWhere,
@@ -409,6 +410,9 @@ export class AlertsService {
       where.triggeredAt = LessThanOrEqual(new Date(query.to));
     }
 
+    const search = query.q?.trim();
+    if (search) where.payloadJson = this.searchWhere(search);
+
     const sortBy = query.sortBy ?? 'lastSeenAt';
     const sortOrder = (query.sortOrder ?? 'desc').toUpperCase() as
       | 'ASC'
@@ -426,6 +430,29 @@ export class AlertsService {
       items,
       meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
+  }
+
+  /**
+   * Ô tìm kiếm trang Cảnh báo: biển số (`payload_json.plateNumber`, bỏ dấu cách/gạch/chấm
+   * để "51A-123.45" khớp "51A12345") hoặc nhân sự — `payload_json.displayName` và user
+   * theo `payload_json.userId` (mã CB/SV = employee_code/username, họ tên, email).
+   */
+  private searchWhere(search: string) {
+    const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const plate = search.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return Raw(
+      (col) => `(
+        ${plate ? `regexp_replace(upper(${col} ->> 'plateNumber'), '[^A-Z0-9]', '', 'g') LIKE :alertSearchPlate OR` : ''}
+        ${col} ->> 'displayName' ILIKE :alertSearchLike
+        OR EXISTS (
+          SELECT 1 FROM users u
+          WHERE u.id::text = ${col} ->> 'userId'
+            AND (u.full_name ILIKE :alertSearchLike OR u.email ILIKE :alertSearchLike
+              OR u.employee_code ILIKE :alertSearchLike OR u.username ILIKE :alertSearchLike)
+        )
+      )`,
+      { alertSearchLike: like, alertSearchPlate: `%${plate}%` },
+    );
   }
 
   /** R4 — detail: alert + zone (deleted_at IS NULL filter, §5.5 rule 1) + history (§2.6). */

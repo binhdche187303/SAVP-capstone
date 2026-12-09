@@ -8,6 +8,8 @@ import {
   IsIn,
   IsUUID,
   IsDateString,
+  IsString,
+  MaxLength,
 } from 'class-validator';
 import { Type, Expose } from 'class-transformer';
 import { ALERT_TYPES } from './create-alert-rule.dto.js';
@@ -81,6 +83,15 @@ export class QuerySecurityAlertsDto {
   @IsOptional()
   @IsIn([...SECURITY_ALERT_STATUSES, 'open'], { each: true })
   status?: FilterSelection<(typeof SECURITY_ALERT_STATUSES)[number] | 'open'>;
+
+  @ApiPropertyOptional({
+    description:
+      'Tìm theo biển số xe hoặc nhân sự (mã CB/mã SV, họ tên, email) gắn với cảnh báo',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
 
   @ApiPropertyOptional({ description: 'Lọc từ thời điểm (ISO date)' })
   @IsOptional()

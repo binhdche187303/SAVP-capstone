@@ -15,6 +15,12 @@ export class DetailMeetingDto {
   externalSource?: string | null;
   externalEventId?: string | null;
   reminders?: Array<{ channel: string; minutes: number }>;
+  /** Lần đổi lịch VPĐT gần nhất (chỉ các trường đổi); null nếu chưa đổi. */
+  lastScheduleChange?: {
+    changedAt: string;
+    old: Record<string, unknown>;
+    new: Record<string, unknown>;
+  } | null;
 
   constructor(data: DetailMeetingDto) {
     this.meetingId = data.meetingId;
@@ -31,6 +37,7 @@ export class DetailMeetingDto {
     this.externalSource = data.externalSource ?? null;
     this.externalEventId = data.externalEventId ?? null;
     this.reminders = data.reminders ?? [];
+    this.lastScheduleChange = data.lastScheduleChange ?? null;
   }
 }
 

@@ -84,6 +84,16 @@ export class ListVehicleHistoryQueryDto {
   @MaxLength(255)
   ownerName?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Ô tìm kiếm chung: khớp MỘT PHẦN biển số (bỏ dấu cách/gạch/chấm) HOẶC tên chủ xe (chỉ listAll).',
+    maxLength: 100,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
   @ApiPropertyOptional({ description: 'Lọc theo tên camera' })
   @IsOptional()
   @IsString({ each: true })
