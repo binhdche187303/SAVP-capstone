@@ -47,6 +47,16 @@ import { RoomEquipmentGapItemDto } from '../dto/room-equipment-gap-item.dto.js';
 export class EquipmentController {
   constructor(private readonly equipmentService: EquipmentService) {}
 
+  @Get('report-rooms')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('equipment.report_fault')
+  async getReportRooms(@CurrentUser() user: { userId: string }) {
+    return {
+      success: true,
+      data: await this.equipmentService.getReportRooms(user.userId),
+    };
+  }
+
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @UseGuards(PermissionsGuard)
@@ -229,7 +239,10 @@ export class EquipmentController {
   @ApiOperation({
     summary: 'Danh sach phong da dang ky thiet bi nhung chua duoc gan du',
   })
-  @ApiResponse({ status: 200, description: 'Danh sách phòng còn thiếu thiết bị' })
+  @ApiResponse({
+    status: 200,
+    description: 'Danh sách phòng còn thiếu thiết bị',
+  })
   @ApiResponse({ status: 401, description: 'Chua xac thuc' })
   @ApiResponse({ status: 403, description: 'Khong co quyen equipment.read' })
   async getRoomsMissingEquipment(): Promise<{
@@ -305,7 +318,10 @@ export class EquipmentController {
   @UseGuards(PermissionsGuard)
   @RequirePermissions('equipment.assign')
   @ApiOperation({ summary: 'Go thiet bi khoi phong dang gan' })
-  @ApiResponse({ status: 200, description: 'Gỡ thiết bị khỏi phòng thành công' })
+  @ApiResponse({
+    status: 200,
+    description: 'Gỡ thiết bị khỏi phòng thành công',
+  })
   @ApiResponse({ status: 401, description: 'Chua xac thuc' })
   @ApiResponse({ status: 403, description: 'Khong co quyen equipment.assign' })
   @ApiResponse({ status: 404, description: 'Không tìm thấy thiết bị' })

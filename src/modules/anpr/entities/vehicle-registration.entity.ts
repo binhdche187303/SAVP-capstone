@@ -24,8 +24,16 @@ export class VehicleRegistrationEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ name: 'user_id', type: 'uuid' })
-  userId: string;
+  @Column({ name: 'user_id', type: 'uuid', nullable: true })
+  userId: string | null;
+
+  @Column({
+    name: 'owner_type',
+    type: 'varchar',
+    length: 20,
+    default: 'personal',
+  })
+  ownerType: 'personal' | 'school';
 
   @Column({ name: 'plate_number', type: 'varchar', length: 16 })
   plateNumber: string;

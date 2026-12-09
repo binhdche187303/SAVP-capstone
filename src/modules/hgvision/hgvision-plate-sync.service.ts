@@ -177,6 +177,7 @@ export class HgvisionPlateSyncService
 
 /** Chủ phương tiện trên HGVision: "Họ tên - Mã" của tài khoản đăng ký xe, không có → 'SAVP'. */
 function ownerIdent(reg: VehicleRegistrationEntity | null): string {
+  if (reg?.ownerType === 'school') return 'Trường Đại học Kinh tế – Luật';
   const name = reg?.user?.fullName?.trim();
   if (!name) return 'SAVP';
   const code = reg?.user?.employeeCode?.trim();

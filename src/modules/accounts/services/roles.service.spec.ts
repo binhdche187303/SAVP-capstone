@@ -137,6 +137,14 @@ describe('RolesService', () => {
     });
   });
 
+  it('uses an ID tie-breaker for stable role pages', async () => {
+    roleRepo.findAndCount.mockResolvedValue([[], 0]);
+    await service.findAll({ page: 2, limit: 100 });
+    expect(roleRepo.findAndCount).toHaveBeenCalledWith(expect.objectContaining({
+      order: { createdAt: 'desc', id: 'ASC' }, skip: 100, take: 100,
+    }));
+  });
+
   describe('findOne', () => {
     it('[AC-003] should return role detail with assignedUserCount', async () => {
       roleRepo.findOne.mockResolvedValue(mockRole);

@@ -1,4 +1,4 @@
-﻿import {
+import {
   Injectable,
   Logger,
   ConflictException,
@@ -87,7 +87,11 @@ export class RolesService {
 
     const [entities, total] = await this.roleRepo.findAndCount({
       where,
-      order: { [sortBy || 'createdAt']: sortOrder || 'desc' },
+      // Stable pagination even when seed/migration rows share createdAt.
+      order: {
+        [sortBy || 'createdAt']: sortOrder || 'desc',
+        ...(sortBy === 'id' ? {} : { id: 'ASC' as const }),
+      },
       skip: ((page || 1) - 1) * (limit || 20),
       take: limit || 20,
     });

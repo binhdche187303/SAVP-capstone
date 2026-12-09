@@ -3467,6 +3467,14 @@ describe('MeetingsService', () => {
   });
 
   describe('getMyScheduleDetail', () => {
+    beforeEach(() => {
+      dataSource.query.mockImplementation(async (sql: string) =>
+        sql.includes('vpdt_schedule_changed')
+          ? []
+          : [{ department_id: 'dept-uuid', is_unit_clerk: true }],
+      );
+    });
+
     it('[T036] returns full detail for participant', async () => {
       const mockMeeting = {
         id: 'meeting-uuid',

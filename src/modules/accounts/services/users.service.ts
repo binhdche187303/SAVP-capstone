@@ -2330,6 +2330,7 @@ export class UsersService {
 
   async listUsers(
     query: ListUsersQueryDto,
+    actorId?: string,
   ): Promise<{ data: UserListItemDto[]; total: number }> {
     const page = query.page || 1;
     const limit = query.limit || 20;
@@ -2346,6 +2347,30 @@ export class UsersService {
       .andWhere('(u.departmentId IS NULL OR u.departmentId <> :visitorDept)', {
         visitorDept: VISITOR_DEPARTMENT_ID,
       });
+
+    if (query.staffOnly) {
+      qb.andWhere(`NOT EXISTS (
+        SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+        WHERE ur.user_id = u.id AND ur.is_active = true
+          AND (ur.expired_at IS NULL OR ur.expired_at > NOW())
+          AND r.role_code = 'STUDENT'
+      )`);
+      if (actorId) {
+        const actorRoles = await this.dataSource.manager.find(UserRoleEntity, {
+          where: { userId: actorId, isActive: true },
+          relations: { role: true },
+        });
+        if (!actorRoles.some(ur => FULL_SCOPE_ROLE_CODES.includes(ur.role?.roleCode ?? ''))) {
+          const scope = [...await this.resolveDepartmentScope(actorId)];
+          if (!scope.length) return { data: [], total: 0 };
+          qb.andWhere('u.departmentId IN (:...actorDepartmentIds)', { actorDepartmentIds: scope });
+        }
+      }
+    }
+    const departmentIds = filterValues(query.departmentId);
+    if (departmentIds.length) {
+      qb.andWhere('u.departmentId IN (:...departmentIds)', { departmentIds });
+    }
 
     if (search) {
       qb.andWhere(

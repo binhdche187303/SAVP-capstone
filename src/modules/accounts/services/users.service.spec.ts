@@ -2760,6 +2760,24 @@ describe('UsersService', () => {
       expect(userQb.orWhere).toHaveBeenCalledWith('u.employeeCode ILIKE :s', { s: '%abc%' });
     });
 
+    it('filters staff and selected departments before pagination', async () => {
+      await service.listUsers({ staffOnly: true, departmentId: ['dept-1', 'dept-2'] });
+      expect(userQb.andWhere).toHaveBeenCalledWith(expect.stringContaining("r.role_code = 'STUDENT'"));
+      expect(userQb.andWhere).toHaveBeenCalledWith('u.departmentId IN (:...departmentIds)', { departmentIds: ['dept-1', 'dept-2'] });
+    });
+
+    it('intersects selected departments with the manager scope', async () => {
+      const findSpy = jest.spyOn(dataSource.manager, 'find').mockResolvedValueOnce([
+        { role: { roleCode: 'MANAGER' } },
+      ] as any);
+      const scopeSpy = jest.spyOn(service as any, 'resolveDepartmentScope').mockResolvedValueOnce(new Set(['dept-1']));
+      await service.listUsers({ staffOnly: true, departmentId: 'dept-outside' }, 'manager-id');
+      expect(userQb.andWhere).toHaveBeenCalledWith('u.departmentId IN (:...actorDepartmentIds)', { actorDepartmentIds: ['dept-1'] });
+      expect(userQb.andWhere).toHaveBeenCalledWith('u.departmentId IN (:...departmentIds)', { departmentIds: ['dept-outside'] });
+      findSpy.mockRestore();
+      scopeSpy.mockRestore();
+    });
+
     it('selects and returns the autocomplete fields with pagination', async () => {
       const row = { id: 'u1', fullName: 'A', email: 'a@x.com', employeeCode: 'EMP1', avatarUrl: null };
       findAndCount.mockResolvedValue([[row], 1]);

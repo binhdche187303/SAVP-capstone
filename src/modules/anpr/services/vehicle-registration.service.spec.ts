@@ -75,6 +75,23 @@ describe('VehicleRegistrationService (VPR-001 / UC1)', () => {
     expect(r.id).toBe('veh1');
   });
 
+  it('xe nhà trường không cần tài khoản chủ xe', async () => {
+    const result = await service.register(
+      null,
+      { plateRaw: '30A12345' },
+      'school',
+    );
+    expect(result.userId).toBeNull();
+    expect(result.ownerType).toBe('school');
+  });
+
+  it('xe cá nhân vẫn bắt buộc có tài khoản chủ xe', async () => {
+    await expect(
+      service.register(null, { plateRaw: '30A12345' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
   it('pre-check trùng (findOne trả row) → ConflictException PLATE_ALREADY_REGISTERED, KHÔNG save', async () => {
     repo.findOne.mockResolvedValue({ id: 'old' });
     await expect(
@@ -475,7 +492,7 @@ describe('VehicleRegistrationService (VPR-001 / UC1)', () => {
       });
       expect(summaryQb.select).toHaveBeenCalledWith('COUNT(*)', 'total');
       expect(summaryQb.addSelect).toHaveBeenCalledWith(
-        'COUNT(DISTINCT vr.userId)',
+        "COUNT(DISTINCT CASE WHEN vr.owner_type = 'school' THEN 'school' ELSE vr.user_id::text END)",
         'owners',
       );
     });
