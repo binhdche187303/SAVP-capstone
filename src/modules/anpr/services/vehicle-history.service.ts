@@ -182,6 +182,20 @@ export class VehicleHistoryService {
       params.push(`%${query.ownerName}%`);
       where += ` AND u.full_name ILIKE $${params.length}`;
     }
+    // q (2026-12-09): ô tìm kiếm chung — một phần biển số HOẶC tên chủ xe. Trước đây FE
+    // gửi cùng chữ vào plateNumber + ownerName → AND nhau → gõ tên chủ xe luôn ra rỗng.
+    const q = query.q?.trim();
+    if (q) {
+      const plate = q.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      params.push(`%${q.replace(/[%_\\]/g, (c) => '\\' + c)}%`);
+      const nameIdx = params.length;
+      if (plate) {
+        params.push(`%${plate}%`);
+        where += ` AND (regexp_replace(upper(iot_device_events.payload_json->>'plateNumber'), '[^A-Z0-9]', '', 'g') LIKE $${params.length} OR u.full_name ILIKE $${nameIdx})`;
+      } else {
+        where += ` AND u.full_name ILIKE $${nameIdx}`;
+      }
+    }
     where = this.applyFilters(query, params, where);
     return this.paginate(where, params, query, true);
   }

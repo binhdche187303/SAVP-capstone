@@ -395,6 +395,11 @@ export const envValidationSchema = Joi.object({
   STRANGER_ALERT_THROTTLE_SECONDS: Joi.number().integer().min(1).default(300),
   STRANGER_ALERT_WINDOW_MINUTES: Joi.number().integer().min(1).default(1440),
   STRANGER_ALERT_EMAIL_ENABLED: Joi.boolean().default(false),
+  // [PAUSE 2026-12-09] Ghi nhận người lạ (IVSS/HGVision unmatched_both). Mặc định TẮT:
+  // toàn trường chưa định danh khuôn mặt → gần như ai cũng là "người lạ" (37k+ chờ xử lý
+  // sau 1 tuần), không kiểm soát nổi + phình DB (row iot_device_events + ảnh snapshot).
+  // Bật lại (true) khi đã enroll khuôn mặt đủ diện rộng.
+  STRANGER_CAPTURE_ENABLED: Joi.boolean().default(false),
 
   // ─── L. System Config Cache ──────────────────────────────────────────────────
   SYSTEM_CONFIG_CACHE_ENABLED: Joi.boolean().default(true),

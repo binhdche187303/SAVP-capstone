@@ -220,7 +220,7 @@ describe('StrangerAlertService (SAL-001)', () => {
         dismissNote: null,
       },
     ]);
-    expect(r.meta).toEqual({ page: 1, limit: 20, total: 1 });
+    expect(r.meta).toEqual({ page: 1, limit: 20, total: 1, captureEnabled: false });
     expect(captured).toContain("event_type = 'face_stranger'");
     expect(captured).toContain('created_at >= now() - ($1');
     // SEC-02: KHÔNG select raw payload / SanpPic

@@ -117,6 +117,11 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
   // IRP-001 (#40): build service với gate realtime ON/OFF (B1 — mirror configService.get bool).
   // B2 (Zone realtime): zoneRealtime — tham số MỚI, mặc định false, KHÔNG đổi chữ ký gọi
   // build(true)/build(false) đã có ở mọi test cũ (backward-compatible).
+  // [PAUSE 2026-12-09] Test cũ giả định ghi người lạ BẬT; test pause tự set false.
+  let strangerCapture = true;
+  beforeEach(() => {
+    strangerCapture = true;
+  });
   const build = async (realtime = false, zoneRealtime = false, visitorHook?: unknown) => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -140,6 +145,7 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
             get: (key: string, def: unknown) => {
               if (key === 'IVSS_REALTIME_ENABLED') return realtime;
               if (key === 'ZONE_REALTIME_ENABLED') return zoneRealtime;
+              if (key === 'STRANGER_CAPTURE_ENABLED') return strangerCapture;
               return def;
             },
           },
@@ -218,6 +224,21 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
     wire({ user: [], channelMap: {} });
     await service.onFaceEvent(evt());
     expect(payloadOf().matchState).toBe('unmatched_both');
+  });
+
+  it('[PAUSE 2026-12-09] STRANGER_CAPTURE_ENABLED=false → unmatched_both KHÔNG insert, KHÔNG lưu ảnh', async () => {
+    strangerCapture = false;
+    wire({ user: [], channelMap: {} });
+    await service.onFaceEvent(evt({ imageBase64: 'aGVsbG8=' }));
+    expect(insert()).toBeUndefined();
+    expect(storageMock.saveFile).not.toHaveBeenCalled();
+  });
+
+  it('[PAUSE 2026-12-09] STRANGER_CAPTURE_ENABLED=false → người quen (matched) VẪN ghi', async () => {
+    strangerCapture = false;
+    wire();
+    await service.onFaceEvent(evt());
+    expect(payloadOf().matchState).toBe('matched');
   });
 
   // [FIX 2026-08-15] Zone (roomId null vì camera map qua channel_presence_zone_map, KHÔNG

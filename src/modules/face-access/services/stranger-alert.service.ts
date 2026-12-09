@@ -182,7 +182,7 @@ export class StrangerAlertService implements StrangerAlertHook {
       dismissReason: string | null;
       dismissNote: string | null;
     }>;
-    meta: { page: number; limit: number; total: number };
+    meta: { page: number; limit: number; total: number; captureEnabled: boolean };
   }> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -332,7 +332,16 @@ export class StrangerAlertService implements StrangerAlertHook {
         dismissReason: r.dismiss_reason ?? null,
         dismissNote: r.dismiss_note ?? null,
       })),
-      meta: { page, limit, total: Number(totalRows[0]?.total ?? 0) },
+      meta: {
+        page,
+        limit,
+        total: Number(totalRows[0]?.total ?? 0),
+        // [PAUSE 2026-12-09] FE hiện thông báo "đang tạm dừng ghi nhận người lạ".
+        captureEnabled: this.configService.get<boolean>(
+          'STRANGER_CAPTURE_ENABLED',
+          false,
+        ),
+      },
     };
   }
 

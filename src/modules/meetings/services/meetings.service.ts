@@ -4551,6 +4551,14 @@ export class MeetingsService {
       (agendas ?? []).map((a) => a.id),
     );
 
+    // Đổi lịch VPĐT gần nhất (2026-12-09) — FE gắn tag "Đã đổi lịch" + tô vàng trường đổi.
+    const [lastChange] = await this.dataSource.query(
+      `SELECT event_time, old_value_json, new_value_json FROM meeting_events
+        WHERE meeting_id = $1 AND event_type = 'vpdt_schedule_changed'
+        ORDER BY event_time DESC LIMIT 1`,
+      [meeting.id],
+    );
+
     // ── 5. Assemble DTO ──
     return new MyScheduleDetailDto({
       meeting: new DetailMeetingDto({
@@ -4568,6 +4576,13 @@ export class MeetingsService {
         externalSource: meeting.externalSource ?? null,
         externalEventId: meeting.externalEventId ?? null,
         reminders: meeting.reminderChannelsJson ?? [],
+        lastScheduleChange: lastChange
+          ? {
+              changedAt: new Date(lastChange.event_time).toISOString(),
+              old: lastChange.old_value_json ?? {},
+              new: lastChange.new_value_json ?? {},
+            }
+          : null,
       }),
       room: room
         ? new DetailRoomDto({
