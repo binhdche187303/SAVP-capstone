@@ -230,6 +230,17 @@ describe('BiometricSubmissionService', () => {
 
   // ── Tự duyệt ──
 
+  it('stores all five visitor images but keeps the profile unavailable before visit approval', async () => {
+    await service.submitScan('u1', fiveFiles(), POSES, true, {
+      source: 'visitor_scan', initialStatus: 'revoked' as never, allowReplaceActive: true,
+    });
+    expect(insertedMedia()).toHaveLength(5);
+    const profile = insertedProfile();
+    expect(profile.status).toBe('revoked');
+    expect(profile.sampleCount).toBe(5);
+    expect(profile.metadataJson).toEqual(expect.objectContaining({ source: 'visitor_scan', poses: POSES }));
+  });
+
   it('quét 5 góc, không có checker → active, serverCheck=skipped, đồng bộ HGVision', async () => {
     const r = await service.submitScan('u1', fiveFiles(), POSES, 'true');
 

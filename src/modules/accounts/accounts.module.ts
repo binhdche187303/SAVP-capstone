@@ -111,6 +111,7 @@ import { AnprModule } from '../anpr/anpr.module.js';
     TypeOrmModule,
     UsersService,
     FaceProfileService,
+    BiometricSubmissionService,
     PasswordGeneratorService,
     DepartmentsService,
     FaceEnrollmentHook,

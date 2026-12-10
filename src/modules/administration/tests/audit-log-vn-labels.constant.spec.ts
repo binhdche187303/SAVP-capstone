@@ -102,7 +102,7 @@ describe('audit-log-vn-labels.constant', () => {
     });
 
     it('passes through unmapped entity types unchanged', () => {
-      expect(translateEntityTypeToVn('meeting')).toBe('meeting');
+      expect(translateEntityTypeToVn('future_unknown_module')).toBe('future_unknown_module');
     });
   });
 
@@ -268,3 +268,13 @@ test.each([
 test('describes equipment confirmation', () => {
   expect(translateActionTypeToVn('confirm', 'equipment')).toBe('Xác nhận trang thiết bị');
 });
+
+ it.each([
+  ['notifications', 'Thông báo'],
+  [' Notifications ', 'Thông báo'],
+  ['anpr_vehicle_registrations', 'Đăng ký phương tiện'],
+  ['recording_configs', 'Cấu hình ghi hình'],
+  ['report_schedule_run', 'Lịch sử gửi báo cáo'],
+ ])('exports Vietnamese entity label for %s', (code, label) => {
+  expect(translateEntityTypeToVn(code)).toBe(label);
+ });

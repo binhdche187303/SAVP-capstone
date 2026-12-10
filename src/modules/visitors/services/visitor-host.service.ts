@@ -17,8 +17,8 @@ export class VisitorHostService {
   constructor(private readonly dataSource: DataSource) {}
 
   async search(q: string): Promise<PublicHost[]> {
-    const term = q.trim();
-    if (term.length < 2) return [];
+    const term = q.trim().replace(/\s+/g, ' ');
+    if (term.length < 1) return [];
     const nonStaff = await resolveNonStaffDepartmentIds(this.dataSource);
     const rows: Array<{ id: string; full_name: string; department_id: string | null; department_name: string | null }> = await this.dataSource.query(
       `SELECT u.id, u.full_name, u.department_id, d.department_name
@@ -26,8 +26,12 @@ export class VisitorHostService {
         WHERE u.deleted_at IS NULL AND u.account_status = 'active' AND u.employment_status IN ('active','probation')
           AND (u.department_id IS NULL OR NOT (u.department_id = ANY($2::uuid[])))
           AND (unaccent(u.full_name) ILIKE unaccent($1) OR unaccent(COALESCE(d.department_name,'')) ILIKE unaccent($1))
-        ORDER BY u.full_name LIMIT 10`,
-      [`%${escapeLike(term)}%`, nonStaff],
+        ORDER BY CASE
+          WHEN unaccent(u.full_name) ILIKE unaccent($3) THEN 0
+          WHEN unaccent(u.full_name) ILIKE unaccent($1) THEN 1
+          ELSE 2
+        END, u.full_name, u.id LIMIT 10`,
+      [`%${escapeLike(term)}%`, nonStaff, `${escapeLike(term)}%`],
     );
     return rows.map((r) => ({ id: r.id, fullName: r.full_name, departmentId: r.department_id, departmentName: r.department_name ?? '' }));
   }

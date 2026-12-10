@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
+import { CloudinaryService } from '../../storage/cloudinary.service.js';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -47,6 +48,7 @@ describe('FaceProfileService (FPE-001 / UC-17)', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        { provide: CloudinaryService, useValue: { deleteImage: jest.fn() } },
         FaceProfileService,
         { provide: getRepositoryToken(FaceProfileEntity), useValue: repoMock },
         { provide: DataSource, useValue: dsMock },
@@ -230,4 +232,16 @@ describe('FaceProfileService (FPE-001 / UC-17)', () => {
     ]);
     expect(await service.getPortraitBytes('u1')).toBeNull();
   });
+  it('removes all five visitor scan files using their actual storage provider', async () => {
+    repoMock.findOne.mockResolvedValue({ id: 'profile', primaryImageFileId: 'front' });
+    repoMock.softDelete = jest.fn().mockResolvedValue(undefined);
+    const media = ['front', 'left', 'right', 'up', 'down'].map(id => ({ id, storage_key: `face/${id}`, storage_provider: 'cloud_provider' }));
+    dsMock.manager.query.mockResolvedValueOnce(media).mockResolvedValue([]);
+    const cloud = (service as unknown as { cloudinaryService: { deleteImage: jest.Mock } }).cloudinaryService;
+    await service.deletePortrait('visitor-user');
+    expect(dsMock.manager.query.mock.calls[0][0]).toContain('SELECT id FROM face_profiles WHERE user_id = $1');
+    expect(cloud.deleteImage).toHaveBeenCalledTimes(5);
+    expect(repoMock.softDelete).toHaveBeenCalledWith({ userId: 'visitor-user' });
+  });
+
 });
