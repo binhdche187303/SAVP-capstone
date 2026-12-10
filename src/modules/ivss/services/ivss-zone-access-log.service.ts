@@ -17,6 +17,7 @@ interface AccessLogRow {
   avatar_url: string | null;
   email: string | null;
   department_name: string | null;
+  employee_code: string | null;
   direction: string | null;
   match_state: string | null;
   similarity: string | null;
@@ -28,6 +29,7 @@ interface AccessLogRow {
   zone_name: string | null;
   building: string | null;
   floor: string | null;
+  camera_name: string | null;
 }
 
 interface ZoneRow {
@@ -50,7 +52,20 @@ export interface ZoneAccessLogQueryOptions {
   search?: string;
   /** 'matched' = người quen (khớp danh tính), 'stranger' = người lạ; bỏ trống = tất cả. */
   status?: 'matched' | 'stranger';
+  /** "Tìm gần đây": mốc giờ chính xác (ISO 8601), lọc thêm trong khoảng ngày from/to. */
+  fromTime?: string;
+  toTime?: string;
+  /** Tên camera HGVision (khoá của hgvision.camera_channel_map); rỗng/thiếu = mọi camera. */
+  cameras?: string[];
+  /** Lọc ĐÚNG 1 người (users.id) — chọn từ danh sách, tránh lẫn người trùng tên. */
+  userId?: string;
 }
+
+/** Bảng kênh ↔ tên camera: system_configs['hgvision.camera_channel_map'] = {tên camera: kênh}. */
+const CAMERA_MAP_SQL = `SELECT m.camera_name, m.channel
+           FROM system_configs sc
+           CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) m(camera_name, channel)
+          WHERE sc.config_key = 'hgvision.camera_channel_map' AND sc.is_active = true`;
 
 const FACE_EVENT_TYPE = 'ivss_face_event';
 /** Múi giờ nghiệp vụ — dùng cho CẢ mặc định `date` lẫn biên ngày trong SQL. */
@@ -151,7 +166,13 @@ export class IvssZoneAccessLogService {
           AND e.event_time >= ($2::date::timestamp AT TIME ZONE '${BUSINESS_TIMEZONE}')
           AND e.event_time <  (($5::date + interval '1 day')::timestamp AT TIME ZONE '${BUSINESS_TIMEZONE}')
           AND ($3::uuid IS NULL OR e.zone_id = $3::uuid)
-          AND ($4::text IS NULL OR u.full_name ILIKE '%' || $4::text || '%')`;
+          AND ($4::text IS NULL OR u.full_name ILIKE '%' || $4::text || '%')
+          AND ($6::timestamptz IS NULL OR e.event_time >= $6::timestamptz)
+          AND ($7::timestamptz IS NULL OR e.event_time <= $7::timestamptz)
+          AND ($9::uuid IS NULL OR u.id = $9::uuid)
+          AND ($8::text[] IS NULL OR e.payload_json->>'channelId' IN (
+                SELECT cm.channel FROM (${CAMERA_MAP_SQL}) cm
+                 WHERE cm.camera_name = ANY($8::text[])))`;
     const fromSql = `
          FROM iot_device_events e
          JOIN zones z ON z.id = e.zone_id AND z.deleted_at IS NULL
@@ -159,7 +180,18 @@ export class IvssZoneAccessLogService {
                 ON u.id = NULLIF(e.payload_json->>'userId', '')::uuid
          LEFT JOIN departments d ON d.id = u.department_id
          LEFT JOIN iot_devices dv ON dv.id = e.device_id`;
-    const filterParams = [FACE_EVENT_TYPE, fromDay, zoneId, search, toDay];
+    const cameras = options.cameras?.length ? options.cameras : null;
+    const filterParams = [
+      FACE_EVENT_TYPE,
+      fromDay,
+      zoneId,
+      search,
+      toDay,
+      options.fromTime ?? null,
+      options.toTime ?? null,
+      cameras,
+      options.userId ?? null,
+    ];
 
     // Đếm trên TOÀN BỘ kết quả lọc (không chỉ trang hiện tại) — matched/unmatched phải
     // phản ánh cả ngày, nếu đếm trong trang thì số liệu vô nghĩa khi phân trang.
@@ -201,6 +233,7 @@ export class IvssZoneAccessLogService {
               u.avatar_url                  AS avatar_url,
               u.email                       AS email,
               d.department_name             AS department_name,
+              u.employee_code               AS employee_code,
               e.payload_json->>'direction'  AS direction,
               e.payload_json->>'matchState' AS match_state,
               e.payload_json->>'similarity' AS similarity,
@@ -211,13 +244,17 @@ export class IvssZoneAccessLogService {
               z.zone_name                   AS zone_name,
               z.building                    AS building,
               z.floor                       AS floor,
+              COALESCE((SELECT cm.camera_name FROM (${CAMERA_MAP_SQL}) cm
+                         WHERE cm.channel = e.payload_json->>'channelId'
+                         ORDER BY cm.camera_name LIMIT 1),
+                       NULLIF(dv.device_name, '')) AS camera_name,
               (SELECT array_agg(cg.group_name ORDER BY cg.group_name)
                  FROM camera_group_members cgm JOIN camera_groups cg ON cg.id = cgm.group_id
                 WHERE cgm.device_id = e.device_id) AS group_names
          ${fromSql}
          ${whereSql}${statusSql}
         ORDER BY e.event_time DESC
-        LIMIT $6 OFFSET $7`,
+        LIMIT $10 OFFSET $11`,
       [...filterParams, limit, offset],
     );
 
@@ -233,6 +270,7 @@ export class IvssZoneAccessLogService {
               avatarUrl: r.avatar_url ?? null,
               email: r.email ?? null,
               department: r.department_name ?? null,
+              employeeCode: r.employee_code ?? null,
             }
           : null,
         zoneId: r.zone_id ?? zoneId ?? '',
@@ -246,6 +284,7 @@ export class IvssZoneAccessLogService {
         groupNames: r.group_names ?? [],
         building: r.building ?? null,
         floor: r.floor ?? null,
+        cameraName: r.camera_name ?? null,
         isStranger: this.isStranger(r.user_id),
         isUnmatched: this.isUnmatched(r.match_state),
       };
@@ -268,5 +307,14 @@ export class IvssZoneAccessLogService {
       },
       events,
     };
+  }
+
+  /** Tên camera trong hgvision.camera_channel_map (mục "Tùy chỉnh" của Tìm gần đây). */
+  async listCameraNames(): Promise<string[]> {
+    const rows: Array<{ camera_name: string }> =
+      await this.dataSource.manager.query(
+        `SELECT DISTINCT cm.camera_name FROM (${CAMERA_MAP_SQL}) cm ORDER BY cm.camera_name`,
+      );
+    return rows.map((r) => r.camera_name);
   }
 }

@@ -56,6 +56,7 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
     avatar_url: 'https://cdn.example.com/avatars/u1.png',
     email: 'long.bui@example.com',
     department_name: 'IT',
+    employee_code: 'NV001',
     direction: 'enter',
     match_state: 'matched',
     similarity: '0.98',
@@ -63,6 +64,7 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
     zone_name: 'Hành lang tầng 2',
     building: null,
     floor: null,
+    camera_name: null,
     ...over,
   });
 
@@ -130,6 +132,7 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
         avatarUrl: 'https://cdn.example.com/avatars/u1.png',
         email: 'long.bui@example.com',
         department: 'IT',
+        employeeCode: 'NV001',
       },
       zoneId: ZONE_ID,
       zoneName: 'Hành lang tầng 2',
@@ -143,6 +146,7 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
       groupNames: [],
       building: null,
       floor: null,
+      cameraName: null,
       isStranger: false,
       isUnmatched: false,
     });
@@ -345,15 +349,15 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
     expect(q.params[1]).toBe(r.date);
   });
 
-  // ── phân trang — LIMIT/OFFSET ở $6/$7 ($5 = ngày kết thúc của khoảng) ──
+  // ── phân trang — LIMIT/OFFSET ở $9/$10 ($6..$8 = fromTime/toTime/cameras) ──
   describe('phân trang', () => {
     it('mặc định page=1 limit=20 → LIMIT/OFFSET đúng', async () => {
       wire();
       const r = await service.getZoneAccessLog(ZONE_ID, { date: '2026-07-28' });
       const q = captured.find((c) => isEventQuery(c.sql))!;
-      expect(q.sql).toContain('LIMIT $6 OFFSET $7');
-      expect(q.params[5]).toBe(20);
-      expect(q.params[6]).toBe(0);
+      expect(q.sql).toContain('LIMIT $10 OFFSET $11');
+      expect(q.params[9]).toBe(20);
+      expect(q.params[10]).toBe(0);
       expect(r.pagination).toEqual({
         page: 1,
         limit: 20,
@@ -373,8 +377,8 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
         limit: 10,
       });
       const q = captured.find((c) => isEventQuery(c.sql))!;
-      expect(q.params[5]).toBe(10);
-      expect(q.params[6]).toBe(20);
+      expect(q.params[9]).toBe(10);
+      expect(q.params[10]).toBe(20);
       expect(r.pagination).toEqual({
         page: 3,
         limit: 10,
@@ -472,6 +476,79 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
         building: 'A1',
         floor: '1',
       });
+    });
+  });
+
+  describe('Tìm gần đây: lọc giờ + camera, cameraName', () => {
+    it('fromTime/toTime → bind $6/$7 timestamptz', async () => {
+      wire({ events: [] });
+      await service.getZoneAccessLog(null, {
+        from: '2026-12-09',
+        to: '2026-12-09',
+        fromTime: '2026-12-09T03:34:26.000Z',
+        toTime: '2026-12-09T03:34:36.000Z',
+      });
+      const ev = captured.find((c) => isEventQuery(c.sql))!;
+      expect(ev.sql).toContain('e.event_time >= $6::timestamptz');
+      expect(ev.sql).toContain('e.event_time <= $7::timestamptz');
+      expect(ev.params[5]).toBe('2026-12-09T03:34:26.000Z');
+      expect(ev.params[6]).toBe('2026-12-09T03:34:36.000Z');
+    });
+
+    it('cameras → lọc kênh qua hgvision.camera_channel_map, ANY($8::text[])', async () => {
+      wire({ events: [] });
+      await service.getZoneAccessLog(null, { cameras: ['T1-3'] });
+      const ev = captured.find((c) => isEventQuery(c.sql))!;
+      expect(ev.sql).toContain('ANY($8::text[])');
+      expect(ev.sql).toContain('hgvision.camera_channel_map');
+      expect(ev.params[7]).toEqual(['T1-3']);
+    });
+
+    it('không truyền → $6..$9 null; LIMIT/OFFSET là $10/$11', async () => {
+      wire({ events: [] });
+      await service.getZoneAccessLog(null, { limit: 9, page: 2 });
+      const ev = captured.find((c) => isEventQuery(c.sql))!;
+      expect(ev.params.slice(5, 9)).toEqual([null, null, null, null]);
+      expect(ev.sql).toContain('LIMIT $10 OFFSET $11');
+      expect(ev.params.slice(9)).toEqual([9, 9]);
+    });
+
+    it('cameras rỗng → coi như không lọc (null)', async () => {
+      wire({ events: [] });
+      await service.getZoneAccessLog(null, { cameras: [] });
+      const ev = captured.find((c) => isEventQuery(c.sql))!;
+      expect(ev.params[7]).toBeNull();
+    });
+
+    it('map camera_name → cameraName', async () => {
+      wire({ events: [evt({ camera_name: 'T1-3' })] });
+      const r = await service.getZoneAccessLog(null, {});
+      expect(r.events[0].cameraName).toBe('T1-3');
+    });
+
+    it('listCameraNames: trả tên camera trong map', async () => {
+      dsMock.manager.query.mockResolvedValue([
+        { camera_name: 'G-1' },
+        { camera_name: 'T1-3' },
+      ]);
+      await expect(service.listCameraNames()).resolves.toEqual(['G-1', 'T1-3']);
+      expect(dsMock.manager.query.mock.calls[0][0]).toContain(
+        'hgvision.camera_channel_map',
+      );
+    });
+  });
+
+  describe('lọc đúng 1 người (userId) — tránh lẫn người trùng tên', () => {
+    it('userId → bind $9 uuid, lọc theo u.id', async () => {
+      wire({ events: [] });
+      await service.getZoneAccessLog(null, {
+        userId: '1ec3e828-f65a-47db-b0b3-0a8618563970',
+      });
+      const ev = captured.find((c) => isEventQuery(c.sql))!;
+      expect(ev.sql).toContain('($9::uuid IS NULL OR u.id = $9::uuid)');
+      expect(ev.params[8]).toBe('1ec3e828-f65a-47db-b0b3-0a8618563970');
+      const cnt = captured.find((c) => isCountQuery(c.sql))!;
+      expect(cnt.params[8]).toBe('1ec3e828-f65a-47db-b0b3-0a8618563970');
     });
   });
 });

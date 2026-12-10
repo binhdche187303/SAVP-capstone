@@ -58,6 +58,8 @@ const ACCOUNTS = (() => {
 const wsConnectOk = new Counter('ws_connect_ok');
 const wsConnectFail = new Counter('ws_connect_fail');
 const loginTime = new Trend('login_duration', true);
+const failStatus = new Counter('api_fail');
+let loggedFails = 0;
 
 export const options = {
   setupTimeout: '15m',
@@ -77,6 +79,10 @@ export const options = {
     // Ngưỡng "chấp nhận được": dưới 1% lỗi, 95% request trả về dưới 1 giây.
     http_req_failed: ['rate<0.01'],
     'http_req_duration{kind:api}': ['p(95)<1000'],
+    // Không phải ngưỡng thật: chỉ để bảng tổng kết tách số lỗi theo mã HTTP (0 = mất kết nối/timeout).
+    ...Object.fromEntries(
+      ['0', '401', '403', '404', '429', '500', '502', '503', '504'].map((c) => [`api_fail{status:${c}}`, ['count>=0']]),
+    ),
   },
 };
 
@@ -112,7 +118,17 @@ function callApis(token) {
   const params = { headers: { Authorization: `Bearer ${token}` }, tags: { kind: 'api' } };
   for (const path of ENDPOINTS) {
     const res = http.get(`${BASE_URL}${path}`, params);
-    check(res, { 'API trả 2xx': (r) => r.status >= 200 && r.status < 300 });
+    const ok = check(res, { 'API trả 2xx': (r) => r.status >= 200 && r.status < 300 });
+    if (!ok) {
+      failStatus.add(1, { status: String(res.status), endpoint: path });
+      // Ghi vài lỗi đầu tiên của mỗi VU để biết ai chặn (backend, Caddy, tường lửa...).
+      if (loggedFails < 2) {
+        loggedFails++;
+        const via = res.headers['Via'] || res.headers['Server'] || '-';
+        const body = String(res.body || res.error || '').replace(/\s+/g, ' ').slice(0, 160);
+        console.warn(`Lỗi ${res.status} ${path} | via=${via} | retry-after=${res.headers['Retry-After'] || '-'} | ${body}`);
+      }
+    }
   }
 }
 

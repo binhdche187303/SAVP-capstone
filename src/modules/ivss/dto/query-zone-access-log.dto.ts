@@ -1,6 +1,10 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
+  IsISO8601,
+  IsUUID,
   IsInt,
   IsOptional,
   IsString,
@@ -87,4 +91,40 @@ export class QueryZoneAccessLogDto {
     message: 'status phải là matched hoặc stranger',
   })
   status?: 'matched' | 'stranger';
+
+  @ApiPropertyOptional({
+    description: 'Tìm gần đây: từ thời điểm (ISO 8601), lọc thêm trong khoảng ngày',
+  })
+  @IsOptional()
+  @IsISO8601({}, { message: 'fromTime phải theo ISO 8601' })
+  fromTime?: string;
+
+  @ApiPropertyOptional({
+    description: 'Tìm gần đây: đến thời điểm (ISO 8601)',
+  })
+  @IsOptional()
+  @IsISO8601({}, { message: 'toTime phải theo ISO 8601' })
+  toTime?: string;
+
+  @ApiPropertyOptional({
+    description: 'Tên camera HGVision, phân tách dấu phẩy (vd T1-3,G-2)',
+    type: String,
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    (Array.isArray(value) ? value : String(value).split(','))
+      .map((v) => String(v).trim())
+      .filter(Boolean),
+  )
+  @IsArray()
+  @IsString({ each: true })
+  @ArrayMaxSize(100, { message: 'cameras tối đa 100' })
+  cameras?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Lọc đúng 1 người (users.id) — chọn từ danh sách người dùng',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'userId phải là UUID' })
+  userId?: string;
 }

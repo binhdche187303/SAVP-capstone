@@ -9,11 +9,13 @@ import type { AccessLogPaginationDto } from './room-access-log-response.dto.js';
 
 export type { AccessLogPaginationDto };
 
-/** Mirror `RoomAccessLogUserDto` — CHỈ avatarUrl/email/department (xem lý do ở bản gốc). */
+/** Mirror `RoomAccessLogUserDto` (avatarUrl/email/department) + employeeCode để phân biệt người trùng tên. */
 export interface ZoneAccessLogUserDto {
   avatarUrl: string | null;
   email: string | null;
   department: string | null;
+  /** Mã nhân sự/sinh viên — phân biệt người trùng tên (kể cả cùng phòng ban). */
+  employeeCode: string | null;
 }
 
 export interface ZoneAccessLogEventDto {
@@ -37,6 +39,8 @@ export interface ZoneAccessLogEventDto {
   /** Tòa nhà / tầng của khu vực (hiện nhãn ở tổng quan tất cả khu vực). */
   building: string | null;
   floor: string | null;
+  /** Tên camera HGVision theo kênh (hgvision.camera_channel_map), fallback tên thiết bị. */
+  cameraName: string | null;
   /** userId NULL — KHÔNG nhận diện được danh tính (mirror isStranger RAL-001/ALS-002). */
   isStranger: boolean;
   /** matchState bắt đầu bằng 'unmatched' — ngữ nghĩa cũ, giữ song song isStranger. */

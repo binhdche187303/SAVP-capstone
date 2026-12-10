@@ -27,6 +27,21 @@ import { QueryZoneAccessLogDto } from '../dto/query-zone-access-log.dto.js';
  * thêm BUSINESS_ADMIN/MANAGER từ `20260809000001-GrantAccessLogReadToBusinessAdminManager.ts`).
  * READ-ONLY.
  */
+/** Query DTO → options service (dùng chung cho route 1 khu vực và tất cả khu vực). */
+const toQueryOptions = (query: QueryZoneAccessLogDto) => ({
+  date: query.date,
+  from: query.from,
+  to: query.to,
+  page: query.page,
+  limit: query.limit,
+  search: query.search,
+  status: query.status,
+  fromTime: query.fromTime,
+  toTime: query.toTime,
+  cameras: query.cameras,
+  userId: query.userId,
+});
+
 @ApiTags('IVSS - Zone Access Log')
 @Controller('ivss')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -37,6 +52,14 @@ export class IvssZoneAccessController {
     private readonly zoneAccessLogService: IvssZoneAccessLogService,
   ) {}
 
+  /** Danh sách tên camera (hgvision.camera_channel_map) cho mục "Tùy chỉnh" của Tìm gần đây. */
+  @Get('zones/access-log/cameras')
+  @ApiOperation({ summary: 'Danh sách tên camera HGVision để lọc nhật ký ra/vào khu vực' })
+  async cameras() {
+    const data = await this.zoneAccessLogService.listCameraNames();
+    return { success: true, message: 'Camera list retrieved', data };
+  }
+
   /** Tổng quan trang Quản lý khu vực (2026-12-10): ra/vào của TẤT CẢ khu vực, mỗi event mang tên/tòa/tầng. */
   @Get('zones/access-log')
   @ApiOperation({
@@ -44,15 +67,7 @@ export class IvssZoneAccessController {
       'Admin xem nhật ký ra/vào của TẤT CẢ khu vực (mỗi sự kiện kèm khu vực/tòa/tầng), CẢ người quen lẫn người lạ, có phân trang + tìm kiếm',
   })
   async allZonesAccessLog(@Query() query: QueryZoneAccessLogDto) {
-    const data = await this.zoneAccessLogService.getZoneAccessLog(null, {
-      date: query.date,
-      from: query.from,
-      to: query.to,
-      page: query.page,
-      limit: query.limit,
-      search: query.search,
-      status: query.status,
-    });
+    const data = await this.zoneAccessLogService.getZoneAccessLog(null, toQueryOptions(query));
     return { success: true, message: 'Zone access log retrieved', data };
   }
 
@@ -65,15 +80,7 @@ export class IvssZoneAccessController {
     @Param('zoneId', ParseUUIDPipe) zoneId: string,
     @Query() query: QueryZoneAccessLogDto,
   ) {
-    const data = await this.zoneAccessLogService.getZoneAccessLog(zoneId, {
-      date: query.date,
-      from: query.from,
-      to: query.to,
-      page: query.page,
-      limit: query.limit,
-      search: query.search,
-      status: query.status,
-    });
+    const data = await this.zoneAccessLogService.getZoneAccessLog(zoneId, toQueryOptions(query));
     return { success: true, message: 'Zone access log retrieved', data };
   }
 }

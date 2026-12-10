@@ -72,8 +72,41 @@ describe('IvssZoneAccessController (Zone Access Log — đường B, FIX 2026-08
       limit: 9,
       search: undefined,
       status: 'matched',
+      fromTime: undefined,
+      toTime: undefined,
+      cameras: undefined,
     });
     expect(r.success).toBe(true);
     expect(r.data).toBe(payload);
+  });
+
+  it('allZonesAccessLog: truyền fromTime/toTime/cameras (Tìm gần đây)', async () => {
+    await controller.allZonesAccessLog({
+      fromTime: '2026-12-09T03:34:26.000Z',
+      toTime: '2026-12-09T03:34:36.000Z',
+      cameras: ['T1-3'],
+    });
+    expect(svc.getZoneAccessLog).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        fromTime: '2026-12-09T03:34:26.000Z',
+        toTime: '2026-12-09T03:34:36.000Z',
+        cameras: ['T1-3'],
+      }),
+    );
+  });
+
+  it('accessLog (1 khu vực) cũng truyền fromTime/toTime/cameras', async () => {
+    await controller.accessLog(ZONE_ID, { cameras: ['G-2'] });
+    expect(svc.getZoneAccessLog).toHaveBeenCalledWith(
+      ZONE_ID,
+      expect.objectContaining({ cameras: ['G-2'] }),
+    );
+  });
+
+  it('cameras: trả danh sách tên camera', async () => {
+    svc.listCameraNames = jest.fn().mockResolvedValue(['G-1', 'T1-3']);
+    const r = await controller.cameras();
+    expect(r).toEqual({ success: true, message: 'Camera list retrieved', data: ['G-1', 'T1-3'] });
   });
 });
