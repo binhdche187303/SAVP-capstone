@@ -37,6 +37,25 @@ export class IvssZoneAccessController {
     private readonly zoneAccessLogService: IvssZoneAccessLogService,
   ) {}
 
+  /** Tổng quan trang Quản lý khu vực (2026-12-10): ra/vào của TẤT CẢ khu vực, mỗi event mang tên/tòa/tầng. */
+  @Get('zones/access-log')
+  @ApiOperation({
+    summary:
+      'Admin xem nhật ký ra/vào của TẤT CẢ khu vực (mỗi sự kiện kèm khu vực/tòa/tầng), CẢ người quen lẫn người lạ, có phân trang + tìm kiếm',
+  })
+  async allZonesAccessLog(@Query() query: QueryZoneAccessLogDto) {
+    const data = await this.zoneAccessLogService.getZoneAccessLog(null, {
+      date: query.date,
+      from: query.from,
+      to: query.to,
+      page: query.page,
+      limit: query.limit,
+      search: query.search,
+      status: query.status,
+    });
+    return { success: true, message: 'Zone access log retrieved', data };
+  }
+
   @Get('zones/:zoneId/access-log')
   @ApiOperation({
     summary:

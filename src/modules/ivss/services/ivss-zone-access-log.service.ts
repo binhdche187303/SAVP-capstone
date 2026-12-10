@@ -24,6 +24,10 @@ interface AccessLogRow {
   device_code: string | null;
   device_name: string | null;
   group_names: string[] | null;
+  zone_id: string | null;
+  zone_name: string | null;
+  building: string | null;
+  floor: string | null;
 }
 
 interface ZoneRow {
@@ -59,8 +63,8 @@ const DEFAULT_LIMIT = 20;
  * theo NGÀY, cho MỘT zone khu vực. Mirror gần như 1:1 `IvssRoomAccessLogService` (RAL-001 /
  * Màn 2) — đổi `room_id`→`zone_id`, `room_name`→`zone_name`, JOIN `rooms`→JOIN `zones`.
  *
- * Khác bản room: (1) KHÔNG có route "toàn hệ thống" (`zoneId` luôn bắt buộc — chỉ 1
- * endpoint theo yêu cầu, không cần nhánh room_id=null); (2) KHÔNG có filter `meetingId`
+ * Khác bản room: (1) `zoneId = null` = TẤT CẢ khu vực (tổng quan trang Quản lý khu vực,
+ * 2026-12-10) — chỉ event có zone_id thuộc zone chưa xóa mềm; (2) KHÔNG có filter `meetingId`
  * (zone khu vực không gắn cuộc họp — khác room).
  *
  * Đọc TRỰC TIẾP `iot_device_events.zone_id` (mới populate — xem
@@ -103,7 +107,7 @@ export class IvssZoneAccessLogService {
   }
 
   async getZoneAccessLog(
-    zoneId: string,
+    zoneId: string | null,
     options: ZoneAccessLogQueryOptions = {},
   ): Promise<ZoneAccessLogResponseDto> {
     const day = options.date ?? this.todayStr();
@@ -121,17 +125,21 @@ export class IvssZoneAccessLogService {
     const offset = (page - 1) * limit;
 
     // Zone phải tồn tại (loại soft-delete) — mirror cách RoomAccessLogService kiểm.
-    const zones: ZoneRow[] = await this.dataSource.manager.query(
-      `SELECT zone_name FROM zones WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
-      [zoneId],
-    );
-    if (!zones[0]) {
-      throw new NotFoundException({
-        code: 'ZONE_NOT_FOUND',
-        message: 'Zone not found.',
-      });
+    // zoneId null (tất cả khu vực) thì bỏ qua — JOIN zones bên dưới đã loại zone xóa mềm.
+    let zoneName: string | null = null;
+    if (zoneId !== null) {
+      const zones: ZoneRow[] = await this.dataSource.manager.query(
+        `SELECT zone_name FROM zones WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+        [zoneId],
+      );
+      if (!zones[0]) {
+        throw new NotFoundException({
+          code: 'ZONE_NOT_FOUND',
+          message: 'Zone not found.',
+        });
+      }
+      zoneName = zones[0].zone_name ?? null;
     }
-    const zoneName = zones[0].zone_name ?? null;
 
     // LEFT JOIN users: event chưa khớp danh tính có payload_json->>'userId' = NULL (hoặc
     // uid lạ) → full_name null, KHÔNG loại dòng khỏi kết quả (trừ khi có `search`).
@@ -142,10 +150,11 @@ export class IvssZoneAccessLogService {
         WHERE e.event_type = $1
           AND e.event_time >= ($2::date::timestamp AT TIME ZONE '${BUSINESS_TIMEZONE}')
           AND e.event_time <  (($5::date + interval '1 day')::timestamp AT TIME ZONE '${BUSINESS_TIMEZONE}')
-          AND e.zone_id = $3::uuid
+          AND ($3::uuid IS NULL OR e.zone_id = $3::uuid)
           AND ($4::text IS NULL OR u.full_name ILIKE '%' || $4::text || '%')`;
     const fromSql = `
          FROM iot_device_events e
+         JOIN zones z ON z.id = e.zone_id AND z.deleted_at IS NULL
          LEFT JOIN users u
                 ON u.id = NULLIF(e.payload_json->>'userId', '')::uuid
          LEFT JOIN departments d ON d.id = u.department_id
@@ -198,6 +207,10 @@ export class IvssZoneAccessLogService {
               e.device_id                   AS device_id,
               dv.device_code                AS device_code,
               dv.device_name                AS device_name,
+              e.zone_id                     AS zone_id,
+              z.zone_name                   AS zone_name,
+              z.building                    AS building,
+              z.floor                       AS floor,
               (SELECT array_agg(cg.group_name ORDER BY cg.group_name)
                  FROM camera_group_members cgm JOIN camera_groups cg ON cg.id = cgm.group_id
                 WHERE cgm.device_id = e.device_id) AS group_names
@@ -222,8 +235,8 @@ export class IvssZoneAccessLogService {
               department: r.department_name ?? null,
             }
           : null,
-        zoneId,
-        zoneName,
+        zoneId: r.zone_id ?? zoneId ?? '',
+        zoneName: r.zone_name ?? zoneName,
         direction: r.direction ?? null,
         matchState: r.match_state ?? null,
         similarity: Number.isFinite(similarity) ? similarity : null,
@@ -231,6 +244,8 @@ export class IvssZoneAccessLogService {
         deviceCode: r.device_code ?? null,
         deviceName: r.device_name ?? null,
         groupNames: r.group_names ?? [],
+        building: r.building ?? null,
+        floor: r.floor ?? null,
         isStranger: this.isStranger(r.user_id),
         isUnmatched: this.isUnmatched(r.match_state),
       };

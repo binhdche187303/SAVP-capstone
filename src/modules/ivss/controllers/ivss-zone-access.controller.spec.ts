@@ -55,4 +55,25 @@ describe('IvssZoneAccessController (Zone Access Log — đường B, FIX 2026-08
     svc.getZoneAccessLog.mockRejectedValue(err);
     await expect(controller.accessLog(ZONE_ID, {})).rejects.toThrow(err);
   });
+
+  it('allZonesAccessLog: gọi service với zoneId = null + đủ tham số lọc', async () => {
+    const r = await controller.allZonesAccessLog({
+      from: '2026-12-07',
+      to: '2026-12-10',
+      page: 1,
+      limit: 9,
+      status: 'matched',
+    });
+    expect(svc.getZoneAccessLog).toHaveBeenCalledWith(null, {
+      date: undefined,
+      from: '2026-12-07',
+      to: '2026-12-10',
+      page: 1,
+      limit: 9,
+      search: undefined,
+      status: 'matched',
+    });
+    expect(r.success).toBe(true);
+    expect(r.data).toBe(payload);
+  });
 });

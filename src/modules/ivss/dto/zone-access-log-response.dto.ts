@@ -34,6 +34,9 @@ export interface ZoneAccessLogEventDto {
   deviceCode: string | null;
   deviceName: string | null;
   groupNames: string[];
+  /** Tòa nhà / tầng của khu vực (hiện nhãn ở tổng quan tất cả khu vực). */
+  building: string | null;
+  floor: string | null;
   /** userId NULL — KHÔNG nhận diện được danh tính (mirror isStranger RAL-001/ALS-002). */
   isStranger: boolean;
   /** matchState bắt đầu bằng 'unmatched' — ngữ nghĩa cũ, giữ song song isStranger. */
@@ -41,7 +44,8 @@ export interface ZoneAccessLogEventDto {
 }
 
 export interface ZoneAccessLogResponseDto {
-  zoneId: string;
+  /** null = tổng quan tất cả khu vực. */
+  zoneId: string | null;
   zoneName: string | null;
   date: string;
   /** Khoảng ngày thực tế đã lọc (YYYY-MM-DD). */

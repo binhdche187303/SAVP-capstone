@@ -59,6 +59,10 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
     direction: 'enter',
     match_state: 'matched',
     similarity: '0.98',
+    zone_id: ZONE_ID,
+    zone_name: 'Hành lang tầng 2',
+    building: null,
+    floor: null,
     ...over,
   });
 
@@ -137,6 +141,8 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
       deviceCode: null,
       deviceName: null,
       groupNames: [],
+      building: null,
+      floor: null,
       isStranger: false,
       isUnmatched: false,
     });
@@ -301,7 +307,7 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
     // Chặn hồi quy (mirror RAL-001): KHÔNG $2::date trần, KHÔNG thiếu ::timestamp.
     expect(q.sql).not.toMatch(/event_time\s*>=\s*\$2::date\s/);
     expect(q.sql).not.toMatch(/\$2::date AT TIME ZONE/);
-    expect(q.sql).toContain('e.zone_id = $3::uuid');
+    expect(q.sql).toContain('($3::uuid IS NULL OR e.zone_id = $3::uuid)');
     expect(q.sql).toContain('LEFT JOIN users u');
     expect(q.params.slice(0, 5)).toEqual([
       'ivss_face_event',
@@ -435,5 +441,37 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
     expect(r.totalEvents).toBe(0);
     expect(r.matchedCount).toBe(0);
     expect(r.unmatchedCount).toBe(0);
+  });
+
+  describe('zoneId = null → tất cả khu vực', () => {
+    it('không kiểm zone riêng (không 404), JOIN zones loại khu vực xóa mềm, param zone = null', async () => {
+      wire({ zone: [] });
+      const res = await service.getZoneAccessLog(null, { date: '2026-12-10' });
+      expect(
+        captured.some(
+          (c) => c.sql.includes('FROM zones') && !c.sql.includes('iot_device_events'),
+        ),
+      ).toBe(false);
+      const ev = captured.find((c) => isEventQuery(c.sql))!;
+      expect(ev.sql).toContain('JOIN zones z ON z.id = e.zone_id AND z.deleted_at IS NULL');
+      expect(ev.params[2]).toBeNull();
+      expect(res.zoneId).toBeNull();
+      expect(res.zoneName).toBeNull();
+    });
+
+    it('mỗi event mang zoneId/zoneName/building/floor từ dòng SQL', async () => {
+      wire({
+        events: [
+          evt({ zone_id: 'z-a1', zone_name: 'Khối A1 – Lầu 1', building: 'A1', floor: '1' }),
+        ],
+      });
+      const res = await service.getZoneAccessLog(null, { date: '2026-12-10' });
+      expect(res.events[0]).toMatchObject({
+        zoneId: 'z-a1',
+        zoneName: 'Khối A1 – Lầu 1',
+        building: 'A1',
+        floor: '1',
+      });
+    });
   });
 });

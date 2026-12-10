@@ -24,8 +24,10 @@ import { check, sleep } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
 import exec from 'k6/execution';
 
-const BASE_URL = (__ENV.BASE_URL || 'http://localhost:3000/api/v1').replace(/\/$/, '');
-const WS_URL = __ENV.WS_URL || 'ws://localhost:3000/ws/';
+// Gộp dấu '/' thừa (vd. https://host//api/v1 → server trả 404).
+const fixSlashes = (u) => u.replace(/([^:])\/{2,}/g, '$1/');
+const BASE_URL = fixSlashes(__ENV.BASE_URL || 'http://localhost:3000/api/v1').replace(/\/$/, '');
+const WS_URL = fixSlashes(__ENV.WS_URL || 'ws://localhost:3000/ws/');
 const VUS = parseInt(__ENV.VUS || '100', 10);
 const RAMP = __ENV.RAMP || '2m';
 const HOLD = __ENV.HOLD || '5m';
@@ -124,6 +126,7 @@ function holdSocket(token, seconds) {
         socket.send(`40${JSON.stringify({ token })}`);
       } else if (msg.startsWith('40')) {
         connected = true;
+        wsConnectOk.add(1); // đếm ngay khi bắt tay xong, không đợi phiên kết thúc
         socket.send('42["user:subscribe"]');
       } else if (msg === '2') {
         socket.send('3');
@@ -133,8 +136,7 @@ function holdSocket(token, seconds) {
     socket.setInterval(() => callApis(token), (5 + Math.random() * 10) * 1000);
     socket.setTimeout(() => socket.close(), seconds * 1000);
   });
-  if (res && res.status === 101 && connected) wsConnectOk.add(1);
-  else wsConnectFail.add(1);
+  if (!(res && res.status === 101 && connected)) wsConnectFail.add(1);
 }
 
 export default function (data) {
