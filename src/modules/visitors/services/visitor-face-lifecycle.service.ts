@@ -28,7 +28,10 @@ export class VisitorFaceLifecycleService extends VisitorDeviceSync {
       `SELECT vis.user_id, fp.status,
               EXISTS (SELECT 1 FROM visitor_visits v WHERE v.visitor_id = vis.id AND v.deleted_at IS NULL
                          AND v.status IN ('approved','checked_in','must_leave')) AS eligible
-         FROM visitors vis LEFT JOIN face_profiles fp ON fp.user_id = vis.user_id AND fp.deleted_at IS NULL
+         FROM visitors vis LEFT JOIN LATERAL (
+           SELECT status FROM face_profiles WHERE user_id = vis.user_id AND deleted_at IS NULL
+           ORDER BY enrolled_at DESC NULLS LAST, id DESC LIMIT 1
+         ) fp ON true
         WHERE vis.id = $1 AND vis.deleted_at IS NULL`,
       [visitorId],
     );

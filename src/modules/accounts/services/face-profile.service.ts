@@ -8,6 +8,7 @@ import {
   FaceProfileStatus,
 } from '../entities/face-profile.entity.js';
 import { StorageProvider } from '../../recording/entities/media-file.entity.js';
+import { CloudinaryService } from '../../storage/cloudinary.service.js';
 import { StorageService } from '../../storage/storage.service.js';
 import { generateFaceProfileCode } from '../utils/face-profile-code.util.js';
 
@@ -37,6 +38,7 @@ export class FaceProfileService {
     private readonly dataSource: DataSource,
     private readonly storageService: StorageService,
     private readonly configService: ConfigService,
+    private readonly cloudinaryService: CloudinaryService,
   ) {}
 
   /** UC-17: lưu ảnh chân dung → media_files → upsert face_profiles. */
@@ -166,7 +168,9 @@ export class FaceProfileService {
     const rows = returnedRows<{ id: string }>(
       await this.dataSource.manager.query(
         `UPDATE face_profiles SET status = $2, last_updated_at = now()
-          WHERE user_id = $1 AND deleted_at IS NULL AND status <> $2 RETURNING id`,
+          WHERE user_id = $1 AND deleted_at IS NULL AND status <> $2
+            AND id = (SELECT id FROM face_profiles WHERE user_id = $1 AND deleted_at IS NULL
+              ORDER BY enrolled_at DESC NULLS LAST, id DESC LIMIT 1) RETURNING id`,
         [userId, status],
       ),
     );
@@ -187,15 +191,18 @@ export class FaceProfileService {
   ): Promise<{ deleted: boolean }> {
     const profile = await this.faceProfileRepo.findOne({ where: { userId } });
     if (!profile && extraMediaIds.length === 0) return { deleted: false };
-    const media: Array<{ id: string; storage_key: string }> =
+    const media: Array<{ id: string; storage_key: string; storage_provider?: string }> =
       await this.dataSource.manager.query(
-        `SELECT id, storage_key FROM media_files
-        WHERE (id = $2 OR id = ANY($3::uuid[]) OR (related_entity_type = 'face_profile' AND related_entity_id = $1)) AND is_active = true`,
+        `SELECT id, storage_key, storage_provider FROM media_files
+        WHERE (id = $2 OR id = ANY($3::uuid[]) OR (related_entity_type = 'face_profile'
+          AND (related_entity_id = $1 OR related_entity_id IN (SELECT id FROM face_profiles WHERE user_id = $1))))
+          AND is_active = true`,
         [userId, profile?.primaryImageFileId ?? null, extraMediaIds],
       );
     for (const m of media) {
       try {
-        await this.storageService.deleteFile(m.storage_key);
+        if (m.storage_provider === StorageProvider.CLOUD_PROVIDER) await this.cloudinaryService.deleteImage(m.storage_key);
+        else await this.storageService.deleteFile(m.storage_key);
       } catch (e) {
         this.logger.warn(
           `Không xóa được file ${m.storage_key}: ${e instanceof Error ? e.message : String(e)}`,
@@ -208,7 +215,7 @@ export class FaceProfileService {
         [media.map((m) => m.id)],
       );
     }
-    if (profile) await this.faceProfileRepo.softDelete(profile.id);
+    if (profile) await this.faceProfileRepo.softDelete({ userId });
     return { deleted: true };
   }
 

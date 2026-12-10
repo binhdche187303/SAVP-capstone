@@ -107,6 +107,7 @@ export class BiometricSubmissionService {
     poses: string[],
     consentAccepted: unknown,
     opts: {
+      initialStatus?: FaceProfileStatus.ACTIVE | FaceProfileStatus.REVOKED;
       minImages?: number;
       actorId?: string;
       source?: string;
@@ -272,7 +273,7 @@ export class BiometricSubmissionService {
     const now = new Date();
     // Luôn tự duyệt: trùng người khác chỉ GẮN CỜ (metadata.flag + audit) để quản trị
     // hậu kiểm / gỡ — người dùng không phải chờ.
-    const status = FaceProfileStatus.ACTIVE;
+    const status = opts.initialStatus ?? FaceProfileStatus.ACTIVE;
     const metadata: Record<string, unknown> = {
       source: opts.source ?? 'webcam_scan',
       poses: uploads.map((_, i) => poseOf(i)),

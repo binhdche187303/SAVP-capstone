@@ -1,7 +1,7 @@
 import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { VisitService } from './visit.service.js';
 
-const svc = new VisitService({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+const svc = new VisitService({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
 const JPEG_HEAD = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01];
 const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d];
 const url = (mime: string, bytes: Buffer) => `data:${mime};base64,${bytes.toString('base64')}`;
@@ -35,5 +35,27 @@ describe('VisitService.decodePhoto', () => {
   it('quá 2 MB → 413', () => {
     const big = Buffer.concat([Buffer.from(JPEG_HEAD), Buffer.alloc(2 * 1024 * 1024)]);
     expect(() => svc.decodePhoto(url('image/jpeg', big))).toThrow(PayloadTooLargeException);
+  });
+});
+
+describe('VisitService.decodeFaceScan', () => {
+  const poses = ['front', 'left', 'right', 'up', 'down'];
+  const samples = () => poses.map(pose => ({ pose, photo: url('image/jpeg', Buffer.from(JPEG_HEAD)) }));
+  it('decodes all five poses in a stable order with front as the primary photo', () => {
+    const result = svc.decodeFaceScan(samples().reverse());
+    expect(result?.poses).toEqual(poses);
+    expect(result?.files).toHaveLength(5);
+    expect(result?.files[0].originalname).toBe('visitor-front');
+    expect(result?.files.every(file => file.mimetype === 'image/jpeg')).toBe(true);
+  });
+  it('rejects missing, duplicate or unknown poses', () => {
+    expect(() => svc.decodeFaceScan(samples().slice(0, 4))).toThrow(BadRequestException);
+    expect(() => svc.decodeFaceScan(samples().map((sample, i) => i === 4 ? { ...sample, pose: 'front' } : sample))).toThrow(BadRequestException);
+    expect(() => svc.decodeFaceScan(samples().map((sample, i) => i === 4 ? { ...sample, pose: 'other' } : sample))).toThrow(BadRequestException);
+  });
+  it('validates image bytes for every pose, including non-primary images', () => {
+    const photos = samples();
+    photos[4].photo = url('image/jpeg', Buffer.from('not-an-image'));
+    expect(() => svc.decodeFaceScan(photos)).toThrow(BadRequestException);
   });
 });

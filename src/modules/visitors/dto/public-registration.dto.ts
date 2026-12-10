@@ -1,5 +1,10 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+
+export class VisitorScanSampleDto {
+  @IsIn(['front', 'left', 'right', 'up', 'down']) pose!: string;
+  @IsString() @MaxLength(3_200_000) photo!: string;
+}
 
 /** Dữ liệu khách: mọi trường tùy chọn ở tầng cấu trúc; nghiệp vụ kiểm ở `validateVisitPayload` (thông điệp trùng FE). */
 export class VisitorInfoDto {
@@ -11,6 +16,10 @@ export class VisitorInfoDto {
   @IsOptional() @IsString() @MaxLength(16) plateNumber?: string;
   /** Data URL ảnh khuôn mặt; ≤ 2 MB sau giải mã, chỉ JPEG/PNG. */
   @IsOptional() @IsString() @MaxLength(3_200_000) photo?: string | null;
+  /** Bộ ảnh quét đầy đủ; mỗi tư thế xuất hiện đúng một lần. */
+  @IsOptional() @IsArray() @ArrayMinSize(5) @ArrayMaxSize(5)
+  @ValidateNested({ each: true }) @Type(() => VisitorScanSampleDto)
+  faceScan?: VisitorScanSampleDto[];
   /** Khách đã xác thực và muốn dùng lại Face ID đã lưu. */
   @IsOptional() @IsBoolean() reuseFaceProfile?: boolean;
 }

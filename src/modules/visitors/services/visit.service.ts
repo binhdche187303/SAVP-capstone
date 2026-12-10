@@ -9,6 +9,8 @@ import {
 import { DataSource, EntityManager } from 'typeorm';
 import { decodeBase64Image } from '../../../common/utils/decode-base64-image.util.js';
 import { resolveNonStaffDepartmentIds } from '../../../common/utils/non-staff-department.util.js';
+import { FaceProfileStatus } from '../../accounts/entities/face-profile.entity.js';
+import { BiometricSubmissionService } from '../../accounts/services/biometric-submission.service.js';
 import { FaceProfileService } from '../../accounts/services/face-profile.service.js';
 import { detectImageMimeType } from '../../accounts/utils/image-magic-bytes.util.js';
 import { AuditLogsService } from '../../administration/services/audit-logs.service.js';
@@ -67,6 +69,7 @@ export class VisitService {
     private readonly notifier: VisitorNotifier,
     private readonly audit: AuditLogsService,
     private readonly zonePolicy: VisitorZonePolicyService,
+    private readonly biometric: BiometricSubmissionService,
   ) {}
 
   // ───────────── Đọc ─────────────
@@ -135,7 +138,11 @@ export class VisitService {
       ? await this.zonePolicy.resolve(payload.zoneIds, actor)
       : await this.zonePolicy.defaultZoneIds(cfg.defaultZoneCodes);
 
-    const photo = this.decodePhoto(payload.visitor?.photo);
+    const scan = this.decodeFaceScan(payload.visitor?.faceScan);
+    if (channel === 'online' && !scan && payload.visitor?.reuseFaceProfile !== true) {
+      throw err(400, 'BIOMETRIC_SCAN_INCOMPLETE', 'Vui lòng quét đủ 5 góc khuôn mặt');
+    }
+    const photo = scan ? null : this.decodePhoto(payload.visitor?.photo);
     const v = payload.visitor ?? {};
     const identity = await this.identity.resolve({
       fullName: String(v.fullName),
@@ -146,7 +153,23 @@ export class VisitService {
     });
 
     let photoFileId: string | null = null;
-    if (photo) {
+    if (scan) {
+      const eligible: Array<{ eligible: boolean }> = await this.dataSource.query(
+        `SELECT EXISTS (SELECT 1 FROM visitor_visits WHERE visitor_id = $1 AND deleted_at IS NULL
+          AND status IN ('approved','checked_in','must_leave')) AS eligible`, [identity.visitorId],
+      );
+      const enrolled = await this.biometric.submitScan(
+        identity.userId, scan.files, scan.poses, payload.consent,
+        { source: 'visitor_scan', actorId: actor?.userId ?? identity.userId, allowReplaceActive: true,
+          initialStatus: channel !== 'online' || eligible[0]?.eligible ? FaceProfileStatus.ACTIVE : FaceProfileStatus.REVOKED },
+      );
+      const profiles: Array<{ primary_image_file_id: string }> = await this.dataSource.query(
+        'SELECT primary_image_file_id FROM face_profiles WHERE id = $1 AND deleted_at IS NULL',
+        [enrolled.faceProfileId],
+      );
+      photoFileId = profiles[0]?.primary_image_file_id ?? null;
+      if (!photoFileId) throw err(400, 'INVALID_PHOTO', 'Chưa lưu được bộ ảnh khuôn mặt, vui lòng quét lại');
+    } else if (photo) {
       const enrolled = await this.faceProfiles.enrollPortrait(
         identity.userId,
         {
@@ -343,6 +366,22 @@ export class VisitService {
    * Kiểm theo chữ ký file thật chứ không tin tiền tố `data:image/...` — endpoint đăng ký khách là công khai,
    * không có kiểm tra này thì gửi được file bất kỳ (script, html…) lên kho ảnh khuôn mặt.
    */
+  decodeFaceScan(samples: Array<{ pose: string; photo: string }> | undefined) {
+    if (samples === undefined) return null;
+    const poses = ['front', 'left', 'right', 'up', 'down'];
+    if (!Array.isArray(samples) || samples.length !== poses.length
+      || new Set(samples.map(sample => sample?.pose)).size !== poses.length
+      || samples.some(sample => !poses.includes(sample?.pose))) {
+      throw err(400, 'BIOMETRIC_SCAN_INCOMPLETE', 'Vui lòng quét đủ 5 góc khuôn mặt');
+    }
+    const files = poses.map(pose => {
+      const photo = this.decodePhoto(samples.find(sample => sample.pose === pose)?.photo);
+      if (!photo) throw err(400, 'INVALID_PHOTO', 'Ảnh khuôn mặt không hợp lệ');
+      return { buffer: photo.buffer, mimetype: photo.mimeType, originalname: `visitor-${pose}`, size: photo.buffer.length };
+    });
+    return { poses, files };
+  }
+
   decodePhoto(raw: string | null | undefined) {
     if (!raw) return null;
     if (!/^data:image\/(jpeg|png);base64,/i.test(raw))
