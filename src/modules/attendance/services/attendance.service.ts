@@ -42,6 +42,7 @@ import {
   AttendanceEditHistoryItemDto,
 } from '../dto/attendance-record-detail-response.dto.js';
 import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
+import { MANAGED_DEPARTMENTS_SQL } from '../../../common/utils/department-tree.util';
 
 /** Role codes (UPPERCASE — đúng seed thật) coi là admin cho mục đích bypass checkAccess. */
 const ADMIN_ROLE_CODES = ['BUSINESS_ADMIN', 'SYSTEM_ADMIN'];
@@ -223,7 +224,7 @@ export class AttendanceService {
     // nhân viên thuộc phòng ban mình — khớp phạm vi màn "Chuyên cần phòng ban" (GET /meetings).
     const managedDeptRows: Array<{ id: string }> =
       await this.participantRepo.manager.query(
-        `SELECT id FROM departments WHERE (manager_user_id = $1 OR EXISTS (SELECT 1 FROM users bgh WHERE bgh.id = $1 AND bgh.leadership_title IS NOT NULL)) AND is_active = true`,
+        MANAGED_DEPARTMENTS_SQL,
         [managerUserId],
       );
     const managedDeptIds = new Set(managedDeptRows.map((r) => r.id));

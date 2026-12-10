@@ -1,6 +1,7 @@
 import { Injectable, Logger, ForbiddenException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
+import { MANAGED_DEPARTMENTS_SQL } from '../../../common/utils/department-tree.util';
 
 interface RawEvt {
   id: string;
@@ -262,7 +263,7 @@ export class IvssPresenceQueryService {
   private async getManagerDepartmentIds(userId: string): Promise<string[]> {
     const rows: Array<{ id: string }> = await this.dataSource.manager.query(
       // BGH (leadership_title) xem mọi đơn vị — cùng quy ước với analytics/report-scope.
-      `SELECT id FROM departments WHERE (manager_user_id = $1 OR EXISTS (SELECT 1 FROM users bgh WHERE bgh.id = $1 AND bgh.leadership_title IS NOT NULL)) AND is_active = true`,
+      MANAGED_DEPARTMENTS_SQL,
       [userId],
     );
     return rows.map((r) => r.id);

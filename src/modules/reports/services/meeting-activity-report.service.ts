@@ -19,6 +19,7 @@ import {
   REPORT_EXPORT_QUEUE_NAME,
   MEETING_ACTIVITY_EXPORT_JOB_NAME,
 } from '../constants/report-export-job.constants.js';
+import { MANAGED_DEPARTMENTS_ANY_STATUS_SQL } from '../../../common/utils/department-tree.util';
 
 interface ResolvedScope {
   departmentId: string | null;
@@ -235,7 +236,7 @@ export class MeetingActivityReportService {
     if (roles.includes('MANAGER')) {
       // Query phòng ban do user quản lý
       const rows: { id: string }[] = await this.dataSource.query(
-        `SELECT id FROM departments WHERE (manager_user_id = $1 OR EXISTS (SELECT 1 FROM users bgh WHERE bgh.id = $1 AND bgh.leadership_title IS NOT NULL))`,
+        MANAGED_DEPARTMENTS_ANY_STATUS_SQL,
         [userId],
       );
       const managedIds = rows.map((r) => r.id);

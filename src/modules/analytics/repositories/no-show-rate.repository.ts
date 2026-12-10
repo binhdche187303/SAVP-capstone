@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { MANAGED_DEPARTMENTS_SQL, departmentSubtreeOfParam } from '../../../common/utils/department-tree.util';
 
 export interface NoShowRateParams {
   from: string;
@@ -33,7 +34,7 @@ export class NoShowRateRepository {
 
   async getManagerDepartmentIds(userId: string): Promise<string[]> {
     const rows = await this.dataSource.query(
-      `SELECT id FROM departments WHERE (manager_user_id = $1 OR EXISTS (SELECT 1 FROM users bgh WHERE bgh.id = $1 AND bgh.leadership_title IS NOT NULL)) AND is_active = true`,
+      MANAGED_DEPARTMENTS_SQL,
       [userId],
     );
     return rows.map((r: { id: string }) => r.id);
@@ -50,7 +51,7 @@ export class NoShowRateRepository {
       INNER JOIN meetings m ON m.id = rb.meeting_id
       INNER JOIN users u ON u.id = m.organizer_id
       WHERE u.department_id IN (
-        SELECT id FROM departments WHERE (manager_user_id = $1 OR EXISTS (SELECT 1 FROM users bgh WHERE bgh.id = $1 AND bgh.leadership_title IS NOT NULL)) AND is_active = true
+        ${MANAGED_DEPARTMENTS_SQL}
       )
       AND rb.reserved_start_time >= ($2 || ' 00:00:00+07')::timestamptz
       AND rb.reserved_start_time <= ($3 || ' 23:59:59.999+07')::timestamptz
@@ -103,7 +104,7 @@ export class NoShowRateRepository {
     // Filter departmentIds (multi-select)
     if (params.departmentIds && params.departmentIds.length > 0) {
       conditions.push(
-        `${mAlias}.organizer_id IN (SELECT u2.id FROM users u2 WHERE u2.department_id = ANY($${idx}::uuid[]))`,
+        `${mAlias}.organizer_id IN (SELECT u2.id FROM users u2 WHERE u2.department_id IN (${departmentSubtreeOfParam('$' + idx)}))`,
       );
       values.push(params.departmentIds);
       idx++;

@@ -123,6 +123,7 @@ import {
   BackgroundJobType,
   BackgroundJobStatus,
 } from '../../administration/entities/background-job.entity.js';
+import { expandDepartmentIds } from '../../../common/utils/department-tree.util';
 
 export interface AuthUser {
   userId: string;
@@ -2829,8 +2830,8 @@ export class LiveMeetingService {
       );
     }
     if (query.departmentId) {
-      participantQuery.andWhere('u.departmentId = :departmentId', {
-        departmentId: query.departmentId,
+      participantQuery.andWhere('u.departmentId IN (:...departmentIds)', {
+        departmentIds: await expandDepartmentIds(this.dataSource, [query.departmentId]),
       });
     }
 

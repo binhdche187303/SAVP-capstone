@@ -13,6 +13,7 @@ import {
 import { MeetingListItemDto } from '../dto/meeting-list-item.dto.js';
 import { TranscriptEntity } from '../../transcription/entities/transcript.entity.js';
 import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
+import { MANAGED_DEPARTMENTS_SQL, expandDepartmentIds } from '../../../common/utils/department-tree.util';
 
 export interface MeetingListResult {
   data: MeetingListItemDto[];
@@ -54,7 +55,7 @@ export class MeetingListService {
     if (permissions.includes('meeting.read.all')) return null;
     if (roles.includes('MANAGER')) {
       const rows: Array<{ id: string }> = await this.dataSource.query(
-        `SELECT id FROM departments WHERE (manager_user_id = $1 OR EXISTS (SELECT 1 FROM users bgh WHERE bgh.id = $1 AND bgh.leadership_title IS NOT NULL)) AND is_active = true`,
+        MANAGED_DEPARTMENTS_SQL,
         [userId],
       );
       return rows.map((r) => r.id);
@@ -111,7 +112,7 @@ export class MeetingListService {
         `(organizer.department_id IN (:...departmentId) OR EXISTS (
            SELECT 1 FROM meeting_participants selected_mp JOIN users selected_user ON selected_user.id = selected_mp.user_id
            WHERE selected_mp.meeting_id = meeting.id AND selected_user.department_id IN (:...departmentId)))`,
-        { departmentId: filterValues(query.departmentId) },
+        { departmentId: await expandDepartmentIds(this.dataSource, filterValues(query.departmentId)) },
       );
     }
 

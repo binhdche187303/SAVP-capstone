@@ -2,6 +2,7 @@ import { filterValues } from '../../../../common/utils/filter-selection.js';
 import { DataSource } from 'typeorm';
 import { SESSIONS_CTE } from '../../../gate-access/services/gate-access-history.service.js';
 import type { ReportFilters, ReportPage, ResolvedScope } from '../report-model.js';
+import { departmentSubtreeOfParam } from '../../../../common/utils/department-tree.util';
 
 const TZ = `'Asia/Ho_Chi_Minh'`;
 
@@ -86,7 +87,7 @@ const buildWhere = (o: SessionQueryOptions, withPeriod: boolean): Where => {
   }
   if (o.plateOnly) w.add(`plate_number IS NOT NULL AND plate_number <> ''`);
   if (f['zoneId']) w.add('zone_id = ANY(?::uuid[])', filterValues(f['zoneId']));
-  if (f['departmentId']) w.add('department_id = ANY(?::uuid[])', filterValues(f['departmentId']));
+  if (f['departmentId']) w.add(`department_id IN (${departmentSubtreeOfParam('?')})`, filterValues(f['departmentId']));
   if (f['subjectType']) w.add('subject_type = ANY(?::text[])', filterValues(f['subjectType']));
   if (f['vehicleType']) w.add('vehicle_class = ANY(?::text[])', filterValues(f['vehicleType']));
   const reg = f['registrationStatus'];

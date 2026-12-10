@@ -57,7 +57,12 @@ describe('MeetingListService.list', () => {
     const repo = { createQueryBuilder: jest.fn(() => qb) };
     const dataSource = {
       getRepository: jest.fn(() => repo),
-      query: jest.fn().mockResolvedValue(managerDeptIds.map((id) => ({ id }))),
+      // Đơn vị quản lý (đã gồm cây con) hoặc mở rộng bộ lọc phòng ban: id truyền vào + bộ môn con giả "<id>-child".
+      query: jest.fn(async (sql: string, params: unknown[] = []) =>
+        /manager_user_id/.test(sql)
+          ? managerDeptIds.map((id) => ({ id }))
+          : (params[0] as string[]).flatMap((id) => [id, `${id}-child`]).map((id) => ({ id })),
+      ),
     } as unknown as import('typeorm').DataSource;
     const authzRepo = {
       getEffectiveRolesAndPermissions: jest.fn().mockResolvedValue(access),
@@ -138,13 +143,14 @@ describe('MeetingListService.list', () => {
       expect.stringContaining('IN (:...deptIds)'),
       { deptIds: ['managed-dept'] },
     );
+    // Chọn một đơn vị = cả các đơn vị con của nó.
     expect(qb.andWhere).toHaveBeenCalledWith(
       expect.stringContaining('organizer.department_id IN (:...departmentId)'),
-      { departmentId: [departmentId] },
+      { departmentId: [departmentId, `${departmentId}-child`] },
     );
     expect(qb.andWhere).toHaveBeenCalledWith(
       expect.stringContaining('selected_user.department_id IN (:...departmentId)'),
-      { departmentId: [departmentId] },
+      { departmentId: [departmentId, `${departmentId}-child`] },
     );
     expect(qb.getCount).toHaveBeenCalled();
   });

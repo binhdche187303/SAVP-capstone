@@ -102,6 +102,7 @@ import {
 } from '../dto/user-profile-summary.dto.js';
 import { ToggleLiveShareMinutesDto } from '../dto/toggle-live-share-minutes.dto.js';
 import { WebsocketService } from '../../websocket/websocket.service.js';
+import { expandDepartmentIds } from '../../../common/utils/department-tree.util';
 
 const DEFAULT_MINUTES_CONTENT =
   '1. Thành phần tham dự\n2. Nội dung cuộc họp\n3. Kết luận\n4. Đầu việc (Action items)';
@@ -2765,7 +2766,7 @@ export class MinutesService {
         .find({
           where: { managerUserId: authUser.userId, deletedAt: null },
         })) as Array<{ id: string }>;
-      managedDepartmentIds = depts.map((d) => d.id);
+      managedDepartmentIds = await expandDepartmentIds(this.dataSource, depts.map((d) => d.id));
       if (managedDepartmentIds.length === 0) {
         return {
           items: [],

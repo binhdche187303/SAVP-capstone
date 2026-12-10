@@ -72,7 +72,7 @@ describe('MeetingCountByPeriodRepository', () => {
       await repo.countMeetingsByBucket(params);
       const sql = mockQuery.mock.calls[0][0] as string;
       expect(sql).toContain(
-        'organizer_id IN (SELECT u2.id FROM users u2 WHERE u2.department_id = ANY($',
+        'organizer_id IN (SELECT u2.id FROM users u2 WHERE u2.department_id IN (WITH RECURSIVE dept_subtree',
       );
     });
 

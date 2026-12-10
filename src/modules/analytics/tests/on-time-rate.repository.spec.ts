@@ -95,7 +95,7 @@ describe('OnTimeRateRepository', () => {
       const params = { ...baseParams, departmentId: 'd1' };
       await repo.getKpiTotals(params);
       const sql = mockQuery.mock.calls[0][0] as string;
-      expect(sql).toContain('u.department_id = ');
+      expect(sql).toContain('u.department_id IN (WITH RECURSIVE dept_subtree');
     });
 
     it('meetingId filter -> m.id clause', async () => {

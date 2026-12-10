@@ -29,6 +29,7 @@ import {
 import { FaceEnrollmentHook } from './face-enrollment.hook.js';
 import { StorageService } from '../../storage/storage.service.js';
 import { ListBiometricSubmissionsQueryDto } from '../dto/list-biometric-submissions-query.dto.js';
+import { expandDepartmentIds } from '../../../common/utils/department-tree.util';
 
 const SORT_FIELD_MAP: Record<string, string> = {
   submittedAt: 'fp.enrolledAt',
@@ -125,7 +126,7 @@ export class AdminBiometricReviewService {
 
     if (query.departmentId) {
       qb.andWhere('u.departmentId IN (:...departmentId)', {
-        departmentId: filterValues(query.departmentId),
+        departmentId: await expandDepartmentIds(this.dataSource, filterValues(query.departmentId)),
       });
     }
 

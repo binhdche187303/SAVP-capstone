@@ -118,13 +118,19 @@ describe('RoomBookingsService', () => {
         };
       });
 
+      // Trưởng Khoa thấy cả lượt đặt của người thuộc bộ môn con.
+      (dataSource as any).query = jest.fn().mockResolvedValue([{ id: 'dept-1' }, { id: 'dept-1-child' }]);
+
       const result = await service.findRoomBookings(
         { page: 1, limit: 20 },
         { userId: mockUserId },
       );
 
       expect(result.items).toHaveLength(1);
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalled();
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('bookedBy.departmentId IN (:...deptIds)'),
+        expect.objectContaining({ deptIds: ['dept-1', 'dept-1-child'] }),
+      );
     });
 
     it('should apply empty scope filter for manager with no depts', async () => {

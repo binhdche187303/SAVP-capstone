@@ -658,16 +658,19 @@ export class UelSyncService implements OnModuleInit {
       });
     }
 
-    // Lượt 2: đơn vị cha (cần đủ đơn vị trước).
+    // Lượt 2: đơn vị cha (cần đủ đơn vị trước). UEL bỏ / đổi đơn vị cha thì cập nhật theo, kể cả gỡ về gốc
+    // (trước đây chỉ gán khi tìm thấy cha nên cha cũ bị giữ mãi, cây lệch so với UEL).
     for (const row of rows) {
       const code = clean(row.ma_phong_ban);
       const parent = clean(row.ma_phong_ban_cha);
       if (!code) continue;
       await this.db.query(
         `UPDATE departments d
-            SET parent_department_id = p.id
-           FROM (SELECT id FROM departments WHERE department_code = $2 AND deleted_at IS NULL) p
-          WHERE d.department_code = $1 AND d.deleted_at IS NULL AND d.id <> p.id
+            SET parent_department_id = p.id, updated_at = now()
+           FROM (SELECT (SELECT id FROM departments
+                          WHERE department_code = $2 AND deleted_at IS NULL LIMIT 1) AS id) p
+          WHERE d.department_code = $1 AND d.deleted_at IS NULL
+            AND (p.id IS NULL OR p.id <> d.id)
             AND d.parent_department_id IS DISTINCT FROM p.id`,
         [code, parent],
       );

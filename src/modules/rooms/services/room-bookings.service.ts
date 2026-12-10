@@ -8,6 +8,7 @@ import { RoomBookingListItemDto } from '../dto/room-booking-list-item.dto.js';
 import { UserSummaryDto } from '../dto/user-summary.dto.js';
 import { RoomSummaryDto } from '../dto/room-summary.dto.js';
 import { MeetingSummaryDto } from '../dto/meeting-summary.dto.js';
+import { expandDepartmentIds } from '../../../common/utils/department-tree.util';
 
 export interface RoomBookingsResult {
   items: RoomBookingListItemDto[];
@@ -118,7 +119,7 @@ export class RoomBookingsService {
           deletedAt: IsNull(),
         },
       });
-      const deptIds = depts.map((d) => d.id);
+      const deptIds = await expandDepartmentIds(this.dataSource, depts.map((d) => d.id));
 
       const conditions: string[] = ['bookedBy.directManagerId = :userId'];
       const params: Record<string, unknown> = { userId: authUser.userId };

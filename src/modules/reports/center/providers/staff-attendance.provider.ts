@@ -9,6 +9,7 @@ import {
   classifyDay, DEFAULT_STAFF_ATTENDANCE_RULES, workdaysInRange, type DayResult, type StaffAttendanceRules,
 } from '../staff-attendance.rules.js';
 import { pageRows, pct, round1, vnDayEnd, vnDayStart } from './report-provider.util.js';
+import { departmentSubtreeOfParam } from '../../../../common/utils/department-tree.util';
 
 const TZ = `'Asia/Ho_Chi_Minh'`;
 const UUID_RE = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
@@ -134,7 +135,7 @@ export class StaffAttendanceReportProvider implements ReportProvider {
     const nonStaff = await resolveNonStaffDepartmentIds(this.dataSource);
     const params: unknown[] = [nonStaff];
     let where = '';
-    if (filters['departmentId']) { params.push(filterValues(filters['departmentId'])); where += ` AND u.department_id = ANY($${params.length}::uuid[])`; }
+    if (filters['departmentId']) { params.push(filterValues(filters['departmentId'])); where += ` AND u.department_id IN (${departmentSubtreeOfParam(`$${params.length}`)})`; }
     if (filters['staffId']) { params.push(filterValues(filters['staffId'])); where += ` AND u.id = ANY($${params.length}::uuid[])`; }
     if (filters.q) { params.push(filters.q); where += ` AND (unaccent(lower(u.full_name)) LIKE '%' || unaccent(lower($${params.length})) || '%' OR lower(u.employee_code) LIKE '%' || lower($${params.length}) || '%')`; }
     if (!scope.unrestricted) { params.push(scope.departmentIds ?? []); where += ` AND u.department_id = ANY($${params.length}::uuid[])`; }

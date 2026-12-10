@@ -6,6 +6,7 @@ import type {
   ManagerSummaryResponseDto,
   OnTimeRateThisWeekDto,
 } from '../dto/manager-summary-response.dto.js';
+import { departmentSubtreeSql } from '../../../common/utils/department-tree.util';
 
 /** startOfDay theo server local timezone (mirror pattern UC-126 §2.4). */
 function startOfDay(now: Date): Date {
@@ -109,7 +110,7 @@ export class ManagerSummaryService {
          AND (
            requester.direct_manager_id = $1
            OR requester.department_id IN (
-             SELECT id FROM departments WHERE manager_user_id = $1
+             ${departmentSubtreeSql('SELECT id FROM departments WHERE manager_user_id = $1 AND deleted_at IS NULL')}
            )
          )`,
       [managerId],

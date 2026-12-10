@@ -2,11 +2,14 @@ import { ForbiddenException } from '@nestjs/common';
 import { REPORT_DEFINITIONS } from './report-definition.registry.js';
 import { ReportScopeService } from './report-scope.service.js';
 
+// Cây phòng ban giả: d2 có bộ môn con d2a.
+const CHILDREN: Record<string, string[]> = { d2: ['d2a'] };
 const make = (roles: string[], managed: string[] = [], staffDept: string | null = null, hasStudents = true) => {
   const authz = { getEffectiveRolesAndPermissions: jest.fn().mockResolvedValue({ roles, permissions: [] }) };
   const ds = {
-    query: jest.fn(async (sql: string) => {
+    query: jest.fn(async (sql: string, params: unknown[] = []) => {
       if (/manager_user_id/.test(sql)) return managed.map((id) => ({ id }));
+      if (/unnest\(\$1::uuid\[\]\)/.test(sql)) return (params[0] as string[]).flatMap((id) => [id, ...(CHILDREN[id] ?? [])]).map((id) => ({ id }));
       if (/role_code = 'STUDENT'/.test(sql)) return [{ has: hasStudents }];
       if (/FROM users/.test(sql)) return [{ department_id: staffDept }];
       return [];
@@ -28,9 +31,9 @@ describe('ReportScopeService', () => {
     expect(r).toEqual({ unrestricted: false, departmentIds: ['d1', 'd2'] });
   });
 
-  it('MANAGER chọn đơn vị trong phạm vi → chỉ đơn vị đó', async () => {
-    const r = await make(['MANAGER'], ['d1', 'd2']).resolve('u', REPORT_DEFINITIONS['staff-attendance'], { from: 'a', to: 'b', departmentId: 'd2' });
-    expect(r.departmentIds).toEqual(['d2']);
+  it('MANAGER chọn đơn vị trong phạm vi → đơn vị đó và các đơn vị con của nó', async () => {
+    const r = await make(['MANAGER'], ['d1', 'd2', 'd2a']).resolve('u', REPORT_DEFINITIONS['staff-attendance'], { from: 'a', to: 'b', departmentId: 'd2' });
+    expect(r.departmentIds).toEqual(['d2', 'd2a']);
   });
 
   it('MANAGER chọn đơn vị ngoài phạm vi → 403 DEPARTMENT_OUT_OF_SCOPE', async () => {

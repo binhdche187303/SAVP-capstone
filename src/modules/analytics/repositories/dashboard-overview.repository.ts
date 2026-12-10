@@ -1,6 +1,7 @@
 import { filterValues, type FilterSelection } from '../../../common/utils/filter-selection.js';
 ﻿import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { MANAGED_DEPARTMENTS_SQL, departmentSubtreeOfParam } from '../../../common/utils/department-tree.util';
 
 export interface AggregateParams {
   from: string;
@@ -46,7 +47,7 @@ export class DashboardOverviewRepository {
 
   async getManagerDepartmentIds(userId: string): Promise<string[]> {
     const rows = await this.dataSource.query(
-      `SELECT id FROM departments WHERE (manager_user_id = $1 OR EXISTS (SELECT 1 FROM users bgh WHERE bgh.id = $1 AND bgh.leadership_title IS NOT NULL)) AND is_active = true`,
+      MANAGED_DEPARTMENTS_SQL,
       [userId],
     );
     return rows.map((r: { id: string }) => r.id);
@@ -73,7 +74,7 @@ export class DashboardOverviewRepository {
 
     if (params.departmentId) {
       conditions.push(
-        `${alias}.organizer_id IN (SELECT u2.id FROM users u2 WHERE u2.department_id = ANY($${idx}::uuid[]))`,
+        `${alias}.organizer_id IN (SELECT u2.id FROM users u2 WHERE u2.department_id IN (${departmentSubtreeOfParam('$' + idx)}))`,
       );
       values.push(filterValues(params.departmentId));
       idx++;

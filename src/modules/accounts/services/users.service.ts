@@ -106,6 +106,7 @@ import { ListUsersQueryDto } from '../dto/list-users-query.dto.js';
 import { UserListItemDto } from '../dto/user-list-item.dto.js';
 import { ManageUsersQueryDto } from '../dto/manage-users-query.dto.js';
 import { ManageUserItemDto } from '../dto/manage-user-item.dto.js';
+import { expandDepartmentIds } from '../../../common/utils/department-tree.util';
 
 export interface UserClientContext {
   ipAddress?: string;
@@ -2513,7 +2514,7 @@ export class UsersService {
     }
     if (query.departmentId) {
       qb.andWhere('u.departmentId IN (:...departmentId)', {
-        departmentId: filterValues(query.departmentId),
+        departmentId: await expandDepartmentIds(this.dataSource, filterValues(query.departmentId)),
       });
     }
     if (query.accountStatus) {

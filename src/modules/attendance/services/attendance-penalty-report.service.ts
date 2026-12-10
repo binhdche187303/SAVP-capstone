@@ -3,6 +3,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { DataSource } from 'typeorm';
 import { AuthzReadRepository } from '../../../modules/auth/repositories/authz-read.repository.js';
 import { SCHOOL_APPROVER_DEPT_KEY } from '../../meetings/services/calendar-roles.service.js';
+import { departmentSubtreeOfParam } from '../../../common/utils/department-tree.util';
 
 const SYSTEM_ADMIN = 'SYSTEM_ADMIN';
 const BUSINESS_ADMIN = 'BUSINESS_ADMIN';
@@ -124,7 +125,7 @@ export class AttendancePenaltyReportService {
          LEFT JOIN departments d ON d.id = u.department_id
          LEFT JOIN rows r ON r.user_id = u.id
         WHERE u.deleted_at IS NULL AND u.account_status = 'active'
-          AND ($3::uuid[] IS NULL OR u.department_id = ANY($3::uuid[]))
+          AND ($3::uuid[] IS NULL OR u.department_id IN (${departmentSubtreeOfParam('$3')}))
           AND ($4::text IS NULL OR lower(u.full_name) LIKE $4 OR lower(u.email) LIKE $4)
         GROUP BY u.id, d.id
        HAVING COUNT(r.meeting_id) > 0
@@ -195,7 +196,7 @@ export class AttendancePenaltyReportService {
          JOIN users u ON u.id = r.user_id
          LEFT JOIN users h ON h.id = r.host_id
          LEFT JOIN rooms rm ON rm.id = r.room_id
-        WHERE ($3::uuid[] IS NULL OR u.department_id = ANY($3::uuid[]))
+        WHERE ($3::uuid[] IS NULL OR u.department_id IN (${departmentSubtreeOfParam('$3')}))
           AND ($4::text IS NULL OR lower(r.title) LIKE $4 OR lower(COALESCE(r.meeting_code, '')) LIKE $4)
         GROUP BY r.meeting_id, r.meeting_code, r.title, r.start_time, r.end_time, rm.room_name, h.full_name
         ORDER BY r.start_time DESC`,
@@ -262,7 +263,7 @@ export class AttendancePenaltyReportService {
          JOIN users u ON u.id = r.user_id
          LEFT JOIN departments d ON d.id = u.department_id
         WHERE r.meeting_id = $3::uuid
-          AND ($4::uuid[] IS NULL OR u.department_id = ANY($4::uuid[]))
+          AND ($4::uuid[] IS NULL OR u.department_id IN (${departmentSubtreeOfParam('$4')}))
         ORDER BY r.points ASC, u.full_name`,
       [new Date(start - 1000), new Date(start + 1000), meetingId, deptFilter],
     );

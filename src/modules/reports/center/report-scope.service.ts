@@ -3,6 +3,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
 import type { ReportDefinition, ReportFilters, ResolvedScope } from './report-model.js';
+import { MANAGED_DEPARTMENTS_ANY_STATUS_SQL, expandDepartmentIds } from '../../../common/utils/department-tree.util';
 
 /** Báo cáo chuyên cần sinh viên lọc theo `department_id` của sinh viên → chỉ có nghĩa với đơn vị có sinh viên (khoa). */
 const NO_STUDENT_REASON = 'Đơn vị bạn quản lý không có sinh viên.';
@@ -51,7 +52,7 @@ export class ReportScopeService {
   /** Đơn vị MANAGER quản lý (Ban giám hiệu — có `leadership_title` — quản lý mọi đơn vị). */
   private async managedDepartments(userId: string): Promise<string[]> {
     const rows: Array<{ id: string }> = await this.dataSource.query(
-      `SELECT id FROM departments WHERE (manager_user_id = $1 OR EXISTS (SELECT 1 FROM users bgh WHERE bgh.id = $1 AND bgh.leadership_title IS NOT NULL))`,
+      MANAGED_DEPARTMENTS_ANY_STATUS_SQL,
       [userId],
     );
     return rows.map((r) => r.id);
@@ -96,6 +97,7 @@ export class ReportScopeService {
       const rows: Array<{ department_id: string | null }> = await this.dataSource.query(`SELECT department_id FROM users WHERE id = ANY($1::uuid[])`, [filterValues(staffId)]);
       if (rows.length !== filterValues(staffId).length || rows.some(row => !row.department_id || !managed.includes(row.department_id))) throw forbid('Cá nhân nằm ngoài phạm vi quản lý của bạn.', 'DEPARTMENT_OUT_OF_SCOPE');
     }
-    return { unrestricted: false, departmentIds: requested ? filterValues(requested) : managed };
+    // Chọn một đơn vị = cả các đơn vị con của nó (đều nằm trong `managed` vì managed đã gồm cây con).
+    return { unrestricted: false, departmentIds: requested ? await expandDepartmentIds(this.dataSource, filterValues(requested)) : managed };
   }
 }
