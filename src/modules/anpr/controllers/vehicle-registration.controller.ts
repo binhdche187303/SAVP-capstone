@@ -260,6 +260,32 @@ export class VehicleRegistrationController {
     };
   }
 
+  @Patch('admin/vehicle-registrations/:id')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('anpr.vehicle.admin_register')
+  @UsePipes(REGISTER_PIPE)
+  @ApiOperation({ summary: 'Quản trị viên cập nhật thông tin đăng ký xe' })
+  async updateAsAdmin(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateVehicleRegistrationDto,
+  ) {
+    const entity = await this.vehicleRegistrationService.adminUpdateMetadata(id, dto);
+    return { success: true, data: toVehicleRegistrationResponse(entity) };
+  }
+
+  @Patch('admin/vehicle-registrations/:id/status')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('anpr.vehicle.admin_register')
+  @UsePipes(REGISTER_PIPE)
+  @ApiOperation({ summary: 'Quản trị viên đổi trạng thái đăng ký xe' })
+  async updateStatusAsAdmin(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateVehicleStatusDto,
+  ) {
+    const entity = await this.vehicleRegistrationService.adminSetStatus(id, dto.status);
+    return { success: true, data: toVehicleRegistrationResponse(entity) };
+  }
+
   // ADMIN: xóa mềm bất kỳ biển số (không fold userId — khác route user). VPT-BE-05.
   @Delete('admin/vehicle-registrations/:id')
   @UseGuards(JwtAuthGuard, PermissionsGuard)

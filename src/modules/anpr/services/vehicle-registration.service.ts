@@ -395,7 +395,17 @@ export class VehicleRegistrationService {
     userId: string,
     dto: UpdateVehicleRegistrationDto,
   ): Promise<VehicleRegistrationEntity> {
-    const entity = await this.loadOwned(id, userId);
+    return this.updateRegistrationMetadata(await this.loadOwned(id, userId), dto);
+  }
+
+  async adminUpdateMetadata(id: string, dto: UpdateVehicleRegistrationDto) {
+    return this.updateRegistrationMetadata(await this.loadForAdmin(id), dto);
+  }
+
+  private async updateRegistrationMetadata(
+    entity: VehicleRegistrationEntity,
+    dto: UpdateVehicleRegistrationDto,
+  ): Promise<VehicleRegistrationEntity> {
     let changed = false;
     let oldPlate: VehicleRegistrationEntity | null = null;
     if (dto.plateRaw !== undefined) {
@@ -434,6 +444,7 @@ export class VehicleRegistrationService {
         if (old.hgvisionSyncedAt) {
           await r.insert({
             userId: old.userId,
+            ownerType: old.ownerType,
             plateRaw: old.plateRaw,
             plateNumber: old.plateNumber,
             vehicleType: old.vehicleType,
@@ -477,7 +488,17 @@ export class VehicleRegistrationService {
     userId: string,
     status: VehicleStatus,
   ): Promise<VehicleRegistrationEntity> {
-    const entity = await this.loadOwned(id, userId);
+    return this.updateRegistrationStatus(await this.loadOwned(id, userId), status);
+  }
+
+  async adminSetStatus(id: string, status: VehicleStatus) {
+    return this.updateRegistrationStatus(await this.loadForAdmin(id), status);
+  }
+
+  private async updateRegistrationStatus(
+    entity: VehicleRegistrationEntity,
+    status: VehicleStatus,
+  ): Promise<VehicleRegistrationEntity> {
     entity.status = status;
     return this.afterChange(await this.repo.save(entity));
   }
@@ -495,6 +516,12 @@ export class VehicleRegistrationService {
    * id không tồn tại / đã xóa → NotFoundException VEHICLE_NOT_FOUND_OR_FORBIDDEN.
    */
   async adminSoftDelete(id: string): Promise<void> {
+    const entity = await this.loadForAdmin(id);
+    await this.repo.softDelete(id);
+    await this.syncHook.notify(entity.plateNumber);
+  }
+
+  private async loadForAdmin(id: string) {
     const entity = await this.repo.findOne({
       where: { id, deletedAt: IsNull() },
     });
@@ -504,8 +531,7 @@ export class VehicleRegistrationService {
         message: 'Không tìm thấy biển số',
       });
     }
-    await this.repo.softDelete(id);
-    await this.syncHook.notify(entity.plateNumber);
+    return entity;
   }
 
   /** OQ-4: ^[0-9A-Z]+$ && dài 6–10 && ≥1 chữ && ≥1 số. */

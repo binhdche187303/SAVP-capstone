@@ -10,8 +10,10 @@ import {
   IsString,
   MaxLength,
   IsIn,
+  IsEnum,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
+import { RoomType } from '../entities/room.entity.js';
 
 /**
  * Query cho GET /rooms/search (UC-ROOM-04).
@@ -67,6 +69,10 @@ export class SearchRoomsQueryDto {
       'Trạng thái không hợp lệ. Giá trị: available, occupied, reserved, maintenance, inactive',
   })
   status?: FilterSelection<string>;
+
+  @IsOptional()
+  @IsEnum(RoomType, { each: true, message: 'Loại phòng không hợp lệ' })
+  roomType?: FilterSelection<RoomType>;
 
   @IsOptional()
   @Type(() => Number)
