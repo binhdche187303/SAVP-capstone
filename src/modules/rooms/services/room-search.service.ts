@@ -136,6 +136,7 @@ export class RoomSearchService {
     const q = query.q?.trim() || null;
     const status = query.status ? filterValues(query.status) : null;
     const siteName = query.siteName ?? null;
+    const roomTypes = filterValues(query.roomType);
     const locations = query.locations?.map(raw => {
       let value: { siteName?: unknown; areaName?: unknown };
       try { value = JSON.parse(raw); } catch { throw new BadRequestException('Vị trí lọc không hợp lệ'); }
@@ -180,6 +181,7 @@ export class RoomSearchService {
           WHERE (NOT selected_location ? 'siteName' OR r.site_name = selected_location->>'siteName')
             AND (NOT selected_location ? 'areaName' OR r.area_name = selected_location->>'areaName')
         ))
+        AND ($9::text[] IS NULL OR r.room_type::text = ANY($9::text[]))
     `;
     const whereParams = [
       capacityMin,
@@ -190,6 +192,7 @@ export class RoomSearchService {
       status,
       siteName,
       locations?.length ? JSON.stringify(locations) : null,
+      roomTypes.length ? roomTypes : null,
     ];
 
     const offset = (page - 1) * limit;
@@ -213,7 +216,7 @@ export class RoomSearchService {
        ) eq ON true
        ${whereClause}
        ORDER BY r.room_code ASC
-       LIMIT $9 OFFSET $10`,
+       LIMIT $10 OFFSET $11`,
       [...whereParams, limit, offset],
     );
 
@@ -232,6 +235,7 @@ export class RoomSearchService {
     if (q !== null) appliedFilters.q = q;
     if (status !== null) appliedFilters.status = query.status;
     if (locations?.length) appliedFilters.locations = locations;
+    if (roomTypes.length) appliedFilters.roomType = query.roomType;
 
     return {
       rooms: rows.map((row) => this.toItem(row)),

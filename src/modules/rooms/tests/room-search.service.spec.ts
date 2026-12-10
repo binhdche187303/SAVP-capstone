@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { BadRequestException } from '@nestjs/common';
+import { RoomType } from '../entities/room.entity.js';
 import { RoomSearchService } from '../services/room-search.service.js';
 
 describe('RoomSearchService', () => {
@@ -66,10 +67,10 @@ describe('RoomSearchService', () => {
     const [sql, params] = queryMock.mock.calls[0];
     expect(sql).toContain('r.is_active = true');
     expect(sql).toContain('r.deleted_at IS NULL');
-    expect(params).toEqual([null, null, null, null, null, null, null, null, 50, 0]);
+    expect(params).toEqual([null, null, null, null, null, null, null, null, null, 50, 0]);
   });
 
-  it('combines exact building/area and capacity filters before counting and paging', async () => {
+  it('combines exact building/area, capacity and room type filters before counting and paging', async () => {
     queryMock
       .mockResolvedValueOnce([mockRoomRow])
       .mockResolvedValueOnce([{ count: '1' }]);
@@ -78,12 +79,15 @@ describe('RoomSearchService', () => {
       areaName: 'Tầng 1',
       capacityMin: 1,
       capacityMax: 10,
+      roomType: [RoomType.MEETING_ROOM, RoomType.TRAINING_ROOM],
       page: 2,
       limit: 10,
     });
     const [sql, params] = queryMock.mock.calls[0];
     expect(sql).toContain('r.site_name = $7');
-    expect(sql).toContain('LIMIT $9 OFFSET $10');
+    expect(sql).toContain('r.room_type::text = ANY($9::text[])');
+    expect(queryMock.mock.calls[1][0]).toContain('r.room_type::text = ANY($9::text[])');
+    expect(sql).toContain('LIMIT $10 OFFSET $11');
     expect(params).toEqual([
       1,
       10,
@@ -93,10 +97,11 @@ describe('RoomSearchService', () => {
       null,
       'Tòa nhà A',
       null,
+      [RoomType.MEETING_ROOM, RoomType.TRAINING_ROOM],
       10,
       10,
     ]);
-    expect(queryMock.mock.calls[1][1]).toEqual(params.slice(0, 8));
+    expect(queryMock.mock.calls[1][1]).toEqual(params.slice(0, 9));
   });
 
   // ─── [FIX 2026-08-19] computeStatus: real-time thay vi doc thang r.current_status ───
@@ -198,7 +203,7 @@ describe('RoomSearchService', () => {
     });
 
     const [, params] = queryMock.mock.calls[0];
-    expect(params).toEqual([8, 15, 'Tang 3', true, null, null, null, null, 50, 0]);
+    expect(params).toEqual([8, 15, 'Tang 3', true, null, null, null, null, null, 50, 0]);
   });
 
   // ─── [FIX 2026-08-19] them filter q (ten/ma phong) va status (real-time) ───
@@ -222,6 +227,7 @@ describe('RoomSearchService', () => {
       null,
       'Phong hop',
       ['occupied'],
+      null,
       null,
       null,
       50,
@@ -291,7 +297,7 @@ describe('RoomSearchService', () => {
     expect(result.meta.totalPages).toBe(3);
     // offset = (page-1)*limit = 50
     const [, params] = queryMock.mock.calls[0];
-    expect(params[8]).toBe(50);
+    expect(params[9]).toBe(50);
   });
 });
 
