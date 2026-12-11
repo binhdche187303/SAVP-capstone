@@ -32,7 +32,7 @@ DELETE FROM camera_groups WHERE group_code NOT LIKE 'KTL-%';
 DELETE FROM iot_devices WHERE COALESCE(metadata_json->>'mock_ktl', '') <> 'true';
 DELETE FROM zones WHERE COALESCE(metadata_json->>'mock_ktl', '') <> 'true';
 
--- 4) Bảng còn lại bị bảng giữ tham chiếu (vd. departments, rooms, equipments) ⇒ DELETE (FK SET NULL).
+-- 4) Bảng còn lại bị bảng giữ tham chiếu (vd. departments, rooms) ⇒ DELETE (FK SET NULL).
 DO $$
 DECLARE r record;
 BEGIN

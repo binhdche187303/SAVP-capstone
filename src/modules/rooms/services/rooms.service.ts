@@ -34,17 +34,7 @@ import {
   MeetingEventSourceType,
 } from '../../meetings/entities/meeting-event.entity.js';
 import { RoomEventEntity } from '../entities/room-event.entity.js';
-import {
-  EquipmentEntity,
-  EquipmentType,
-  AssetStatus as EquipmentAssetStatus,
-} from '../../equipment/entities/equipment.entity.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
-import {
-  NotificationType,
-  NotificationChannel,
-  NotificationPriority,
-} from '../../notifications/entities/notification.entity.js';
 import { BackgroundJobsService } from '../../administration/services/background-jobs.service.js';
 import { BackgroundJobType } from '../../administration/entities/background-job.entity.js';
 import { RoomDeleteNotificationProcessor } from './room-delete-notification.processor.js';
@@ -76,23 +66,6 @@ export class RoomsService {
     private readonly roomStatusService: RoomStatusService,
     private readonly notificationsService: NotificationsService,
   ) {}
-
-  /**
-   * Helper Lay danh sach ID nguoi dung co role BUSINESS_ADMIN.
-   * Mirror EquipmentService.resolveBusinessAdminIds().
-   */
-  private async resolveBusinessAdminIds(): Promise<string[]> {
-    if (!this.dataSource.manager?.query) {
-      return [];
-    }
-    const rows: Array<{ id: string }> = await this.dataSource.manager.query(
-      `SELECT DISTINCT u.id FROM users u
-         JOIN user_roles ur ON ur.user_id = u.id AND ur.is_active = true
-         JOIN roles r ON r.id = ur.role_id
-        WHERE r.role_code = 'BUSINESS_ADMIN' AND u.deleted_at IS NULL`,
-    );
-    return rows.map((r) => r.id);
-  }
 
   /**
    * Kiem tra roomCode da ton tai trong DB (ke ca soft delete).
@@ -272,7 +245,7 @@ export class RoomsService {
       allowRecording: room.allowRecording,
     };
 
-    const { saved, autoUnassignedEquipments } =
+    const saved =
       await this.dataSource.transaction(async (em) => {
         room.roomName = roomName;
         room.areaName = areaName;
@@ -289,83 +262,7 @@ export class RoomsService {
           room.allowRecording = dto.allowRecording;
         room.updatedBy = userId;
         // roomCode/currentStatus/isActive/createdBy/createdAt: khong dong den
-        const savedRoom = await em.save(RoomEntity, room);
-
-        // BAO_CAO 2026-08-23: khi co/mic/man hinh cua phong vua bi TAT
-        // (true -> false), thiet bi loai do dang gan phong nay phai duoc
-        // TU DONG GO — tranh trang thai vo ly "phong khong con mic nhung
-        // mic B van dang gan phong". Doi xung logic go thiet bi o deleteRoom
-        // (UC-63): mutation + audit log cung nam trong transaction chinh.
-        const removedTypes: EquipmentType[] = [];
-        if (oldValueJson.hasCamera && savedRoom.hasCamera === false) {
-          removedTypes.push(EquipmentType.CAMERA);
-        }
-        if (oldValueJson.hasMicrophone && savedRoom.hasMicrophone === false) {
-          removedTypes.push(EquipmentType.MICROPHONE);
-        }
-        if (oldValueJson.hasDisplay && savedRoom.hasDisplay === false) {
-          removedTypes.push(EquipmentType.DISPLAY);
-        }
-
-        const autoUnassignedEquipments: Array<{
-          id: string;
-          equipmentCode: string;
-          equipmentName: string;
-          equipmentType: EquipmentType;
-        }> = [];
-
-        if (removedTypes.length > 0) {
-          const affected = await em
-            .createQueryBuilder(EquipmentEntity, 'equipment')
-            .where('equipment.currentRoomId = :roomId', { roomId })
-            .andWhere('equipment.equipmentType IN (:...types)', {
-              types: removedTypes,
-            })
-            .andWhere('equipment.deletedAt IS NULL')
-            .getMany();
-
-          for (const eq of affected) {
-            const oldEquipmentValue = {
-              currentRoomId: eq.currentRoomId,
-              assetStatus: eq.assetStatus,
-            };
-            eq.currentRoomId = null;
-            eq.assignedBy = null;
-            eq.assignedAt = null;
-            eq.installedAt = null;
-            eq.assignmentNote = null;
-            if (eq.assetStatus === EquipmentAssetStatus.ASSIGNED) {
-              eq.assetStatus = EquipmentAssetStatus.AVAILABLE;
-            }
-            await em.save(EquipmentEntity, eq);
-
-            const equipmentAuditLog = em.create(AuditLogEntity, {
-              userId,
-              actionType: 'update',
-              entityType: 'equipment',
-              entityId: eq.id,
-              oldValueJson: oldEquipmentValue,
-              newValueJson: {
-                currentRoomId: null,
-                assetStatus: eq.assetStatus,
-                reason: 'room_config_updated',
-                roomId,
-              },
-              ipAddress: ipAddress ?? null,
-              severity: AuditLogSeverity.INFO,
-            });
-            await em.save(AuditLogEntity, equipmentAuditLog);
-
-            autoUnassignedEquipments.push({
-              id: eq.id,
-              equipmentCode: eq.equipmentCode,
-              equipmentName: eq.equipmentName,
-              equipmentType: eq.equipmentType,
-            });
-          }
-        }
-
-        return { saved: savedRoom, autoUnassignedEquipments };
+        return em.save(RoomEntity, room);
       });
 
     try {
@@ -398,40 +295,6 @@ export class RoomsService {
       this.logger.error(
         `Failed to write audit log for room update ${saved.id}: ${err instanceof Error ? err.message : 'Unknown'}`,
       );
-    }
-
-    // BAO_CAO 2026-08-23 — bao BUSINESS_ADMIN khi co thiet bi bi TU DONG GO do
-    // doi cau hinh phong (fail-separate, KHONG rollback nghiep vu update()).
-    if (autoUnassignedEquipments.length > 0) {
-      try {
-        const adminIds = await this.resolveBusinessAdminIds();
-        const equipmentListText = autoUnassignedEquipments
-          .map((eq) => `${eq.equipmentName} (${eq.equipmentCode})`)
-          .join(', ');
-        await this.notificationsService.createNotification({
-          notificationType: NotificationType.EQUIPMENT_AUTO_UNASSIGNED,
-          channel: NotificationChannel.IN_APP,
-          subject: 'Thiết bị đã được tự động gỡ khỏi phòng',
-          content: `Phòng ${saved.roomName} vừa cập nhật cấu hình (tắt loại thiết bị không còn sử dụng), hệ thống đã tự động gỡ ${autoUnassignedEquipments.length} thiết bị đang gán tại phòng này: ${equipmentListText}. Vui lòng kiểm tra tại Equipment Manager.`,
-          relatedEntityType: 'room',
-          relatedEntityId: saved.id,
-          recipientScope: 'user_list',
-          recipientUserIds: adminIds,
-          priority: NotificationPriority.HIGH,
-          createdBy: userId,
-          payloadJson: {
-            roomId: saved.id,
-            roomName: saved.roomName,
-            autoUnassignedEquipments,
-          },
-        });
-      } catch (err) {
-        this.logger.error(
-          `Failed to notify BUSINESS_ADMIN for equipment auto-unassigned by room ${saved.id}: ${
-            err instanceof Error ? err.message : 'Unknown'
-          }`,
-        );
-      }
     }
 
     this.websocketService.broadcast('room.updated', {
@@ -623,12 +486,10 @@ export class RoomsService {
       scheduledMeetings,
       pendingMeetings,
       blockedByInProgressMeeting,
-      assignedEquipmentCount,
     ] = await Promise.all([
       this.findFutureScheduledMeetings(roomId),
       this.findFuturePendingMeetings(roomId),
       this.hasBlockingInProgressMeeting(roomId),
-      this.countAssignedEquipment(roomId),
     ]);
 
     return new DeletionImpactResponseDto({
@@ -643,26 +504,7 @@ export class RoomsService {
         endTime: m.endTime,
       })),
       pendingMeetingCount: pendingMeetings.length,
-      assignedEquipmentCount,
     });
-  }
-
-  /**
-   * So thiet bi (equipments, chua soft-delete) dang gan phong nay — khong
-   * chan xoa phong (khac EX1/EX2), chi de hien thi preview. Khi xoa that,
-   * cac thiet bi nay se duoc TU DONG GO trong deleteRoom() (xem countAssignedEquipment
-   * duoc goi lai ben trong transaction de lay danh sach).
-   */
-  private async countAssignedEquipment(
-    roomId: string,
-    manager?: EntityManager,
-  ): Promise<number> {
-    const em = manager ?? this.dataSource.manager;
-    return em
-      .createQueryBuilder(EquipmentEntity, 'equipment')
-      .where('equipment.currentRoomId = :roomId', { roomId })
-      .andWhere('equipment.deletedAt IS NULL')
-      .getCount();
   }
 
   /**
@@ -721,7 +563,7 @@ export class RoomsService {
       });
     }
 
-    const { meetingIds: affectedMeetingIds, affectedEquipmentCount } =
+    const { meetingIds: affectedMeetingIds } =
       await this.dataSource.transaction(async (em) => {
       const affectedMeetings = await this.findFuturePendingMeetings(roomId, em);
 
@@ -774,51 +616,7 @@ export class RoomsService {
       });
       await em.save(RoomEventEntity, roomEvent);
 
-      // (f) TU DONG GO cac thiet bi dang gan phong nay (khong chan xoa phong
-      // — BA khong phai tu go tung thiet bi truoc; quyet dinh chot voi PM
-      // 2026-08-23, doi xung voi logic go tham chieu phong o deleteEquipment
-      // UC-63). Thiet bi ve trang thai AVAILABLE neu dang ASSIGNED; giu
-      // nguyen assetStatus neu dang MAINTENANCE/RETIRED/LOST (khong lien quan
-      // phong bi xoa).
-      const assignedEquipments = await em
-        .createQueryBuilder(EquipmentEntity, 'equipment')
-        .where('equipment.currentRoomId = :roomId', { roomId })
-        .andWhere('equipment.deletedAt IS NULL')
-        .getMany();
-      for (const eq of assignedEquipments) {
-        const oldValue = {
-          currentRoomId: eq.currentRoomId,
-          assetStatus: eq.assetStatus,
-        };
-        eq.currentRoomId = null;
-        eq.assignedBy = null;
-        eq.assignedAt = null;
-        eq.installedAt = null;
-        eq.assignmentNote = null;
-        if (eq.assetStatus === EquipmentAssetStatus.ASSIGNED) {
-          eq.assetStatus = EquipmentAssetStatus.AVAILABLE;
-        }
-        await em.save(EquipmentEntity, eq);
-
-        const equipmentAuditLog = em.create(AuditLogEntity, {
-          userId,
-          actionType: 'update',
-          entityType: 'equipment',
-          entityId: eq.id,
-          oldValueJson: oldValue,
-          newValueJson: {
-            currentRoomId: null,
-            assetStatus: eq.assetStatus,
-            reason: 'room_deleted',
-            deletedRoomId: roomId,
-          },
-          ipAddress: ipAddress ?? null,
-          severity: AuditLogSeverity.INFO,
-        });
-        await em.save(AuditLogEntity, equipmentAuditLog);
-      }
-
-      return { meetingIds, affectedEquipmentCount: assignedEquipments.length };
+      return { meetingIds };
     });
 
     // (g) audit log cho room — ngoai transaction, fail khong rollback
@@ -832,7 +630,6 @@ export class RoomsService {
           newValueJson: {
             deletedAt: new Date(),
             affectedMeetingIds,
-            affectedEquipmentCount,
           },
           ipAddress: ipAddress ?? null,
           severity: AuditLogSeverity.INFO,
@@ -877,7 +674,6 @@ export class RoomsService {
       roomId,
       deletedAt,
       affectedMeetingCount: affectedMeetingIds.length,
-      affectedEquipmentCount,
       notificationJobId,
     });
   }

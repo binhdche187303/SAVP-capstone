@@ -26,7 +26,6 @@ import { MustChangePasswordGuard } from './modules/auth/guards/must-change-passw
 import { BiometricEnforcementGuard } from './modules/auth/guards/biometric-enforcement.guard';
 import { PartnerAccountRestrictionGuard } from './modules/auth/guards/partner-account-restriction.guard';
 import { DocumentsModule } from './modules/documents/documents.module';
-import { EquipmentModule } from './modules/equipment/equipment.module';
 import { IotModule } from './modules/iot/iot.module';
 import { LiveMeetingModule } from './modules/live-meeting/live-meeting.module';
 import { MeetingsModule } from './modules/meetings/meetings.module';
@@ -119,7 +118,6 @@ void loadDevModule; // suppress unused warning
     ApprovalsModule,
     SchedulingModule,
     RoomsModule,
-    EquipmentModule,
     IotModule,
     AttendanceModule, // GET meetings/:meetingId/attendance (UC-APM-02)
     PresenceModule,

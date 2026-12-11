@@ -19,10 +19,4 @@ export class RoomSuggestionItemDto {
 
   /** Luôn true — phòng khả dụng */
   available: boolean;
-
-  /** Thiết bị khả dụng đáp ứng yêu cầu (vd: ["camera", "microphone"]) */
-  matchedFeatures: string[];
-
-  /** Cảnh báo nếu thiết bị yêu cầu nhưng không có */
-  warnings: string[];
 }

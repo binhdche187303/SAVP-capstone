@@ -26,8 +26,6 @@ interface RoomSearchRow {
   has_microphone: boolean;
   has_display: boolean;
   allow_recording: boolean;
-  faulty_count: string | number;
-  warning_count: string | number;
 }
 
 /**
@@ -203,17 +201,8 @@ export class RoomSearchService {
               ${LATEST_OCCUPANCY_SUBQUERY} AS latest_occupancy_count,
               ${HAS_CURRENT_BOOKING_SUBQUERY} AS has_current_booking,
               ${HAS_LIVE_MEETING_SUBQUERY} AS has_live_meeting,
-              r.has_camera, r.has_microphone, r.has_display, r.allow_recording,
-              COALESCE(eq.faulty_count, 0) AS faulty_count,
-              COALESCE(eq.warning_count, 0) AS warning_count
+              r.has_camera, r.has_microphone, r.has_display, r.allow_recording
        FROM rooms r
-       LEFT JOIN LATERAL (
-         SELECT
-           COUNT(*) FILTER (WHERE health_status IN ('faulty','offline')) AS faulty_count,
-           COUNT(*) FILTER (WHERE health_status = 'warning') AS warning_count
-         FROM equipments e
-         WHERE e.current_room_id = r.id AND e.deleted_at IS NULL
-       ) eq ON true
        ${whereClause}
        ORDER BY r.room_code ASC
        LIMIT $10 OFFSET $11`,
@@ -382,8 +371,6 @@ export class RoomSearchService {
   }
 
   private toItem(row: RoomSearchRow): RoomSearchItemDto {
-    const faultyCount = Number(row.faulty_count);
-    const warningCount = Number(row.warning_count);
     return {
       roomId: row.id,
       roomCode: row.room_code,
@@ -398,9 +385,6 @@ export class RoomSearchService {
       hasMicrophone: row.has_microphone,
       hasDisplay: row.has_display,
       allowRecording: row.allow_recording,
-      hasFaultyEquipment: faultyCount > 0,
-      faultyEquipmentCount: faultyCount,
-      hasEquipmentWarning: warningCount > 0,
     };
   }
 }

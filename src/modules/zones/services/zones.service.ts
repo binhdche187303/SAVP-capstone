@@ -382,9 +382,7 @@ export class ZonesService {
    * "Them thiet bi vao khu vuc" luon thay (0) vi response cu khong tra thiet bi).
    *
    * Lay thiet bi qua `IotDevicesService.findByZoneId` (ARCH-01) thay vi tu query bang
-   * `iot_devices`. Equipment di kem duoc suy ra tu quan he co san
-   * `iot_devices.equipment_id -> equipments` — schema hien tai KHONG co `equipments.zone_id`
-   * nen day la duong lien ket zone -> equipment duy nhat.
+   * `iot_devices`.
    */
   async getDetail(
     id: string,

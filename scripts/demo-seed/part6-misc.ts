@@ -1,7 +1,7 @@
 import { db, insertTracked, pick, randInt, trackedIds } from './lib';
 
 /**
- * PHẦN 6 — còn lại: thiết bị phòng họp (equipments), sự kiện điểm danh (attendance_events, từ
+ * PHẦN 6 — còn lại: sự kiện điểm danh (attendance_events, từ
  * điểm danh part5), thông báo in-app, nhật ký audit. Trang phân tích đúng giờ đọc
  * attendance_records (đã có ở part5).
  *
@@ -13,31 +13,6 @@ export const PART = 'part6';
 
 const DAYS = 14;
 
-const EQUIPMENT_TYPES: Array<[string, string, string[]]> = [
-  [
-    'camera',
-    'Camera hội nghị',
-    ['Logitech Rally', 'Poly Studio', 'Jabra PanaCast'],
-  ],
-  [
-    'microphone',
-    'Micro hội nghị',
-    ['Shure MXA310', 'Sennheiser TCC2', 'Yamaha YVC-1000'],
-  ],
-  [
-    'display',
-    'Màn hình trình chiếu',
-    ['Samsung QM65', 'LG 75UH5', 'Sony Bravia 65'],
-  ],
-  ['speaker', 'Loa hội nghị', ['Bose Videobar', 'JBL Control 25']],
-  [
-    'capture_agent',
-    'Máy thu ghi hình',
-    ['Intel NUC 12', 'Dell OptiPlex Micro'],
-  ],
-  ['sensor', 'Cảm biến môi trường', ['Xiaomi Aqara', 'Netatmo Pro']],
-  ['other', 'Bộ chia HDMI', ['Ugreen 4K', 'Orico HS4']],
-];
 
 const AUDIT_ACTIONS: Array<[string, string, number]> = [
   ['login', 'users', 30],
@@ -86,97 +61,6 @@ export async function seedPart6(log: (m: string) => void): Promise<void> {
   const devices = await trackedIds('iot_devices');
   const now = new Date();
   const ago = () => new Date(now.getTime() - Math.random() * DAYS * 86_400_000);
-
-  // ── 1. Thiết bị phòng họp ──────────────────────────────────────────────
-  const eqRows: Record<string, unknown>[] = [];
-  let n = 0;
-  rooms.forEach((roomId, r) => {
-    for (const [type, label, models] of EQUIPMENT_TYPES) {
-      if (type === 'other' && r % 2) continue;
-      if (type === 'capture_agent' && r > 4) continue;
-      n++;
-      const [brand, ...rest] = pick(models).split(' ');
-      const assetStatus =
-        r === 7
-          ? 'maintenance'
-          : weighted([
-              ['assigned', 88],
-              ['maintenance', 7],
-              ['retired', 5],
-            ]);
-      const health =
-        assetStatus === 'maintenance'
-          ? pick(['faulty', 'warning'])
-          : weighted([
-              ['healthy', 80],
-              ['warning', 10],
-              ['offline', 5],
-              ['unknown', 5],
-            ]);
-      const installed = new Date(now.getTime() - randInt(60, 700) * 86_400_000);
-      eqRows.push({
-        equipment_code: `DEMO-EQ-${String(n).padStart(3, '0')}`,
-        equipment_name: `${label} ${r + 1}`,
-        equipment_type: type,
-        serial_number: `SN${randInt(100000, 999999)}${n}`,
-        brand,
-        model: rest.join(' '),
-        purchase_date: installed.toISOString().slice(0, 10),
-        asset_status: assetStatus,
-        health_status: health,
-        current_room_id: assetStatus === 'retired' ? null : roomId,
-        assigned_by: users[5],
-        assigned_at: assetStatus === 'retired' ? null : installed,
-        installed_at: assetStatus === 'retired' ? null : installed,
-        iot_device_id:
-          type === 'camera'
-            ? devices[10 + r * 2]
-            : type === 'sensor'
-              ? devices[11 + r * 2]
-              : null,
-        last_maintenance_at: addMin(now, -randInt(5, 90) * 1440),
-        last_issue_reported_at: health === 'healthy' ? null : ago(),
-        last_issue_note:
-          health === 'healthy'
-            ? null
-            : pick([
-                'Hình ảnh bị nhiễu khi bật đèn',
-                'Mất kết nối mạng chập chờn',
-                'Âm thanh rè ở mức âm lượng cao',
-                'Không nhận tín hiệu HDMI',
-              ]),
-        specification_json: { demo: true, warrantyMonths: pick([12, 24, 36]) },
-      });
-    }
-  });
-  // Kho: vài thiết bị chưa gán phòng / thất lạc
-  for (let i = 0; i < 6; i++) {
-    const [type, label, models] = pick(EQUIPMENT_TYPES);
-    const [brand, ...rest] = pick(models).split(' ');
-    n++;
-    eqRows.push({
-      equipment_code: `DEMO-EQ-${String(n).padStart(3, '0')}`,
-      equipment_name: `${label} dự phòng ${i + 1}`,
-      equipment_type: type,
-      serial_number: `SN${randInt(100000, 999999)}${n}`,
-      brand,
-      model: rest.join(' '),
-      purchase_date: '2025-03-15',
-      asset_status: i === 5 ? 'lost' : 'available',
-      health_status: i === 5 ? 'unknown' : 'healthy',
-      current_room_id: null,
-      assigned_by: null,
-      assigned_at: null,
-      installed_at: null,
-      iot_device_id: null,
-      last_maintenance_at: null,
-      last_issue_reported_at: null,
-      last_issue_note: i === 5 ? 'Không tìm thấy khi kiểm kê quý 3' : null,
-      specification_json: { demo: true, warrantyMonths: 12 },
-    });
-  }
-  const eqIds = await insertTracked(PART, 'equipments', eqRows);
-  log(`  ✔ ${eqIds.length} thiết bị phòng họp`);
 
   // ── 2. Sự kiện điểm danh (từ attendance_records part5) ────────────────
   const recs: Array<{
