@@ -1,6 +1,8 @@
 import { Transform, Type } from 'class-transformer';
 import {
   IsDateString,
+  IsBoolean,
+  IsUUID,
   IsEnum,
   IsInt,
   IsOptional,
@@ -10,6 +12,15 @@ import {
 } from 'class-validator';
 
 export class MeetingHistoryQueryDto {
+  @IsOptional()
+  @IsUUID()
+  roomId?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  includeRooms?: boolean;
+
   @IsOptional()
   // Express/qs chi tra ve array khi query co >=2 gia tri cung key (vd
   // status=a&status=b). Voi 1 gia tri (vd ?status=completed, cach FE luon

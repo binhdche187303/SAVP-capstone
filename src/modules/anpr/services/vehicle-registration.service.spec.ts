@@ -76,12 +76,12 @@ describe('VehicleRegistrationService (VPR-001 / UC1)', () => {
     expect(r.id).toBe('veh1');
   });
 
-  it('tự đăng ký cần vai trò giảng viên/sinh viên và chưa đủ 3 xe', async () => {
+  it.each(['STUDENT', 'TEACHER', 'EMPLOYEE', 'MANAGER', 'GUARD'])('tự đăng ký %s được kích hoạt ngay khi chưa đủ 3 xe', async role => {
     const manager = {
       query: jest
         .fn()
         .mockResolvedValueOnce([{ id: 'u1' }])
-        .mockResolvedValueOnce([{ role_code: 'STUDENT' }]),
+        .mockResolvedValueOnce([{ role_code: role }]),
       getRepository: jest.fn(() => ({
         ...repo,
         count: jest.fn().mockResolvedValue(2),
@@ -94,10 +94,30 @@ describe('VehicleRegistrationService (VPR-001 / UC1)', () => {
       ),
     };
     const result = await service.registerSelf('u1', { plateRaw: '30A-123.45' });
-    expect(result.status).toBe('pending');
+    expect(result.status).toBe('active');
     expect(repo.save).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'pending', userId: 'u1' }),
+      expect.objectContaining({ status: 'active', userId: 'u1' }),
     );
+  });
+
+  it('đồng bộ HGVision sau commit, khi bản ghi đã ở trạng thái active', async () => {
+    let committed = false;
+    const syncPlate = jest.fn(async () => { expect(committed).toBe(true); });
+    hook.register({ syncPlate });
+    const manager = { query: jest.fn().mockResolvedValue([{ role_code: 'EMPLOYEE' }]), getRepository: jest.fn(() => ({ ...repo, count: jest.fn().mockResolvedValue(0) })) };
+    repo.manager = { transaction: jest.fn(async callback => { const saved = await callback(manager); expect(syncPlate).not.toHaveBeenCalled(); committed = true; return saved; }) };
+    const result = await service.registerSelf('u1', { plateRaw: '30A-123.45' });
+    expect(result.status).toBe('active');
+    expect(syncPlate).toHaveBeenCalledTimes(1);
+    expect(syncPlate).toHaveBeenCalledWith('30A12345');
+  });
+
+  it('không đẩy HGVision nếu transaction đăng ký thất bại', async () => {
+    const syncPlate = jest.fn(); hook.register({ syncPlate });
+    const manager = { query: jest.fn().mockResolvedValue([{ role_code: 'EMPLOYEE' }]), getRepository: jest.fn(() => ({ ...repo, count: jest.fn().mockResolvedValue(0) })) };
+    repo.manager = { transaction: jest.fn(async callback => { await callback(manager); throw new Error('Commit failed'); }) };
+    await expect(service.registerSelf('u1', { plateRaw: '30A-123.45' })).rejects.toThrow('Commit failed');
+    expect(syncPlate).not.toHaveBeenCalled();
   });
 
   it('tự đăng ký xe thứ tư bị từ chối', async () => {

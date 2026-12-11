@@ -6,6 +6,7 @@ export class MeetingHistoryResponseDto {
   page: number;
   limit: number;
   totalPages: number;
+  rooms?: Array<{ id: string; roomName: string }>;
 
   constructor(data: MeetingHistoryResponseDto) {
     this.items = data.items;
@@ -13,5 +14,6 @@ export class MeetingHistoryResponseDto {
     this.page = data.page;
     this.limit = data.limit;
     this.totalPages = data.totalPages;
+    if (data.rooms) this.rooms = data.rooms;
   }
 }

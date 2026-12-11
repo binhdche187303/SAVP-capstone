@@ -1767,6 +1767,7 @@ describe('MeetingsService', () => {
     });
 
     it('[T012-3] should update room successfully for admin', async () => {
+      mockAuthzReadRepository.getEffectiveRolesAndPermissions.mockResolvedValue({ roles: ['SYSTEM_ADMIN'], permissions: ['meeting.room.update'] });
       setupFindOneMocks({
         meeting: {
           ...fakeMeeting,
@@ -2273,6 +2274,7 @@ describe('MeetingsService', () => {
     });
 
     it('[T006-3] should cancel meeting as admin with cancel.any (200)', async () => {
+      mockAuthzReadRepository.getEffectiveRolesAndPermissions.mockResolvedValue({ roles: ['SYSTEM_ADMIN'], permissions: ['meeting.cancel.any'] });
       const meeting = buildMeeting({
         organizerId: 'other-uuid',
         hostId: 'other-uuid',
@@ -3466,6 +3468,58 @@ describe('MeetingsService', () => {
     });
   });
 
+  describe('getMyMeetingHistory personal scope', () => {
+    it('preserves the historical room even when it was soft-deleted, without including deleted meetings', async () => {
+      const qb = mockQueryBuilder();
+      for (const method of ['addSelect', 'leftJoin', 'orderBy', 'offset', 'limit']) qb[method] = jest.fn().mockReturnValue(qb);
+      qb.getCount.mockResolvedValue(1);
+      qb.getRawMany.mockResolvedValue([{ m_id: 'history-1', m_title: 'Họp cũ', m_start_time: '2026-12-01T07:00:00Z', m_end_time: '2026-12-01T08:00:00Z', m_status: 'completed', room_id: 'removed-room', room_name: 'Phòng họp A101', room_code: 'RM-A101' }]);
+      mockRepo.createQueryBuilder.mockReturnValue(qb);
+      const result = await service.getMyMeetingHistory('caller-uuid', { page: 1, limit: 10 });
+      expect(qb.withDeleted).toHaveBeenCalled();
+      expect(qb.andWhere).toHaveBeenCalledWith('m.deleted_at IS NULL');
+      expect(result.items[0].room).toMatchObject({ id: 'removed-room', roomName: 'Phòng họp A101' });
+    });
+    it('filters by room in SQL and only returns room choices from the caller history', async () => {
+      const qb = mockQueryBuilder();
+      for (const method of ['addSelect', 'leftJoin', 'orderBy', 'offset', 'limit']) qb[method] = jest.fn().mockReturnValue(qb);
+      qb.getCount.mockResolvedValue(0);
+      mockRepo.createQueryBuilder.mockReturnValue(qb);
+      dataSource.query.mockResolvedValue([{ id: 'room-uuid', roomName: 'A.102' }]);
+      const result = await service.getMyMeetingHistory('caller-uuid', { page: 1, limit: 10, status: ['completed', 'cancelled'], roomId: 'room-uuid', includeRooms: true });
+      expect(qb.andWhere).toHaveBeenCalledWith('m.room_id = :roomId', { roomId: 'room-uuid' });
+      expect(dataSource.query).toHaveBeenCalledWith(expect.stringContaining('mp.user_id = $1'), ['caller-uuid']);
+      expect(result.rooms).toEqual([{ id: 'room-uuid', roomName: 'A.102' }]);
+    });
+    it('uses the authenticated caller, excludes declined invitations and keeps overdue completed meetings', async () => {
+      const qb = mockQueryBuilder();
+      for (const method of ['addSelect', 'leftJoin', 'orderBy', 'offset', 'limit']) qb[method] = jest.fn().mockReturnValue(qb);
+      qb.getCount.mockResolvedValue(0);
+      mockRepo.createQueryBuilder.mockReturnValue(qb);
+      const result = await service.getMyMeetingHistory('caller-uuid', { page: 1, limit: 10, status: ['completed'] });
+      expect(qb.where).toHaveBeenCalledWith('(m.organizer_id = :userId OR m.host_id = :userId OR mp.id IS NOT NULL)', { userId: 'caller-uuid' });
+      expect(qb.leftJoin).toHaveBeenCalledWith('meeting_participants', 'mp', expect.stringContaining("mp.invitation_status <> 'declined'"), { userId: 'caller-uuid' });
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('m.end_time < NOW()'), expect.objectContaining({ status: ['completed'] }));
+      expect(result).toMatchObject({ items: [], total: 0, page: 1 });
+    });
+  });
+
+  describe('checkUserPermission uses effective system permissions', () => {
+    it('recognizes an active grant from the shared authorization repository', async () => {
+      mockAuthzReadRepository.getEffectiveRolesAndPermissions.mockResolvedValue({ roles: ['SYSTEM_ADMIN'], permissions: ['meeting.read.all'] });
+      expect(await service.checkUserPermission('admin', 'meeting.read.all')).toBe(true);
+      expect(mockAuthzReadRepository.getEffectiveRolesAndPermissions).toHaveBeenCalledWith('admin');
+    });
+    it('does not grant access from the admin role name alone', async () => {
+      mockAuthzReadRepository.getEffectiveRolesAndPermissions.mockResolvedValue({ roles: ['SYSTEM_ADMIN'], permissions: [] });
+      expect(await service.checkUserPermission('admin', 'meeting.read.all')).toBe(false);
+    });
+    it('fails closed when authorization cannot be loaded', async () => {
+      mockAuthzReadRepository.getEffectiveRolesAndPermissions.mockRejectedValue(new Error('DB unavailable'));
+      expect(await service.checkUserPermission('admin', 'meeting.read.all')).toBe(false);
+    });
+  });
+
   describe('getMyScheduleDetail', () => {
     beforeEach(() => {
       dataSource.query.mockImplementation(async (sql: string) =>
@@ -3690,6 +3744,20 @@ describe('MeetingsService', () => {
       await expect(
         service.getMyScheduleDetail('other-user', 'meeting-uuid'),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('allows read-all administrators to inspect history without being a participant', async () => {
+      const meeting = { id: 'history-id', meetingCode: 'MT-01', title: 'History',
+        organizerId: 'organizer', hostId: 'host', deletedAt: null,
+        startTime: new Date('2026-06-01T01:00:00Z'), endTime: new Date('2026-06-01T02:00:00Z'),
+        roomId: null, status: 'completed' };
+      mockRepo.findOne.mockImplementation(async (options?: any) => options?.where?.id === 'history-id' ? meeting : null);
+      mockRepo.find.mockResolvedValue([]);
+      mockAuthzReadRepository.getEffectiveRolesAndPermissions.mockResolvedValue({ roles: ['SYSTEM_ADMIN'], permissions: ['meeting.read.all'] });
+      const result = await service.getMyScheduleDetail('read-all-admin', 'history-id');
+      expect(mockAuthzReadRepository.getEffectiveRolesAndPermissions).toHaveBeenCalledWith('read-all-admin');
+      expect(result.meeting.meetingCode).toBe('MT-01');
+
     });
 
     it('[T038] meeting not found throws 404', async () => {

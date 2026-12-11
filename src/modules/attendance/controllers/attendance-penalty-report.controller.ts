@@ -60,6 +60,16 @@ export class AttendancePenaltyReportController {
     return { success: true, data };
   }
 
+  @Get('my-meetings/:meetingId')
+  @ApiOperation({ summary: 'Lịch sử cuộc họp cá nhân: bản thân hoặc nhân viên đơn vị mình quản lý' })
+  async personalMeetingHistory(
+    @CurrentUser() actor: { userId: string },
+    @Param('meetingId', ParseUUIDPipe) meetingId: string,
+  ) {
+    const data = await this.service.getPersonalMeetingHistory(actor.userId, meetingId);
+    return { success: true, data };
+  }
+
   @Get('meetings/:meetingId')
   @ApiOperation({ summary: 'Chi tiết điểm danh 1 cuộc họp' })
   async meeting(

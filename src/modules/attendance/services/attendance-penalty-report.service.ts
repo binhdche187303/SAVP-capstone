@@ -238,8 +238,28 @@ export class AttendancePenaltyReportService {
   }
 
   /** Chi tiết 1 cuộc họp: danh sách thành viên + tình trạng + điểm (cùng phạm vi đơn vị như trên). */
-  async getMeetingDetail(actorId: string, meetingId: string, departmentId?: FilterSelection<string>) {
-    const { scope, departmentIds: unitDepts } = await this.resolveScope(actorId);
+  async getPersonalMeetingHistory(actorId: string, meetingId: string) {
+    return this.getMeetingDetail(actorId, meetingId, undefined, true);
+  }
+
+  async getMeetingDetail(actorId: string, meetingId: string, departmentId?: FilterSelection<string>, personalHistory = false) {
+    let access: { scope: PenaltyScope | null; departmentIds: string[] };
+    if (personalHistory) {
+      const { roles } = await this.authzRead.getEffectiveRolesAndPermissions(actorId);
+      let departmentIds: string[] = [];
+      if (roles.includes(MANAGER)) {
+        const managed: Array<{ id: string }> = await this.dataSource.query(
+          `SELECT id FROM departments WHERE manager_user_id = $1 AND deleted_at IS NULL`, [actorId]);
+        if (managed.length) departmentIds = managed.map(d => d.id);
+        else {
+          const [me] = await this.dataSource.query(`SELECT department_id FROM users WHERE id = $1`, [actorId]);
+          departmentIds = me?.department_id ? [me.department_id] : [];
+        }
+      }
+      // Luồng lịch sử cá nhân luôn giới hạn bản thân/đơn vị, kể cả tài khoản có quyền cấp trường.
+      access = { scope: 'unit', departmentIds };
+    } else access = await this.resolveScope(actorId);
+    const { scope, departmentIds: unitDepts } = access;
     if (!scope) {
       throw new ForbiddenException({
         message: 'Chỉ trưởng đơn vị, P.HC, BGH hoặc quản trị được xem báo cáo theo cuộc họp',
@@ -249,17 +269,21 @@ export class AttendancePenaltyReportService {
     const deptFilter = this.deptFilterOf(scope, unitDepts, departmentId);
     const [meeting] = await this.dataSource.query(
       `SELECT m.id, m.meeting_code AS "meetingCode", m.title, m.start_time AS "startTime", m.end_time AS "endTime",
-              rm.room_name AS "roomName", h.full_name AS "hostName", s.full_name AS "secretaryName"
+              m.status, m.attendance_enabled AS "attendanceEnabled", rm.room_name AS "roomName", h.full_name AS "hostName", s.full_name AS "secretaryName"
          FROM meetings m
          LEFT JOIN rooms rm ON rm.id = m.room_id
          LEFT JOIN users h ON h.id = m.host_id
          LEFT JOIN users s ON s.id = m.secretary_id
-        WHERE m.id = $1 AND m.deleted_at IS NULL AND m.attendance_enabled`,
-      [meetingId],
+        WHERE m.id = $1 AND m.deleted_at IS NULL ${personalHistory ? `AND (
+          m.organizer_id = $2 OR m.host_id = $2 OR EXISTS (
+            SELECT 1 FROM meeting_participants member WHERE member.meeting_id = m.id
+              AND member.user_id = $2 AND member.invitation_status <> 'declined'))
+          AND (m.status IN ('completed', 'cancelled') OR (m.status IN ('scheduled', 'in_progress') AND m.end_time < NOW()))` : 'AND m.attendance_enabled'}`,
+      personalHistory ? [meetingId, actorId] : [meetingId],
     );
     if (!meeting) {
       throw new NotFoundException({
-        message: 'Cuộc họp không tồn tại hoặc không bật điểm danh',
+        message: personalHistory ? 'Không tìm thấy cuộc họp trong lịch sử của bạn' : 'Cuộc họp không tồn tại hoặc không bật điểm danh',
         error: 'MEETING_NOT_FOUND',
       });
     }
@@ -267,21 +291,66 @@ export class AttendancePenaltyReportService {
     const start = new Date(meeting.startTime).getTime();
     const items = await this.dataSource.query(
       `${this.baseCte()}
-       SELECT r.user_id AS "userId", u.full_name AS "fullName", u.email, u.employee_code AS "employeeCode",
+       SELECT u.id AS "userId", u.full_name AS "fullName", u.email, u.employee_code AS "employeeCode",
               d.department_name AS "departmentName",
               r.check_in_time AS "checkInTime", r.check_out_time AS "checkOutTime",
-              r.category, r.points, r.late_minutes AS "lateMinutes",
+              ${personalHistory ? "COALESCE(r.category, 'not_recorded') AS category" : 'r.category'}, r.points, r.late_minutes AS "lateMinutes",
               r.excuse_status AS "excuseStatus", r.excuse_reason AS "excuseReason",
               r.excuse_review_note AS "excuseReviewNote", r.record_note AS note
-         FROM rows r
-         JOIN users u ON u.id = r.user_id
+         ${personalHistory ? `FROM users u LEFT JOIN rows r ON r.user_id = u.id AND r.meeting_id = $3::uuid` : 'FROM rows r JOIN users u ON u.id = r.user_id'}
          LEFT JOIN departments d ON d.id = u.department_id
-        WHERE r.meeting_id = $3::uuid
-          AND ($4::uuid[] IS NULL OR u.department_id IN (${departmentSubtreeOfParam('$4')}))
+        WHERE ${personalHistory ? `(u.id = $5::uuid OR EXISTS (
+          SELECT 1 FROM meeting_participants member WHERE member.meeting_id = $3::uuid
+            AND member.user_id = u.id AND member.invitation_status <> 'declined'))
+          AND (u.id = $5::uuid OR u.department_id IN (${departmentSubtreeOfParam('$4')}))` : `r.meeting_id = $3::uuid
+          AND ($4::uuid[] IS NULL OR u.department_id IN (${departmentSubtreeOfParam('$4')}))`}
         ORDER BY r.points ASC, u.full_name`,
-      [new Date(start - 1000), new Date(start + 1000), meetingId, deptFilter],
+      [new Date(start - 1000), new Date(start + 1000), meetingId, deptFilter, ...(personalHistory ? [actorId] : [])],
     );
-    const list = items.map((i: any) => ({ ...i, points: Number(i.points) }));
+    // Chỉ lấy nhật ký của những người đã vượt qua bộ lọc phạm vi ở trên.
+    const events = items.length ? await this.dataSource.query(
+      `SELECT ae.id::text AS id, ae.user_id::text AS "userId", ae.event_time AS "eventTime",
+              CASE WHEN ae.event_type = 'check_out' THEN 'leave' ELSE 'enter' END AS direction,
+              'attendance' AS source, NULL::text AS "snapshotEventId",
+              ae.device_id::text AS "deviceId", ad.device_code AS "deviceCode",
+              COALESCE(NULLIF(ad.device_name, ''), NULLIF(ae.metadata_json->>'cameraName', '')) AS "deviceName"
+         FROM attendance_events ae
+         LEFT JOIN iot_devices ad ON ad.id = ae.device_id
+        WHERE ae.meeting_id = $1 AND ae.user_id = ANY($2::uuid[])
+          AND ae.event_type IN ('check_in', 'check_out')
+        UNION ALL
+       SELECT e.id::text, e.payload_json->>'userId', e.event_time,
+              e.payload_json->>'direction', 'camera',
+              CASE WHEN e.snapshot_file_id IS NOT NULL
+                     OR NULLIF(e.payload_json->>'remoteImagePath', '') IS NOT NULL
+                     OR NULLIF(e.payload_json->>'remotePlateImagePath', '') IS NOT NULL
+                   THEN e.id::text ELSE NULL END,
+              e.device_id::text, d.device_code, NULLIF(d.device_name, '')
+         FROM iot_device_events e
+         LEFT JOIN iot_devices d ON d.id = e.device_id
+        WHERE e.meeting_id = $1 AND e.event_type = 'ivss_face_event'
+          AND e.payload_json->>'userId' = ANY($3::text[])
+          AND e.payload_json->>'direction' IN ('enter', 'leave')
+        ORDER BY "eventTime" ASC, id ASC`,
+      [meetingId, items.map((i: any) => i.userId), items.map((i: any) => i.userId)],
+    ) : [];
+    const byUser = new Map<string, any[]>();
+    for (const event of events) {
+      const history = byUser.get(event.userId) ?? [];
+      history.push(event);
+      byUser.set(event.userId, history);
+    }
+    const list = items.map((i: any) => {
+      const accessEvents = byUser.get(i.userId) ?? [];
+      // Các mốc tổng hợp không được dùng để suy ra thời gian hiện diện liên tục.
+      const enters = [i.checkInTime, ...accessEvents.filter(e => e.direction === 'enter').map(e => e.eventTime)]
+        .filter(Boolean).map(t => new Date(t).getTime()).filter(Number.isFinite);
+      const leaves = [i.checkOutTime, ...accessEvents.filter(e => e.direction === 'leave').map(e => e.eventTime)]
+        .filter(Boolean).map(t => new Date(t).getTime()).filter(Number.isFinite);
+      return { ...i, points: i.points == null ? null : Number(i.points), accessEvents,
+        firstEntryTime: enters.length ? new Date(Math.min(...enters)).toISOString() : null,
+        lastExitTime: leaves.length ? new Date(Math.max(...leaves)).toISOString() : null };
+    });
     return { meeting, summary: this.summarize(list), items: list };
   }
 

@@ -55,3 +55,77 @@ describe('AttendancePenaltyReportService — phạm vi trưởng đơn vị', ()
     await expect(service.getUserDetail('u1', 'u2')).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
+
+describe('Meeting detail access history', () => {
+  const meeting = { id: 'm1', startTime: '2026-12-11T07:00:00Z' };
+  function setup(items: any[], events: any[]) {
+    const query = jest.fn().mockResolvedValueOnce([meeting]).mockResolvedValueOnce(items).mockResolvedValueOnce(events);
+    const service = new AttendancePenaltyReportService({ query } as any, {} as any);
+    jest.spyOn(service, 'resolveScope').mockResolvedValue({ scope: 'unit', departmentId: 'd1', departmentIds: ['d1'] });
+    return { service, query };
+  }
+  it('keeps repeated entries and exits, uses earliest entry and latest exit, preserves points', async () => {
+    const events = ['enter', 'leave', 'enter', 'leave'].map((direction, index) => ({
+      id: String(index), userId: 'u1', direction, source: 'camera', deviceId: 'cam-1', deviceCode: 'CAM-A102', deviceName: 'Camera A.102', eventTime: `2026-12-11T${String(index + 7).padStart(2, '0')}:00:00Z`,
+    }));
+    const { service, query } = setup([{ userId: 'u1', category: 'late', points: '-1', checkInTime: '2026-12-11T09:00:00Z', checkOutTime: '2026-12-11T09:30:00Z' }], events);
+    const result = await service.getMeetingDetail('manager', 'm1');
+    expect(result.items[0]).toMatchObject({ accessEvents: events, firstEntryTime: '2026-12-11T07:00:00.000Z', lastExitTime: '2026-12-11T10:00:00.000Z', category: 'late', points: -1 });
+    expect(query.mock.calls[2][1]).toEqual(['m1', ['u1'], ['u1']]);
+    expect(query.mock.calls[2][0]).toContain('ae.user_id = ANY($2::uuid[])');
+    expect(query.mock.calls[2][0]).toContain('LEFT JOIN iot_devices ad ON ad.id = ae.device_id');
+    expect(query.mock.calls[2][0]).toContain('LEFT JOIN iot_devices d ON d.id = e.device_id');
+    expect(result.items[0].accessEvents[0]).toMatchObject({ deviceId: 'cam-1', deviceCode: 'CAM-A102', deviceName: 'Camera A.102' });
+    expect(query.mock.calls[2][0]).toContain("e.payload_json->>'userId' = ANY($3::text[])");
+  });
+  it('keeps missing exits null without manufacturing events', async () => {
+    const { service } = setup([{ userId: 'u1', category: 'present', points: 0, checkInTime: '2026-12-11T07:00:00Z' }], []);
+    const result = await service.getMeetingDetail('manager', 'm1');
+    expect(result.items[0]).toMatchObject({ accessEvents: [], firstEntryTime: '2026-12-11T07:00:00.000Z', lastExitTime: null });
+  });
+  it('does not query access logs when no participants are in scope', async () => {
+    const { service, query } = setup([], []);
+    expect((await service.getMeetingDetail('manager', 'm1')).items).toEqual([]);
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+describe('Personal meeting history privacy', () => {
+  function setup(roles: string[], ownsMeeting = true) {
+    const query = jest.fn(async (sql: string, params?: any[]) => {
+      if (sql.includes('SELECT id FROM departments')) return [{ id: 'managed-dept' }];
+      if (sql.includes('WITH base')) return [{ userId: 'self', category: 'not_recorded', points: null }];
+      if (sql.includes('SELECT m.id')) return ownsMeeting ? [{ id: 'm1', startTime: '2026-12-01T07:00:00Z', attendanceEnabled: true }] : [];
+      return [];
+    });
+    const authz = { getEffectiveRolesAndPermissions: jest.fn(async () => ({ roles, permissions: [] })) };
+    return { query, service: new AttendancePenaltyReportService({ query } as any, authz as any) };
+  }
+  it.each(['EMPLOYEE', 'TEACHER'])('%s is restricted to self and does not use school reporting scope', async role => {
+    const { service, query } = setup([role]);
+    const result = await service.getPersonalMeetingHistory('self', 'm1');
+    const rowsCall = query.mock.calls.find(([sql]) => sql.includes('WITH base'))!;
+    expect(rowsCall[1]?.slice(2)).toEqual(['m1', [], 'self']);
+    expect(rowsCall[0]).toContain('u.id = $5::uuid OR u.department_id IN');
+    const meetingCall = query.mock.calls.find(([sql]) => sql.includes('SELECT m.id'))!;
+    expect(meetingCall[0]).toContain("member.invitation_status <> 'declined'");
+    expect(meetingCall[1]).toEqual(['m1', 'self']);
+    expect(result.items[0].points).toBeNull();
+    const eventsCall = query.mock.calls.find(([sql]) => sql.includes('FROM attendance_events ae'))!;
+    expect(eventsCall[1]).toEqual(['m1', ['self'], ['self']]);
+  });
+  it('manager can see self and managed department, with no school-wide bypass', async () => {
+    const { service, query } = setup(['MANAGER', 'SYSTEM_ADMIN']);
+    await service.getPersonalMeetingHistory('self', 'm1');
+    const rowsCall = query.mock.calls.find(([sql]) => sql.includes('WITH base'))!;
+    expect(rowsCall[1]?.slice(2)).toEqual(['m1', ['managed-dept'], 'self']);
+    expect(rowsCall[0]).toContain('member.meeting_id = $3::uuid');
+    expect(rowsCall[0]).not.toContain('$4::uuid[] IS NULL');
+  });
+  it('rejects a meeting outside personal history before querying participants or snapshots', async () => {
+    const { service, query } = setup(['EMPLOYEE'], false);
+    await expect(service.getPersonalMeetingHistory('self', 'someone-else-meeting')).rejects.toThrow('Không tìm thấy cuộc họp trong lịch sử của bạn');
+    expect(query.mock.calls.some(([sql]) => sql.includes('WITH base') || sql.includes('FROM attendance_events ae'))).toBe(false);
+  });
+});
