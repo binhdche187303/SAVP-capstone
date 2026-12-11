@@ -80,12 +80,6 @@ const ROOTS: Root[] = [
             OR metadata_json->>'mock_camera' = 'true'`,
     params: [],
   },
-  {
-    label: 'Thiết bị phòng giả (EQ-xxx)',
-    table: 'equipments',
-    where: 'equipment_code = ANY($1)',
-    params: [codesOf(seed06, 'equipments', 'code')],
-  },
 ];
 
 interface Fk {

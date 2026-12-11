@@ -75,6 +75,53 @@ describe('VehicleRegistrationService (VPR-001 / UC1)', () => {
     expect(r.id).toBe('veh1');
   });
 
+  it('tự đăng ký cần vai trò giảng viên/sinh viên và chưa đủ 3 xe', async () => {
+    const manager = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce([{ id: 'u1' }])
+        .mockResolvedValueOnce([{ role_code: 'STUDENT' }]),
+      getRepository: jest.fn(() => ({
+        ...repo,
+        count: jest.fn().mockResolvedValue(2),
+      })),
+    };
+    repo.manager = {
+      transaction: jest.fn(
+        async (callback: (m: typeof manager) => Promise<unknown>) =>
+          callback(manager),
+      ),
+    };
+    const result = await service.registerSelf('u1', { plateRaw: '30A-123.45' });
+    expect(result.status).toBe('pending');
+    expect(repo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'pending', userId: 'u1' }),
+    );
+  });
+
+  it('tự đăng ký xe thứ tư bị từ chối', async () => {
+    const manager = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce([{ id: 'u1' }])
+        .mockResolvedValueOnce([{ role_code: 'TEACHER' }]),
+      getRepository: jest.fn(() => ({
+        ...repo,
+        count: jest.fn().mockResolvedValue(3),
+      })),
+    };
+    repo.manager = {
+      transaction: jest.fn(
+        async (callback: (m: typeof manager) => Promise<unknown>) =>
+          callback(manager),
+      ),
+    };
+    await expect(
+      service.registerSelf('u1', { plateRaw: '30A-123.45' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
   it('xe nhà trường không cần tài khoản chủ xe', async () => {
     const result = await service.register(
       null,

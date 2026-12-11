@@ -21,8 +21,6 @@ describe('SchedulingController', () => {
         capacity: 15,
         score: 66.67,
         available: true,
-        matchedFeatures: [],
-        warnings: [],
       } as RoomSuggestionItemDto,
     ],
     totalRoomsFound: 1,

@@ -12,6 +12,7 @@ import { VehicleRegistrationController } from './controllers/vehicle-registratio
 import { VehicleWebhookController } from './controllers/vehicle-webhook.controller.js';
 import { VehicleControlListController } from './controllers/vehicle-control-list.controller.js';
 import { VehicleRegistrationService } from './services/vehicle-registration.service.js';
+import { VehicleApprovalService } from './services/vehicle-approval.service.js';
 import { VehicleResolveService } from './services/vehicle-resolve.service.js';
 import { VehicleUnknownService } from './services/vehicle-unknown.service.js';
 import { VehicleHistoryService } from './services/vehicle-history.service.js';
@@ -70,6 +71,7 @@ import {
   ],
   providers: [
     VehicleRegistrationService,
+    VehicleApprovalService,
     VehicleUnknownService,
     VehicleHistoryService,
     AnprInternalTokenGuard,

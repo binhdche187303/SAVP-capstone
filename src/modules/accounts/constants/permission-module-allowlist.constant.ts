@@ -11,7 +11,6 @@ export const MODULE_CODE_ALLOWLIST = [
   'approvals',
   'scheduling',
   'rooms',
-  'equipment',
   'iot',
   'attendance',
   'presence',

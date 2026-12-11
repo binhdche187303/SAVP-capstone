@@ -92,13 +92,7 @@ export {
 } from '../../modules/rooms/entities/no-show-case.entity.js';
 export { RoomEventEntity } from '../../modules/rooms/entities/room-event.entity.js';
 
-// Group 04: Equipment & IoT
-export {
-  EquipmentEntity,
-  EquipmentType,
-  AssetStatus,
-  HealthStatus,
-} from '../../modules/equipment/entities/equipment.entity.js';
+// Group 04: IoT
 export {
   IoTDeviceEntity,
   IoTDeviceType,

@@ -10,9 +10,9 @@ import {
  *
  * KHÔNG trả `deleted_at` (chi tiết nội bộ của soft-delete).
  *
- * BE-fix: `iot_devices`/`equipments` CHỈ được điền khi caller truyền `devices` vào
+ * BE-fix: `iot_devices` CHỈ được điền khi caller truyền `devices` vào
  * `toZoneResponse` (route GET /zones/:id — UC-93). Route GET /zones (list) không truyền
- * để tránh N+1 query — 2 field này sẽ là `undefined` và bị lược khi serialize JSON.
+ * để tránh N+1 query — field này sẽ là `undefined` và bị lược khi serialize JSON.
  */
 export interface ZoneResponse {
   id: string;
@@ -30,21 +30,6 @@ export interface ZoneResponse {
   created_at: Date;
   updated_at: Date;
   iot_devices?: IotDeviceResponseDto[];
-  equipments?: EquipmentSummary[];
-}
-
-/**
- * Tóm tắt equipment gắn với zone — suy ra từ quan hệ có sẵn
- * `iot_devices.equipment_id -> equipments` (schema hiện tại KHÔNG có `equipments.zone_id`,
- * nên đây là đường liên kết zone -> equipment duy nhất, xem `IotDevicesService.findByZoneId`).
- */
-export interface EquipmentSummary {
-  id: string;
-  equipment_code: string;
-  equipment_name: string;
-  equipment_type: string;
-  asset_status: string;
-  health_status: string;
 }
 
 export function toZoneResponse(
@@ -70,23 +55,6 @@ export function toZoneResponse(
 
   if (devices) {
     response.iot_devices = devices.map(toIotDeviceResponse);
-
-    // Dedupe theo equipment.id — nhiều thiết bị lý thuyết có thể trỏ cùng 1 equipment.
-    const equipmentById = new Map<string, EquipmentSummary>();
-    for (const device of devices) {
-      const eq = device.equipment;
-      if (eq && !equipmentById.has(eq.id)) {
-        equipmentById.set(eq.id, {
-          id: eq.id,
-          equipment_code: eq.equipmentCode,
-          equipment_name: eq.equipmentName,
-          equipment_type: eq.equipmentType,
-          asset_status: eq.assetStatus,
-          health_status: eq.healthStatus,
-        });
-      }
-    }
-    response.equipments = Array.from(equipmentById.values());
   }
 
   return response;

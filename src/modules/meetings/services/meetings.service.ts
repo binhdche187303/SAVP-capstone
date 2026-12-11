@@ -64,10 +64,6 @@ import {
   BookingType,
 } from '../../rooms/entities/room-booking.entity.js';
 import {
-  EquipmentEntity,
-  HealthStatus,
-} from '../../equipment/entities/equipment.entity.js';
-import {
   NotificationEntity,
   NotificationType,
   NotificationChannel,
@@ -199,10 +195,6 @@ import {
   AGENDA_ATTACHMENT_MIME_TO_EXTENSIONS,
 } from '../constants/agenda-attachment.constants.js';
 
-export type FaultyRoomEquipment = Pick<
-  EquipmentEntity,
-  'id' | 'equipmentName' | 'equipmentType' | 'healthStatus' | 'lastIssueNote'
->;
 export interface AuthUser {
   userId: string;
   jti?: string;
@@ -368,43 +360,6 @@ export class MeetingsService {
    * phòng có được coi là "available" hay không (chỉ approved/active mới chặn,
    * xem getRoomAvailability/getAvailableRooms).
    */
-  // Thiết bị hỏng/mất kết nối đang gắn từng phòng — hiện ngay trên danh sách
-  // phòng trống để người đặt chọn phòng hợp nhu cầu (không loại phòng khỏi danh sách).
-  async getFaultyEquipmentsMap(
-    roomIds: string[],
-  ): Promise<Map<string, FaultyRoomEquipment[]>> {
-    const map = new Map<string, FaultyRoomEquipment[]>();
-    if (roomIds.length === 0) return map;
-
-    const rows = await this.dataSource.getRepository(EquipmentEntity).find({
-      where: {
-        currentRoomId: In(roomIds),
-        healthStatus: In([HealthStatus.FAULTY, HealthStatus.OFFLINE]),
-      },
-      select: {
-        id: true,
-        currentRoomId: true,
-        equipmentName: true,
-        equipmentType: true,
-        healthStatus: true,
-        lastIssueNote: true,
-      },
-    });
-    for (const eq of rows) {
-      if (!eq.currentRoomId) continue;
-      const list = map.get(eq.currentRoomId) ?? [];
-      list.push({
-        id: eq.id,
-        equipmentName: eq.equipmentName,
-        equipmentType: eq.equipmentType,
-        healthStatus: eq.healthStatus,
-        lastIssueNote: eq.lastIssueNote,
-      });
-      map.set(eq.currentRoomId, list);
-    }
-    return map;
-  }
-
   async getPendingRoomConflictsMap(
     roomIds: string[],
     startTime: Date,
@@ -1189,38 +1144,6 @@ export class MeetingsService {
         error: {
           code: 'ROOM_CONFLICT',
           details: { conflictingBookingId: roomConflict.conflictingBookingId },
-        },
-      });
-    }
-
-    const faultyEquipments = await this.dataSource
-      .getRepository(EquipmentEntity)
-      .find({
-        where: {
-          currentRoomId: dto.roomId,
-          healthStatus: In([HealthStatus.FAULTY, HealthStatus.OFFLINE]),
-        },
-        select: {
-          id: true,
-          equipmentName: true,
-          equipmentType: true,
-          healthStatus: true,
-          lastIssueNote: true,
-        },
-      });
-    const equipmentWarningConfirmed = dto.equipmentWarningConfirmed === true;
-    if (faultyEquipments.length > 0 && !equipmentWarningConfirmed) {
-      throw new UnprocessableEntityException({
-        success: false,
-        message:
-          'Phòng này đang có thiết bị hỏng, bạn có muốn tiếp tục đặt phòng không?',
-        error: {
-          code: 'ROOM_HAS_FAULTY_EQUIPMENT',
-          details: {
-            blocking: false,
-            requiresConfirmation: true,
-            faultyEquipments,
-          },
         },
       });
     }

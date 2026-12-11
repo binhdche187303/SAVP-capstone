@@ -70,7 +70,7 @@ describe('MeetingsController', () => {
         { provide: ParticipantImportService, useValue: {} },
         {
           provide: MeetingsService,
-          useValue: Object.assign(service, { getPendingRoomConflictsMap: jest.fn().mockResolvedValue(new Map()), getFaultyEquipmentsMap: jest.fn().mockResolvedValue(new Map()) }),
+          useValue: Object.assign(service, { getPendingRoomConflictsMap: jest.fn().mockResolvedValue(new Map()) }),
         },
         {
           provide: MeetingRequestReviewService,

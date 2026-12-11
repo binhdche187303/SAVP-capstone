@@ -2,9 +2,9 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsIn } from 'class-validator';
 
 /** OQ-2: trạng thái biển — đúng 2 giá trị. */
-export type VehicleStatus = 'active' | 'disabled';
+export type VehicleStatus = 'active' | 'disabled' | 'pending';
 
-export const VEHICLE_STATUSES: VehicleStatus[] = ['active', 'disabled'];
+export const VEHICLE_STATUSES: VehicleStatus[] = ['active', 'disabled', 'pending'];
 
 /**
  * UpdateVehicleStatusDto (VPM-001 / UC2) — body PATCH /:id/status (enable/disable).

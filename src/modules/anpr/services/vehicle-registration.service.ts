@@ -6,6 +6,7 @@ import {
   Injectable,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -89,7 +90,7 @@ export class VehicleRegistrationService {
   private async afterChange(
     entity: VehicleRegistrationEntity,
   ): Promise<VehicleRegistrationEntity> {
-    if (!this.syncHook.enabled) return entity;
+    if (!this.syncHook.enabled || entity.status === 'pending') return entity;
     await this.syncHook.notify(entity.plateNumber);
     return (await this.repo.findOne({ where: { id: entity.id } })) ?? entity;
   }
@@ -112,6 +113,8 @@ export class VehicleRegistrationService {
     userId: string | null,
     dto: CreateVehicleRegistrationDto,
     ownerType: 'personal' | 'school' = 'personal',
+    status: 'active' | 'pending' = 'active',
+    targetRepo: Repository<VehicleRegistrationEntity> = this.repo,
   ): Promise<VehicleRegistrationEntity> {
     if (ownerType === 'personal' && !userId) {
       throw new BadRequestException('Vui lòng chọn chủ xe cá nhân.');
@@ -119,26 +122,26 @@ export class VehicleRegistrationService {
     const plateNumber = this.checkedPlate(dto.plateRaw);
 
     // OQ-3: pre-check trùng biển đang sống — KHÔNG lộ user nào giữ biển.
-    const existing = await this.repo.findOne({
+    const existing = await targetRepo.findOne({
       where: { plateNumber, deletedAt: IsNull() },
     });
     if (existing) {
       throw plateConflict();
     }
 
-    const entity = this.repo.create({
+    const entity = targetRepo.create({
       userId: ownerType === 'school' ? null : userId,
       ownerType,
       plateRaw: dto.plateRaw,
       plateNumber,
       vehicleType: dto.vehicleType ?? null,
       note: dto.note ?? null,
-      status: 'active',
+      status,
     });
 
     let saved: VehicleRegistrationEntity;
     try {
-      saved = await this.repo.save(entity);
+      saved = await targetRepo.save(entity);
     } catch (e) {
       // VAL-02 safety-net: partial-unique race → 23505 → 409 sạch, KHÔNG để lỗi DB phọt client.
       if (this.isUniqueViolation(e)) {
@@ -147,6 +150,41 @@ export class VehicleRegistrationService {
       throw e;
     }
     return this.afterChange(saved);
+  }
+
+  /** Giảng viên, sinh viên, nhân viên tự đăng ký: khóa dòng user để giới hạn 3 xe kể cả khi gửi đồng thời. */
+  async registerSelf(userId: string, dto: CreateVehicleRegistrationDto) {
+    return this.repo.manager.transaction(async (manager) => {
+      await manager.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [
+        userId,
+      ]);
+      const roles: Array<{ role_code: string }> = await manager.query(
+        `SELECT r.role_code FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = $1 AND ur.is_active = true AND r.role_code IN ('TEACHER', 'STUDENT', 'EMPLOYEE')`,
+        [userId],
+      );
+      if (!roles.length)
+        throw new ForbiddenException(
+          'Chỉ giảng viên, sinh viên và nhân viên được tự đăng ký xe',
+        );
+      const count = await manager
+        .getRepository(VehicleRegistrationEntity)
+        .count({
+          where: { userId, deletedAt: IsNull() },
+        });
+      if (count >= 3)
+        throw new ConflictException({
+          code: 'VEHICLE_LIMIT_REACHED',
+          message: 'Tối đa 3 xe mỗi người',
+        });
+      return this.register(
+        userId,
+        dto,
+        'personal',
+        'pending',
+        manager.getRepository(VehicleRegistrationEntity),
+      );
+    });
   }
 
   /**
@@ -172,9 +210,14 @@ export class VehicleRegistrationService {
     }
     const [rows, count] = await this.repo.findAndCount({
       where: [
-        { deletedAt: IsNull(), hgvisionSyncStatus: IsNull() },
         {
           deletedAt: IsNull(),
+          status: In(['active', 'disabled']),
+          hgvisionSyncStatus: IsNull(),
+        },
+        {
+          deletedAt: IsNull(),
+          status: In(['active', 'disabled']),
           hgvisionSyncStatus: In(['pending', 'failed', 'missing']),
         },
       ],
@@ -395,7 +438,10 @@ export class VehicleRegistrationService {
     userId: string,
     dto: UpdateVehicleRegistrationDto,
   ): Promise<VehicleRegistrationEntity> {
-    return this.updateRegistrationMetadata(await this.loadOwned(id, userId), dto);
+    return this.updateRegistrationMetadata(
+      await this.loadOwned(id, userId),
+      dto,
+    );
   }
 
   async adminUpdateMetadata(id: string, dto: UpdateVehicleRegistrationDto) {
@@ -488,7 +534,10 @@ export class VehicleRegistrationService {
     userId: string,
     status: VehicleStatus,
   ): Promise<VehicleRegistrationEntity> {
-    return this.updateRegistrationStatus(await this.loadOwned(id, userId), status);
+    return this.updateRegistrationStatus(
+      await this.loadOwned(id, userId),
+      status,
+    );
   }
 
   async adminSetStatus(id: string, status: VehicleStatus) {

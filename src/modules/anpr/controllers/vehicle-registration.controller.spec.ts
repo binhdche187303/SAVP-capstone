@@ -1,5 +1,5 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/unbound-method */
-import { NotFoundException } from '@nestjs/common';
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/unbound-method */
+import { ForbiddenException } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
 import {
@@ -27,13 +27,26 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
 
   let unknownService: any;
   let historyService: any;
+  let approvalService: any;
 
   beforeEach(() => {
-    service = { register: jest.fn().mockResolvedValue(entity) };
+    service = {
+      register: jest.fn().mockResolvedValue(entity),
+      registerSelf: jest
+        .fn()
+        .mockResolvedValue({ ...entity, status: 'pending' }),
+    };
+    approvalService = {
+      requestChange: jest.fn(),
+      reviewRegistration: jest.fn(),
+      reviewChange: jest.fn(),
+      bulkReview: jest.fn(),
+    };
     unknownService = { listUnknown: jest.fn() };
     historyService = { listForUser: jest.fn(), listAll: jest.fn() };
     controller = new VehicleRegistrationController(
       service,
+      approvalService,
       unknownService,
       historyService,
     );
@@ -44,7 +57,7 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
       { userId: 'u-jwt' },
       { plateRaw: '30A-123.45' },
     );
-    expect(service.register).toHaveBeenCalledWith('u-jwt', {
+    expect(service.registerSelf).toHaveBeenCalledWith('u-jwt', {
       plateRaw: '30A-123.45',
     });
     expect(r.success).toBe(true);
@@ -53,7 +66,7 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
       id: 'veh1',
       user_id: 'u1',
       plate_number: '30A12345',
-      status: 'active',
+      status: 'pending',
     });
   });
 
@@ -93,6 +106,42 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
     expect(perms).toEqual(['anpr.vehicle.admin_register']);
   });
 
+  it('gửi yêu cầu sửa kèm lý do, chỉ trả bản nháp chờ duyệt', async () => {
+    approvalService.requestChange.mockResolvedValue({
+      id: 'r1',
+      status: 'pending',
+    });
+    const result = await controller.requestVehicleChange(
+      { userId: 'u1' },
+      'veh1',
+      {
+        action: 'update',
+        reason: 'Sai biển',
+        plateRaw: '30A12346',
+      },
+    );
+    expect(approvalService.requestChange).toHaveBeenCalledWith('u1', 'veh1', {
+      action: 'update',
+      reason: 'Sai biển',
+      plateRaw: '30A12346',
+    });
+    expect(result.data.status).toBe('pending');
+  });
+
+  it('duyệt hàng loạt chỉ qua quyền admin', async () => {
+    approvalService.bulkReview.mockResolvedValue([
+      { id: 'veh1', success: true },
+    ]);
+    const result = await controller.bulkReviewVehicles(
+      { userId: 'admin' },
+      { ids: ['veh1'], decision: 'approved' },
+    );
+    expect(result.data).toEqual([{ id: 'veh1', success: true }]);
+    expect(
+      Reflect.getMetadata(PERMISSIONS_KEY, controller.bulkReviewVehicles),
+    ).toEqual(['anpr.vehicle.admin_register']);
+  });
+
   // ── UC2 (VPM-001): sửa / status / xóa-mềm ──
   describe('UC2 routes', () => {
     beforeEach(() => {
@@ -101,37 +150,27 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
       service.softDeleteOwned = jest.fn().mockResolvedValue(undefined);
     });
 
-    it('PATCH update → service.updateMetadata(id, @CurrentUser().userId, dto), envelope + mapper', async () => {
-      const r = await controller.update({ userId: 'u-jwt' }, 'veh1', {
-        note: 'x',
-      });
-      expect(service.updateMetadata).toHaveBeenCalledWith('veh1', 'u-jwt', {
-        note: 'x',
-      });
-      expect(r.message).toBe('Vehicle updated successfully');
-      expect(r.data).toMatchObject({ id: 'veh1', plate_number: '30A12345' });
+    it('PATCH cũ bị chặn, bắt buộc gửi yêu cầu', async () => {
+      await expect(
+        controller.update({ userId: 'u-jwt' }, 'veh1', { note: 'x' }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(service.updateMetadata).not.toHaveBeenCalled();
     });
 
-    it('PATCH status → service.setStatus(id, userId, dto.status)', async () => {
-      const r = await controller.updateStatus({ userId: 'u-jwt' }, 'veh1', {
-        status: 'disabled',
-      });
-      expect(service.setStatus).toHaveBeenCalledWith(
-        'veh1',
-        'u-jwt',
-        'disabled',
-      );
-      expect(r.message).toBe('Vehicle status updated successfully');
+    it('PATCH status cũ bị chặn', async () => {
+      await expect(
+        controller.updateStatus({ userId: 'u-jwt' }, 'veh1', {
+          status: 'disabled',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(service.setStatus).not.toHaveBeenCalled();
     });
 
-    it('DELETE → service.softDeleteOwned(id, userId) + trả data:null', async () => {
-      const r = await controller.remove({ userId: 'u-jwt' }, 'veh1');
-      expect(service.softDeleteOwned).toHaveBeenCalledWith('veh1', 'u-jwt');
-      expect(r).toEqual({
-        success: true,
-        message: 'Vehicle deleted successfully',
-        data: null,
-      });
+    it('DELETE cũ bị chặn', async () => {
+      await expect(
+        controller.remove({ userId: 'u-jwt' }, 'veh1'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(service.softDeleteOwned).not.toHaveBeenCalled();
     });
 
     it('cả 3 route UC2 guard = JwtAuthGuard (KHÔNG PermissionsGuard)', () => {
@@ -375,27 +414,17 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
       service.adminSoftDelete = jest.fn().mockResolvedValue(undefined);
     });
 
-    it('adminSoftDelete được gọi với đúng id + response envelope {success, message, data:null}', async () => {
-      const r = await controller.removeAsAdmin('veh1');
-      expect(service.adminSoftDelete).toHaveBeenCalledWith('veh1');
-      expect(r).toEqual({
-        success: true,
-        message: 'Vehicle deleted successfully',
-        data: null,
-      });
+    it('route xóa admin cũ bị chặn để buộc có lý do', async () => {
+      await expect(controller.removeAsAdmin('veh1')).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(service.adminSoftDelete).not.toHaveBeenCalled();
     });
 
-    it('id không tồn tại → service ném NotFoundException — controller không hòa tan exception', async () => {
-      service.adminSoftDelete = jest.fn().mockRejectedValue(
-        new NotFoundException({
-          code: 'VEHICLE_NOT_FOUND_OR_FORBIDDEN',
-          message: 'Không tìm thấy biển số',
-        }),
-      );
+    it('route admin cũ luôn bị chặn', async () => {
       await expect(
         controller.removeAsAdmin('not-exist'),
-      ).rejects.toBeInstanceOf(NotFoundException);
-      expect(service.adminSoftDelete).toHaveBeenCalledWith('not-exist');
+      ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
     it('guard = JwtAuthGuard + PermissionsGuard; permission = [anpr.vehicle.admin_delete]', () => {

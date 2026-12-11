@@ -6,12 +6,6 @@ import {
   RoomBookingEntity,
   RoomBookingStatus,
 } from '../../rooms/entities/room-booking.entity.js';
-import {
-  EquipmentEntity,
-  EquipmentType,
-  AssetStatus,
-  HealthStatus,
-} from '../../equipment/entities/equipment.entity.js';
 import { RoomSuggestionQueryDto } from '../dto/room-suggestion-query.dto.js';
 import { RoomSuggestionItemDto } from '../dto/room-suggestion-item.dto.js';
 import { SystemConfigEntity } from '../../administration/entities/system-config.entity.js';
@@ -46,15 +40,6 @@ export class SchedulingService {
       return DEFAULT_MINUTES * 60_000;
     }
   }
-
-  /**
-   * Lọc theo equipment_type mapping từ boolean query params.
-   */
-  private readonly equipmentTypeMap: Record<string, EquipmentType> = {
-    hasCamera: EquipmentType.CAMERA,
-    hasMicrophone: EquipmentType.MICROPHONE,
-    hasDisplay: EquipmentType.DISPLAY,
-  };
 
   /**
    * Core method: trả về danh sách phòng họp đề xuất.
@@ -136,36 +121,6 @@ export class SchedulingService {
       .setParameter('bufferedEndTime', bufferedEndTime);
 
     // ──────────────────────────────────────────────
-    // Equipment EXISTS filter (FR-013)
-    // Chỉ filter khi boolean = true; bỏ qua khi false/null (AC-017)
-    // ──────────────────────────────────────────────
-    const requestedEquipment: EquipmentType[] = [];
-
-    for (const [param, eqType] of Object.entries(this.equipmentTypeMap)) {
-      const value = (dto as unknown as Record<string, unknown>)[param];
-      if (value === true) {
-        requestedEquipment.push(eqType);
-        query
-          .andWhere((qb) => {
-            const sub = qb
-              .subQuery()
-              .select('1')
-              .from(EquipmentEntity, 'eq')
-              .where('eq.current_room_id = room.id')
-              .andWhere('eq.equipment_type = :eqType')
-              .andWhere('eq.asset_status = :assetStatus')
-              .andWhere('eq.health_status = :healthStatus')
-              .andWhere('eq.deleted_at IS NULL')
-              .getQuery();
-            return 'EXISTS (' + sub + ')';
-          })
-          .setParameter('eqType', eqType)
-          .setParameter('assetStatus', AssetStatus.ASSIGNED)
-          .setParameter('healthStatus', HealthStatus.HEALTHY);
-      }
-    }
-
-    // ──────────────────────────────────────────────
     // Sort: capacity - attendeeCount ASC → room_name ASC → room_code ASC (FR-003, FR-024)
     // ──────────────────────────────────────────────
     query
@@ -182,56 +137,9 @@ export class SchedulingService {
     // Limit 20 rooms (FR-025)
     const limitedRooms = allMatchingRooms.slice(0, 20);
 
-    // ──────────────────────────────────────────────
-    // Build response items with score + matchedFeatures + warnings
-    // ──────────────────────────────────────────────
-    const roomIds = limitedRooms.map((r) => r.id);
-
-    // Get healthy equipment per room (batch query)
-    let equipmentByRoom: Map<string, EquipmentType[]> = new Map();
-    if (roomIds.length > 0) {
-      const eqQuery = this.entityManager
-        .createQueryBuilder(EquipmentEntity, 'eq')
-        .select(['eq.current_room_id', 'eq.equipment_type'])
-        .where('eq.current_room_id IN (:...roomIds)', { roomIds })
-        .andWhere('eq.asset_status = :assetStatus', {
-          assetStatus: AssetStatus.ASSIGNED,
-        })
-        .andWhere('eq.health_status = :healthStatus', {
-          healthStatus: HealthStatus.HEALTHY,
-        })
-        .andWhere('eq.deleted_at IS NULL');
-
-      const equipmentList = await eqQuery.getMany();
-
-      equipmentByRoom = new Map();
-      for (const eq of equipmentList) {
-        const roomId = eq.currentRoomId;
-        if (!roomId) continue;
-        if (!equipmentByRoom.has(roomId)) {
-          equipmentByRoom.set(roomId, []);
-        }
-        const types = equipmentByRoom.get(roomId)!;
-        if (!types.includes(eq.equipmentType)) {
-          types.push(eq.equipmentType);
-        }
-      }
-    }
-
     // Build response
     const data: RoomSuggestionItemDto[] = limitedRooms.map((room) => {
-      const roomEquipment = equipmentByRoom.get(room.id) || [];
       const score = this.calculateScore(room.capacity, attendeeCount);
-
-      // matchedFeatures: intersection of requested equipment + actual healthy equipment
-      const matchedFeatures = requestedEquipment
-        .filter((reqType) => roomEquipment.includes(reqType))
-        .map((t) => t.toString());
-
-      // warnings: requested equipment but not found healthy in this room
-      const warnings = requestedEquipment
-        .filter((reqType) => !roomEquipment.includes(reqType))
-        .map((t) => `Room does not have ${t}`);
 
       return {
         roomId: room.id,
@@ -240,8 +148,6 @@ export class SchedulingService {
         capacity: room.capacity,
         score,
         available: true,
-        matchedFeatures,
-        warnings,
       };
     });
 

@@ -217,7 +217,6 @@ async function verifyClean() {
     ['meeting_requests', `request_code LIKE 'DEMO-REQ-%'`],
     ['iot_device_events', `payload_json->>'demo' = 'true'`],
     ['security_alerts', `payload_json->>'demo' = 'true'`],
-    ['equipments', `equipment_code LIKE 'DEMO-EQ-%'`],
     ['notifications', `notification_code LIKE 'DEMO-NTF-%'`],
     ['audit_logs', `metadata_json->>'demo' = 'true'`],
     ['media_files', `storage_key LIKE '${DEMO_FOLDER}/%'`],

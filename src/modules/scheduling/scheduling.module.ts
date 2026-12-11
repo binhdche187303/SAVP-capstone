@@ -2,7 +2,6 @@
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RoomEntity } from '../rooms/entities/room.entity.js';
 import { RoomBookingEntity } from '../rooms/entities/room-booking.entity.js';
-import { EquipmentEntity } from '../equipment/entities/equipment.entity.js';
 import { MeetingEntity } from '../meetings/entities/meeting.entity.js';
 import { MeetingParticipantEntity } from '../meetings/entities/meeting-participant.entity.js';
 import { UserEntity } from '../accounts/entities/user.entity.js';
@@ -31,7 +30,6 @@ import { TimeSuggestionService } from './services/time-suggestion.service.js';
     TypeOrmModule.forFeature([
       RoomEntity,
       RoomBookingEntity,
-      EquipmentEntity,
       MeetingEntity,
       MeetingParticipantEntity,
       UserEntity,

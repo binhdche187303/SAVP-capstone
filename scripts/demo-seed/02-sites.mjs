@@ -49,25 +49,6 @@ const DEVICES = [
   ['DEMO-SENSOR-A201', 'Cảm biến hiện diện A201', 'occupancy_sensor', 'ROOM-A201', 'RM-A201', 'online', 'healthy', '10.20.6.11'],
 ];
 
-// ---------- Thiết bị cơ sở vật chất ----------
-// [code, name, type, brand, model, assetStatus, health, roomCode, note]
-const EQUIP = [
-  ['EQ-DEMO-001', 'Màn hình họp 65" B303', 'display', 'Samsung', 'QM65B', 'assigned', 'healthy', 'RM-B303'],
-  ['EQ-DEMO-002', 'Micro hội nghị B303', 'microphone', 'Shure', 'MXA310', 'assigned', 'healthy', 'RM-B303'],
-  ['EQ-DEMO-003', 'Camera phòng B303', 'camera', 'Hikvision', 'DS-2CD2143G2', 'assigned', 'healthy', 'RM-B303'],
-  ['EQ-DEMO-004', 'Màn hình Hội trường H1', 'display', 'LG', 'LAEC015', 'assigned', 'healthy', 'RM-H01'],
-  ['EQ-DEMO-005', 'Loa hội trường H1', 'speaker', 'JBL', 'PRX815W', 'assigned', 'warning', 'RM-H01'],
-  ['EQ-DEMO-006', 'Micro không dây H1', 'microphone', 'Shure', 'SLXD24', 'assigned', 'healthy', 'RM-H01'],
-  ['EQ-DEMO-007', 'Camera phòng R101', 'camera', 'Hikvision', 'DS-2CD2347G2', 'assigned', 'healthy', 'ACD-R101'],
-  ['EQ-DEMO-008', 'Máy chiếu R102', 'display', 'Epson', 'EB-X49', 'assigned', 'faulty', 'ACD-R102'],
-  ['EQ-DEMO-009', 'Camera phòng R103', 'camera', 'Hikvision', 'DS-2CD2347G2', 'maintenance', 'warning', 'ACD-R103'],
-  ['EQ-DEMO-010', 'Micro dự phòng', 'microphone', 'Shure', 'MXA310', 'available', 'healthy', null],
-  ['EQ-DEMO-011', 'Màn hình dự phòng 55"', 'display', 'Samsung', 'QM55B', 'available', 'healthy', null],
-  ['EQ-DEMO-012', 'Camera cũ phòng A102', 'camera', 'Dahua', 'IPC-HDW1230T', 'retired', 'unknown', null],
-  ['EQ-DEMO-013', 'Loa di động', 'speaker', 'Bose', 'S1 Pro', 'lost', 'unknown', null],
-  ['EQ-DEMO-014', 'Cảm biến hiện diện A201', 'sensor', 'Milesight', 'VS121', 'assigned', 'healthy', 'RM-A201'],
-];
-
 const EMP_PLATES = {
   cars: { 'vinh.tq': '30K51234', 'ha.ntt': '29A87621', 'thanh.pd': '30G24567', 'anh.ltp': '51H33789',
           'hieu.dv': '29C19045', 'tam.nm': '30F67812', 'nhung.vth': '29B34590', 'loc.cv': '30E90123',
@@ -130,21 +111,6 @@ export async function seedSites(ctx) {
   });
   n.iot_devices = await insert(c, 'iot_devices', devRows);
   out.device = deviceId;
-
-  // --- Equipment ---
-  const eqRows = EQUIP.map(([code, name, type, brand, model, asset_status, health, roomCode], i) => ({
-    id: did('equipments', i + 1), equipment_code: code, equipment_name: name, equipment_type: type,
-    serial_number: `SN${20260000 + i * 37}`, brand, model, purchase_date: '2026-03-15',
-    asset_status, health_status: health, current_room_id: roomCode ? roomId[roomCode] : null,
-    assigned_by: roomCode ? adminId : null, assigned_at: roomCode ? vnTime(-40, 10, 0, now) : null,
-    installed_at: roomCode ? vnTime(-39, 10, 0, now) : null,
-    last_maintenance_at: asset_status === 'maintenance' ? vnTime(-2, 9, 0, now) : vnTime(-30, 9, 0, now),
-    last_issue_reported_at: health === 'faulty' || health === 'warning' ? vnTime(-1, 15, 0, now) : null,
-    last_issue_note: health === 'faulty' ? 'Không lên hình, đã báo bảo trì' : health === 'warning' ? 'Hoạt động chập chờn' : null,
-    specification_json: { seed: 'DEMO-2026-10' },
-    created_at: vnTime(-60, 9, 0, now), updated_at: now,
-  }));
-  n.equipments = await insert(c, 'equipments', eqRows);
 
   // --- Xe đăng ký ---
   const staff = out.staff;

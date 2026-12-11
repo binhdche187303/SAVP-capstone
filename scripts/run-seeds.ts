@@ -56,11 +56,6 @@ import { seedUserUpdateStatusPermission } from '../src/database/seeds/2026071200
 import { seedUserLockPermissions } from '../src/database/seeds/20260712000005-SeedUserLockPermissions';
 import { seedUserManagePermission } from '../src/database/seeds/20260713000001-SeedUserManagePermission';
 import { seedMeetingTimelinePermission } from '../src/database/seeds/20260713000002-SeedMeetingTimelinePermission';
-import { seedEquipmentCreatePermission } from '../src/database/seeds/20260713000003-SeedEquipmentCreatePermission';
-import { seedEquipmentReportFaultPermission } from '../src/database/seeds/20260713000004-SeedEquipmentReportFaultPermission';
-import { seedEquipmentDeletePermission } from '../src/database/seeds/20260713000005-SeedEquipmentDeletePermission';
-import { seedEquipmentReadPermission } from '../src/database/seeds/20260713000006-SeedEquipmentReadPermission';
-import { seedEquipmentAssignPermission } from '../src/database/seeds/20260713000007-SeedEquipmentAssignPermission';
 
 // ── Danh sách seeds theo thứ tự ─────────────────────────────────────────────
 const seeds: Array<{ name: string; fn: (ds: typeof AppDataSource) => Promise<void> }> = [
@@ -113,11 +108,6 @@ const seeds: Array<{ name: string; fn: (ds: typeof AppDataSource) => Promise<voi
   { name: '20260712000005 - SeedUserLockPermissions', fn: seedUserLockPermissions },
   { name: '20260713000001 - SeedUserManagePermission', fn: seedUserManagePermission },
   { name: '20260713000002 - SeedMeetingTimelinePermission', fn: seedMeetingTimelinePermission },
-  { name: '20260713000003 - SeedEquipmentCreatePermission', fn: seedEquipmentCreatePermission },
-  { name: '20260713000004 - SeedEquipmentReportFaultPermission', fn: seedEquipmentReportFaultPermission },
-  { name: '20260713000005 - SeedEquipmentDeletePermission', fn: seedEquipmentDeletePermission },
-  { name: '20260713000006 - SeedEquipmentReadPermission', fn: seedEquipmentReadPermission },
-  { name: '20260713000007 - SeedEquipmentAssignPermission', fn: seedEquipmentAssignPermission },
 ];
 
 // ── Main runner ──────────────────────────────────────────────────────────────

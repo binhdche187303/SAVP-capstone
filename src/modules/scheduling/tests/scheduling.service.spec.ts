@@ -27,17 +27,6 @@ describe('SchedulingService', () => {
     ...overrides,
   });
 
-  const mockEquipment = (overrides: any = {}) => ({
-    id: '00000000-0000-0000-0000-000000000010',
-    equipmentCode: 'CAM-001',
-    equipmentType: 'camera',
-    currentRoomId: '00000000-0000-0000-0000-000000000001',
-    assetStatus: 'assigned',
-    healthStatus: 'healthy',
-    deletedAt: null,
-    ...overrides,
-  });
-
   beforeEach(async () => {
     mockEntityManager = {
       createQueryBuilder: jest.fn(),

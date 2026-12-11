@@ -20,7 +20,7 @@ export const DEMO_TABLES = [
   'device_user_mappings', 'face_profiles',
   'class_enrollments', 'class_sessions', 'class_sections', 'students', 'subjects', 'semesters',
   'notifications', 'background_jobs', 'audit_logs',
-  'equipments', 'iot_devices', 'zones', 'rooms',
+  'iot_devices', 'zones', 'rooms',
   'media_files', 'user_roles', 'system_configs', 'users',
 ];
 

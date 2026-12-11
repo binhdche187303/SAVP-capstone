@@ -8,7 +8,6 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { RoomEntity } from '../../../modules/rooms/entities/room.entity.js';
-import { EquipmentEntity } from '../../../modules/equipment/entities/equipment.entity.js';
 
 export enum IoTDeviceType {
   IP_CAMERA = 'ip_camera',
@@ -60,9 +59,6 @@ export class IoTDeviceEntity {
    */
   @Column({ name: 'zone_id', type: 'uuid', nullable: true })
   zoneId: string | null;
-
-  @Column({ name: 'equipment_id', type: 'uuid', nullable: true })
-  equipmentId: string | null;
 
   @Column({
     name: 'network_identifier',
@@ -127,8 +123,4 @@ export class IoTDeviceEntity {
   @ManyToOne(() => RoomEntity, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'room_id' })
   room: RoomEntity | null;
-
-  @ManyToOne(() => EquipmentEntity, { nullable: true, onDelete: 'SET NULL' })
-  @JoinColumn({ name: 'equipment_id' })
-  equipment: EquipmentEntity | null;
 }

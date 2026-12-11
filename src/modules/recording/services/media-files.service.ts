@@ -30,7 +30,6 @@ const MEETING_READ_ALL_PERMISSION = 'meeting.read.all';
  */
 const SHARED_NON_MEETING_TYPES = new Set([
   'meeting_request',
-  'equipment',
   'room',
   'room_booking',
   'no_show_case',
