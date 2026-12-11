@@ -234,7 +234,9 @@ export class IotDevicesService {
     if (dto.networkIdentifier !== undefined)
       updates.networkIdentifier = dto.networkIdentifier;
 
-    if (Object.keys(updates).length === 0) {
+    const hasTagsUpdate = dto.tags !== undefined;
+
+    if (Object.keys(updates).length === 0 && !hasTagsUpdate) {
       throw new BadRequestException({
         code: 'NO_UPDATABLE_FIELDS',
         message: 'No updatable fields were provided.',
@@ -270,6 +272,16 @@ export class IotDevicesService {
       }
     });
 
+    if (hasTagsUpdate) {
+      const oldTags = Array.isArray(device.metadataJson?.['tags'])
+        ? (device.metadataJson?.['tags'] as string[])
+        : [];
+      const newTags = dto.tags ?? [];
+      if (JSON.stringify(oldTags) !== JSON.stringify(newTags)) {
+        changes['tags'] = { old: oldTags, new: newTags };
+      }
+    }
+
     if (Object.keys(changes).length === 0) {
       // Không có thay đổi thực → 200, không ghi DB, không audit.
       return device;
@@ -282,6 +294,12 @@ export class IotDevicesService {
 
     try {
       Object.assign(device, updates);
+      if (changes['tags']) {
+        device.metadataJson = {
+          ...(device.metadataJson ?? {}),
+          tags: dto.tags ?? [],
+        };
+      }
 
       // [FIX 2026-08-16] IP đổi qua UI Device Management (route PATCH cơ bản này) chỉ
       // cập nhật cột ip_address, KHÔNG đụng metadata_json — trong khi
