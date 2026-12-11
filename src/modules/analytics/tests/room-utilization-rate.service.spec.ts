@@ -1,3 +1,4 @@
+import { RoomType } from '../../rooms/entities/room.entity';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   ForbiddenException,
@@ -29,6 +30,7 @@ describe('RoomUtilizationRateService', () => {
     } as unknown as jest.Mocked<AuthzReadRepository>;
 
     mockRepo = {
+      filterRoomScope: jest.fn(),
       getManagerRoomIds: jest.fn(),
       getRoom: jest.fn(),
       getActiveRoomCount: jest.fn(),
@@ -71,6 +73,24 @@ describe('RoomUtilizationRateService', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('meeting-room filter', () => {
+    it('uses the same filtered scope for totals, comparisons and trends', async () => {
+      mockAuthzRepo.getEffectiveRolesAndPermissions.mockResolvedValue({
+        roles: ['BUSINESS_ADMIN'], permissions: ['analytics.room.read'],
+      });
+      mockDashboardConfigService.getMaxRangeDays.mockResolvedValue(366);
+      mockRepo.filterRoomScope.mockResolvedValue(['meeting-room']);
+      mockConfigService.getOperatingHoursPerDay.mockResolvedValue(8);
+      mockRepo.getPeriodAggregate.mockResolvedValue({ bookedMinutesSum: 60, actualMinutesSum: 30, hasActualData: true, activeRoomCount: 1 });
+      await service.getUtilizationRate({ userId: mockUserId }, { preset: 'custom', from: '2026-06-01', to: '2026-06-02', roomType: RoomType.MEETING_ROOM, siteName: 'Tòa A' });
+      expect(mockRepo.filterRoomScope).toHaveBeenCalledWith(null, RoomType.MEETING_ROOM, 'Tòa A');
+      for (const method of [mockRepo.getPeriodAggregate, mockRepo.getNoShowAggregate]) {
+        expect(method.mock.calls.length).toBeGreaterThan(1);
+        for (const args of method.mock.calls) expect(args[0]).toEqual(['meeting-room']);
+      }
+    });
   });
 
   describe('resolveCurrentPeriod', () => {

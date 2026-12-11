@@ -62,6 +62,14 @@ export class RoomUsageDashboardService {
     // 3. Resolve room scope
     const scope = await this.resolveScope(currentUser.userId, from, to);
 
+    if (query.roomType) {
+      scope.scopeRoomIds = await this.repo.filterRoomScope(
+        scope.scopeRoomIds,
+        query.roomType,
+        query.siteName,
+      );
+    }
+
     // Audit log helper
     const logAction = async (roomCount: number) => {
       try {
@@ -75,6 +83,7 @@ export class RoomUsageDashboardService {
             from,
             to,
             roomId: query.roomId,
+            roomType: query.roomType,
             siteName: query.siteName,
             resolvedScopeRoomIds: scope.scopeRoomIds,
             roomCount,

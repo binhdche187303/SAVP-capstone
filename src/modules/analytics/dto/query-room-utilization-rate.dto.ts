@@ -1,7 +1,27 @@
-import { IsOptional, IsEnum, IsDateString, IsUUID } from 'class-validator';
+import type { FilterSelection } from '../../../common/utils/filter-selection';
+import { RoomType } from '../../rooms/entities/room.entity';
+import {
+  IsOptional,
+  IsEnum,
+  IsDateString,
+  IsUUID,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class QueryRoomUtilizationRateDto {
+  @IsOptional()
+  @IsEnum(RoomType)
+  @ApiPropertyOptional({ description: 'Filter by room type', enum: RoomType })
+  roomType?: RoomType;
+
+  @IsOptional()
+  @IsString({ each: true })
+  @MaxLength(150, { each: true })
+  @ApiPropertyOptional({ description: 'Filter by site name' })
+  siteName?: FilterSelection<string>;
+
   @IsOptional()
   @IsEnum(['day', 'week', 'month', 'quarter', 'custom'], {
     message: 'preset must be one of: day, week, month, quarter, custom',

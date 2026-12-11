@@ -1,3 +1,4 @@
+import { RoomType } from '../../rooms/entities/room.entity';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   ForbiddenException,
@@ -30,6 +31,7 @@ describe('RoomUsageDashboardService', () => {
     } as unknown as jest.Mocked<AuthzReadRepository>;
 
     mockRepo = {
+      filterRoomScope: jest.fn(),
       getManagerRoomIds: jest.fn(),
       getRoom: jest.fn(),
       getBookedAggregate: jest.fn(),
@@ -71,6 +73,27 @@ describe('RoomUsageDashboardService', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('meeting-room filter', () => {
+    it('uses the same filtered scope for totals, comparisons and trends', async () => {
+      mockAuthzRepo.getEffectiveRolesAndPermissions.mockResolvedValue({
+        roles: ['BUSINESS_ADMIN'], permissions: ['analytics.room.read'],
+      });
+      mockDashboardConfigService.getMaxRangeDays.mockResolvedValue(366);
+      mockRepo.filterRoomScope.mockResolvedValue(['meeting-room']);
+      mockConfigService.getOperatingHoursPerDay.mockResolvedValue(8);
+      mockRepo.getBookedAggregate.mockResolvedValue(new Map());
+      mockRepo.getActualAggregate.mockResolvedValue(new Map());
+      mockRepo.listRoomsForComparison.mockResolvedValue([{ id: 'meeting-room', roomName: 'Meeting room' }]);
+      mockRepo.getRoomTrend.mockResolvedValue([]);
+      await service.getComparisonDashboard({ userId: mockUserId }, { preset: 'custom', from: '2026-06-01', to: '2026-06-02', roomType: RoomType.MEETING_ROOM, siteName: 'Tòa A' });
+      expect(mockRepo.filterRoomScope).toHaveBeenCalledWith(null, RoomType.MEETING_ROOM, 'Tòa A');
+      for (const method of [mockRepo.getBookedAggregate, mockRepo.getActualAggregate, mockRepo.listRoomsForComparison]) {
+        expect(method).toHaveBeenCalledWith(expect.objectContaining({ scopeRoomIds: ['meeting-room'] }));
+      }
+      expect(mockRepo.getRoomTrend).toHaveBeenCalledWith('2026-06-01', '2026-06-02', ['meeting-room']);
+    });
   });
 
   describe('resolveDateRange', () => {

@@ -1,3 +1,4 @@
+import { RoomType } from '../../rooms/entities/room.entity';
 import type { FilterSelection } from '../../../common/utils/filter-selection.js';
 import {
   IsOptional,
@@ -10,6 +11,11 @@ import {
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class QueryRoomUsageDashboardDto {
+  @IsOptional()
+  @IsEnum(RoomType)
+  @ApiPropertyOptional({ description: 'Filter by room type', enum: RoomType })
+  roomType?: RoomType;
+
   @IsOptional()
   @IsEnum(['day', 'week', 'month', 'custom'], {
     message: 'preset must be one of: day, week, month, custom',
