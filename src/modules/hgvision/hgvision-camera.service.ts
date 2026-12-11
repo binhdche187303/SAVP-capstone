@@ -60,6 +60,11 @@ export interface CameraOverviewItem {
   /** Khu vực SAVP của camera (gán ở thiết bị hoặc qua ánh xạ camera → kênh → khu vực); null nếu chưa gán. */
   zoneId: string | null;
   zoneName: string | null;
+  /** Phòng gán cho camera (nếu kiêm giám sát phòng họp/phòng học); null nếu chỉ theo dõi khu vực. */
+  roomId: string | null;
+  roomName: string | null;
+  /** Nhãn vai trò/phạm vi quan sát (vd: "Phòng họp 103", "Hành lang", "Cổng"). */
+  tags: string[];
   status: 'online' | 'offline';
   usingAi: boolean;
   usingFace: boolean;
@@ -161,21 +166,69 @@ export class HgvisionCameraService {
       if (typeof zoneId === 'string' && zoneId)
         byName.set(normName(name), zoneId);
     }
-    const devices: { camera_name: string; zone_id: string }[] = await q.query(
-      `SELECT metadata_json->>'camera_name' AS camera_name, zone_id::text AS zone_id
-         FROM iot_devices
-        WHERE zone_id IS NOT NULL AND metadata_json->>'source' = 'hgvision'
-          AND COALESCE(metadata_json->>'camera_name', '') <> ''`,
+    const devices: {
+      camera_name: string;
+      zone_id: string | null;
+      room_id: string | null;
+      room_name: string | null;
+      tags: unknown;
+    }[] = await q.query(
+      `SELECT COALESCE(NULLIF(d.metadata_json->>'camera_name', ''), d.device_code) AS camera_name,
+              d.zone_id::text AS zone_id,
+              d.room_id::text AS room_id,
+              r.room_name AS room_name,
+              d.metadata_json->'tags' AS tags
+         FROM iot_devices d
+         LEFT JOIN rooms r ON r.id = d.room_id AND r.deleted_at IS NULL
+        WHERE d.device_type IN ('ip_camera', 'door_camera', 'room_camera', 'anpr_camera', 'face_camera')`,
     );
-    for (const d of devices) byName.set(normName(d.camera_name), d.zone_id);
-    if (byName.size === 0) return out;
-    const zones: { id: string; zone_name: string }[] = await q.query(
-      `SELECT id::text AS id, zone_name FROM zones WHERE deleted_at IS NULL AND id::text = ANY($1)`,
-      [[...new Set(byName.values())]],
-    );
-    const zoneName = new Map(zones.map((z) => [z.id, z.zone_name]));
-    for (const [name, id] of byName) {
-      if (zoneName.has(id)) out.set(name, { id, name: zoneName.get(id)! });
+    const metaByName = new Map<
+      string,
+      { roomId: string | null; roomName: string | null; tags: string[] }
+    >();
+    for (const d of devices) {
+      const key = normName(d.camera_name);
+      if (!key) continue;
+      if (d.zone_id) byName.set(key, d.zone_id);
+      const tags = Array.isArray(d.tags)
+        ? d.tags.map((t) => String(t).trim()).filter(Boolean)
+        : [];
+      metaByName.set(key, {
+        roomId: d.room_id ?? null,
+        roomName: d.room_name ?? null,
+        tags,
+      });
+    }
+    const zoneName = new Map<string, string>();
+    if (byName.size > 0) {
+      const zones: { id: string; zone_name: string }[] = await q.query(
+        `SELECT id::text AS id, zone_name FROM zones WHERE deleted_at IS NULL AND id::text = ANY($1)`,
+        [[...new Set(byName.values())]],
+      );
+      for (const z of zones) zoneName.set(z.id, z.zone_name);
+    }
+    const allKeys = new Set([...byName.keys(), ...metaByName.keys()]);
+    for (const key of allKeys) {
+      const zId = byName.get(key);
+      const zName = zId ? zoneName.get(zId) : undefined;
+      const meta = metaByName.get(key);
+      if (zId && zName) {
+        out.set(key, {
+          id: zId,
+          name: zName,
+          roomId: meta?.roomId ?? null,
+          roomName: meta?.roomName ?? null,
+          tags: meta?.tags ?? [],
+        });
+      } else if (meta && (meta.roomId || meta.tags.length > 0)) {
+        out.set(key, {
+          id: null,
+          name: null,
+          roomId: meta.roomId,
+          roomName: meta.roomName,
+          tags: meta.tags,
+        });
+      }
     }
     return out;
   }
@@ -660,8 +713,11 @@ export class HgvisionCameraService {
 }
 
 export interface CameraZone {
-  id: string;
-  name: string;
+  id: string | null;
+  name: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  tags?: string[];
 }
 
 /** So khớp tên camera không phân biệt hoa thường/khoảng trắng thừa. */
@@ -683,6 +739,9 @@ function toOverview(
     group: c.camera_group || null,
     zoneId: zone?.id ?? null,
     zoneName: zone?.name ?? null,
+    roomId: zone?.roomId ?? null,
+    roomName: zone?.roomName ?? null,
+    tags: zone?.tags ?? [],
     status: online ? 'online' : 'offline',
     usingAi: !!c.using_ai,
     usingFace: !!c.using_face_recognition,

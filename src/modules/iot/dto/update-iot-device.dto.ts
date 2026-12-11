@@ -6,6 +6,8 @@ import {
   IsIP,
   IsMACAddress,
   ValidateIf,
+  IsArray,
+  ArrayMaxSize,
 } from 'class-validator';
 import { Expose, Transform } from 'class-transformer';
 import { normalizeMacAddress } from '../../../common/utils/mac.util.js';
@@ -56,4 +58,21 @@ export class UpdateIotDeviceDto {
   @IsString()
   @MaxLength(150)
   networkIdentifier?: string | null;
+
+  @Expose({ name: 'tags' })
+  @IsOptional()
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? [
+          ...new Set(
+            value.map((v: unknown) => String(v ?? '').trim()).filter(Boolean),
+          ),
+        ]
+      : value,
+  )
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  tags?: string[];
 }
