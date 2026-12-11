@@ -40,6 +40,10 @@ export interface UelNhanSu {
   ten_phong_ban: S;
   loai: S;
   khong_con_cong_tac: boolean | null;
+  /** "Trưởng phòng", "Chuyên viên"… — UEL bổ sung sau tài liệu gốc. */
+  chuc_vu?: S;
+  /** "Viên chức Quản lý", "Giảng viên"… */
+  loai_nhan_su?: S;
 }
 
 export interface UelLopSv {

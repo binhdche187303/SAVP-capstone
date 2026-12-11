@@ -29,7 +29,9 @@ export class AttendancePenaltyReportService {
   ) {}
 
   /** Phạm vi xem bảng tổng hợp của người dùng (null = chỉ xem của mình). */
-  async resolveScope(userId: string): Promise<{ scope: PenaltyScope | null; departmentId: string | null }> {
+  async resolveScope(
+    userId: string,
+  ): Promise<{ scope: PenaltyScope | null; departmentId: string | null; departmentIds: string[] }> {
     const { roles } = await this.authzRead.getEffectiveRolesAndPermissions(userId);
     const [me] = await this.dataSource.query(
       `SELECT department_id, leadership_title FROM users WHERE id = $1`,
@@ -44,24 +46,45 @@ export class AttendancePenaltyReportService {
       roles.includes(BUSINESS_ADMIN) ||
       !!me?.leadership_title ||
       (!!cfg?.config_value && cfg.config_value === me?.department_id);
-    if (isSchool) return { scope: 'school', departmentId: me?.department_id ?? null };
-    if (roles.includes(MANAGER) && me?.department_id) {
-      return { scope: 'unit', departmentId: me.department_id };
+    const ownDept: string | null = me?.department_id ?? null;
+    if (isSchool) return { scope: 'school', departmentId: ownDept, departmentIds: [] };
+    if (roles.includes(MANAGER)) {
+      // Cùng phạm vi với các báo cáo khác: đơn vị mình là trưởng (manager_user_id, đồng bộ theo chuc_vu UEL)
+      // + đơn vị con. Chưa được gán trưởng đơn vị nào ⇒ đơn vị mình thuộc về (như trước).
+      const managed: Array<{ id: string }> = await this.dataSource.query(
+        `SELECT id FROM departments WHERE manager_user_id = $1 AND deleted_at IS NULL ORDER BY department_name`,
+        [userId],
+      );
+      const departmentIds = managed.length ? managed.map((d) => d.id) : ownDept ? [ownDept] : [];
+      if (departmentIds.length) return { scope: 'unit', departmentId: departmentIds[0], departmentIds };
     }
-    return { scope: null, departmentId: me?.department_id ?? null };
+    return { scope: null, departmentId: ownDept, departmentIds: [] };
+  }
+
+  /** Bộ lọc đơn vị theo phạm vi: unit ⇒ đơn vị quản lý (SQL mở rộng cây con); school ⇒ theo tham số. */
+  private deptFilterOf(
+    scope: PenaltyScope,
+    unitDepts: string[],
+    requested?: FilterSelection<string>,
+  ): string[] | null {
+    if (scope === 'unit') return unitDepts;
+    return requested ? filterValues(requested) : null;
   }
 
   /** Mức 1 — cá nhân: tổng + danh sách từng cuộc họp. */
   async getUserDetail(actorId: string, targetUserId: string, fromRaw?: string, toRaw?: string) {
     const range = this.parseRange(fromRaw, toRaw);
     if (targetUserId !== actorId) {
-      const { scope, departmentId } = await this.resolveScope(actorId);
-      const [target] = await this.dataSource.query(
-        `SELECT department_id FROM users WHERE id = $1`,
-        [targetUserId],
-      );
-      const allowed =
-        scope === 'school' || (scope === 'unit' && !!target && target.department_id === departmentId);
+      const { scope, departmentIds } = await this.resolveScope(actorId);
+      // Trưởng đơn vị xem được người thuộc đơn vị mình hoặc đơn vị con (khớp bảng tổng hợp).
+      const [target] =
+        scope === 'unit'
+          ? await this.dataSource.query(
+              `SELECT 1 FROM users WHERE id = $1 AND department_id IN (${departmentSubtreeOfParam('$2')})`,
+              [targetUserId, departmentIds],
+            )
+          : [];
+      const allowed = scope === 'school' || (scope === 'unit' && !!target);
       if (!allowed) {
         throw new ForbiddenException({
           message: 'Bạn không có quyền xem điểm chuyên cần của người này',
@@ -98,7 +121,7 @@ export class AttendancePenaltyReportService {
     actorId: string,
     q: { from?: string; to?: string; departmentId?: FilterSelection<string>; search?: string },
   ) {
-    const { scope, departmentId: ownDept } = await this.resolveScope(actorId);
+    const { scope, departmentIds: unitDepts } = await this.resolveScope(actorId);
     if (!scope) {
       throw new ForbiddenException({
         message: 'Chỉ trưởng đơn vị, P.HC, BGH hoặc quản trị được xem bảng tổng hợp',
@@ -106,7 +129,7 @@ export class AttendancePenaltyReportService {
       });
     }
     const range = this.parseRange(q.from, q.to);
-    const deptFilter = scope === 'unit' ? (ownDept ? [ownDept] : []) : q.departmentId ? filterValues(q.departmentId) : null;
+    const deptFilter = this.deptFilterOf(scope, unitDepts, q.departmentId);
     const search = q.search?.trim() ? `%${q.search.trim().toLowerCase()}%` : null;
 
     const rows = await this.dataSource.query(
@@ -132,16 +155,7 @@ export class AttendancePenaltyReportService {
         ORDER BY "totalPoints" ASC, u.full_name`,
       [range.from, range.to, deptFilter, search],
     );
-    const departments =
-      scope === 'school'
-        ? await this.dataSource.query(
-            `SELECT id, department_name AS "departmentName" FROM departments
-              WHERE deleted_at IS NULL ORDER BY department_name`,
-          )
-        : await this.dataSource.query(
-            `SELECT id, department_name AS "departmentName" FROM departments WHERE id = $1`,
-            [ownDept],
-          );
+    const departments = await this.listDepartments(scope, unitDepts);
     return {
       scope,
       from: range.from.toISOString(),
@@ -168,7 +182,7 @@ export class AttendancePenaltyReportService {
     actorId: string,
     q: { from?: string; to?: string; departmentId?: FilterSelection<string>; search?: string },
   ) {
-    const { scope, departmentId: ownDept } = await this.resolveScope(actorId);
+    const { scope, departmentIds: unitDepts } = await this.resolveScope(actorId);
     if (!scope) {
       throw new ForbiddenException({
         message: 'Chỉ trưởng đơn vị, P.HC, BGH hoặc quản trị được xem báo cáo theo cuộc họp',
@@ -176,7 +190,7 @@ export class AttendancePenaltyReportService {
       });
     }
     const range = this.parseRange(q.from, q.to);
-    const deptFilter = scope === 'unit' ? (ownDept ? [ownDept] : []) : q.departmentId ? filterValues(q.departmentId) : null;
+    const deptFilter = this.deptFilterOf(scope, unitDepts, q.departmentId);
     const search = q.search?.trim() ? `%${q.search.trim().toLowerCase()}%` : null;
 
     const rows = await this.dataSource.query(
@@ -202,7 +216,7 @@ export class AttendancePenaltyReportService {
         ORDER BY r.start_time DESC`,
       [range.from, range.to, deptFilter, search],
     );
-    const departments = await this.listDepartments(scope, ownDept);
+    const departments = await this.listDepartments(scope, unitDepts);
     const sum = (k: string) => rows.reduce((s: number, r: any) => s + Number(r[k]), 0);
     return {
       scope,
@@ -225,14 +239,14 @@ export class AttendancePenaltyReportService {
 
   /** Chi tiết 1 cuộc họp: danh sách thành viên + tình trạng + điểm (cùng phạm vi đơn vị như trên). */
   async getMeetingDetail(actorId: string, meetingId: string, departmentId?: FilterSelection<string>) {
-    const { scope, departmentId: ownDept } = await this.resolveScope(actorId);
+    const { scope, departmentIds: unitDepts } = await this.resolveScope(actorId);
     if (!scope) {
       throw new ForbiddenException({
         message: 'Chỉ trưởng đơn vị, P.HC, BGH hoặc quản trị được xem báo cáo theo cuộc họp',
         error: 'PERMISSION_DENIED',
       });
     }
-    const deptFilter = scope === 'unit' ? (ownDept ? [ownDept] : []) : departmentId ? filterValues(departmentId) : null;
+    const deptFilter = this.deptFilterOf(scope, unitDepts, departmentId);
     const [meeting] = await this.dataSource.query(
       `SELECT m.id, m.meeting_code AS "meetingCode", m.title, m.start_time AS "startTime", m.end_time AS "endTime",
               rm.room_name AS "roomName", h.full_name AS "hostName", s.full_name AS "secretaryName"
@@ -271,15 +285,16 @@ export class AttendancePenaltyReportService {
     return { meeting, summary: this.summarize(list), items: list };
   }
 
-  private async listDepartments(scope: PenaltyScope, ownDept: string | null) {
+  private async listDepartments(scope: PenaltyScope, unitDepts: string[]) {
     return scope === 'school'
       ? this.dataSource.query(
           `SELECT id, department_name AS "departmentName" FROM departments
             WHERE deleted_at IS NULL ORDER BY department_name`,
         )
       : this.dataSource.query(
-          `SELECT id, department_name AS "departmentName" FROM departments WHERE id = $1`,
-          [ownDept],
+          `SELECT id, department_name AS "departmentName" FROM departments
+            WHERE id = ANY($1::uuid[]) ORDER BY department_name`,
+          [unitDepts],
         );
   }
 

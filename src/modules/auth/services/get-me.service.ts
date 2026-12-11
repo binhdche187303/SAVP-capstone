@@ -13,6 +13,8 @@ export interface GetMeResponseDto {
   departmentName: string | null;
   isUnitClerk: boolean;
   leadershipTitle: string | null;
+  /** Chức vụ (chuc_vu UEL, vd "Trưởng phòng") — chỉ hiển thị; quyền theo roles. */
+  positionTitle: string | null;
   roles: Array<{ id: string; roleCode: string; roleName: string }>;
   permissions: string[];
 }
@@ -30,7 +32,7 @@ export class GetMeService {
       SELECT
         u.id, u.email, u.full_name, u.avatar_url, u.account_status,
         u.must_change_password, u.department_id, u.is_unit_clerk, u.leadership_title,
-        d.department_name,
+        u.position_title, d.department_name,
         r.id AS role_id, r.role_code, r.role_name
       FROM users u
       LEFT JOIN departments d ON d.id = u.department_id AND d.deleted_at IS NULL
@@ -72,6 +74,7 @@ export class GetMeService {
       departmentName: (first.department_name as string) ?? null,
       isUnitClerk: !!first.is_unit_clerk,
       leadershipTitle: (first.leadership_title as string) ?? null,
+      positionTitle: (first.position_title as string) ?? null,
       roles,
       permissions,
     };

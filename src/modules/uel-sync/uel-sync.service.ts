@@ -34,6 +34,7 @@ import {
   sessionTimesFromStart,
   sessionTimesOf,
   staffRoleOf,
+  isUnitHeadTitle,
   isCohortInScope,
   toIsoDate,
   toUelDate,
@@ -715,6 +716,8 @@ export class UelSyncService implements OnModuleInit {
   private async syncStaff({ runStart, r }: StepCtx): Promise<void> {
     const rows = await this.client.all<UelNhanSu>(UEL_API.DS_NHANSU);
     r.fetched = rows.length;
+    // ma_phong_ban → các cán bộ có chuc_vu trưởng đơn vị (đang công tác).
+    const headsByDept = new Map<string, Set<string>>();
 
     for (const row of rows) {
       const code = clean(row.ma_nhan_su);
@@ -723,14 +726,20 @@ export class UelSyncService implements OnModuleInit {
         continue;
       }
       await this.tryRow(r, `cán bộ ${code}`, async () => {
+        const resigned = row.khong_con_cong_tac === true;
+        const deptCode = clean(row.ma_phong_ban);
         const { id: userId, aliasOf } = await this.upsertUser({
           code,
           fullName: fullNameOf(row.ho, row.ten, code),
           email: row.email,
-          departmentCode: clean(row.ma_phong_ban),
-          resigned: row.khong_con_cong_tac === true,
+          departmentCode: deptCode,
+          positionTitle: clean(row.chuc_vu),
+          resigned,
         });
         if (aliasOf) await this.saveAlias('staff', code, userId, aliasOf);
+        if (!resigned && deptCode && isUnitHeadTitle(row.chuc_vu)) {
+          headsByDept.set(deptCode, (headsByDept.get(deptCode) ?? new Set()).add(userId));
+        }
         const role = staffRoleOf(row.loai);
         await this.ensureRole(userId, role);
         if (role === 'EMPLOYEE') {
@@ -747,7 +756,20 @@ export class UelSyncService implements OnModuleInit {
     }
 
     // ma_quan_ly KHÔNG phải người quản lý (dữ liệu thật: luôn = ma_nhan_su) ⇒ không suy ra
-    // quản lý trực tiếp. Trưởng đơn vị gán tay ở màn Phòng ban; ở đây chỉ đồng bộ role MANAGER.
+    // quản lý trực tiếp. Trưởng đơn vị lấy theo chuc_vu ("Trưởng phòng"…): đơn vị có đúng 1 trưởng
+    // ⇒ gán manager_user_id; không có / nhiều hơn 1 ⇒ giữ trưởng đơn vị gán tay ở màn Phòng ban.
+    for (const [deptCode, heads] of headsByDept) {
+      if (heads.size !== 1) {
+        this.warn(r, `đơn vị ${deptCode}: ${heads.size} cán bộ có chức vụ trưởng đơn vị — giữ trưởng đơn vị hiện tại`);
+        continue;
+      }
+      await this.db.query(
+        `UPDATE departments SET manager_user_id = $2, updated_at = now()
+          WHERE department_code = $1 AND deleted_at IS NULL
+            AND manager_user_id IS DISTINCT FROM $2`,
+        [deptCode, [...heads][0]],
+      );
+    }
     await this.syncManagerRoles();
 
     // Cán bộ uel_api không còn trong danh sách (và không phải SV) → nghỉ.
@@ -1212,8 +1234,11 @@ export class UelSyncService implements OnModuleInit {
     email: string | null;
     departmentCode?: string | null;
     departmentId?: string | null;
+    /** chuc_vu UEL; null/không truyền ⇒ giữ chức danh hiện có. */
+    positionTitle?: string | null;
     resigned: boolean;
   }): Promise<{ id: string; aliasOf?: string }> {
+    const positionTitle = u.positionTitle?.slice(0, 150) ?? null;
     const email = emailOf(u.email, u.code);
     const deptId =
       u.departmentId ??
@@ -1246,9 +1271,10 @@ export class UelSyncService implements OnModuleInit {
                                       WHEN NOT $5 AND employment_status = 'resigned'
                                            AND account_status = 'inactive' THEN 'active'
                                       ELSE account_status END,
+                position_title = COALESCE($6, position_title),
                 source = 'uel_api', last_synced_at = now(), updated_at = now()
           WHERE id = $1`,
-        [existing[0].id, u.fullName, email, deptId, u.resigned],
+        [existing[0].id, u.fullName, email, deptId, u.resigned, positionTitle],
       );
       return { id: existing[0].id };
     }
@@ -1285,8 +1311,8 @@ export class UelSyncService implements OnModuleInit {
 
     const inserted = await this.db.query<IdRow[]>(
       `INSERT INTO users (employee_code, username, email, password_hash, full_name, department_id,
-                          employment_status, account_status, source, last_synced_at)
-       VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, 'uel_api', now())
+                          employment_status, account_status, position_title, source, last_synced_at)
+       VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, 'uel_api', now())
        RETURNING id`,
       [
         u.code,
@@ -1296,6 +1322,7 @@ export class UelSyncService implements OnModuleInit {
         deptId,
         u.resigned ? 'resigned' : 'active',
         u.resigned ? 'inactive' : 'active',
+        positionTitle,
       ],
     );
     return { id: inserted[0].id };

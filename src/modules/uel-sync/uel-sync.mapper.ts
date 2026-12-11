@@ -47,6 +47,21 @@ export function staffRoleOf(loai: string | null): 'TEACHER' | 'EMPLOYEE' {
     : 'EMPLOYEE';
 }
 
+/**
+ * `chuc_vu` (ds_nhansu) là trưởng đơn vị ⇒ người này quản lý đơn vị `ma_phong_ban` của mình
+ * (departments.manager_user_id → role MANAGER, xem báo cáo cả đơn vị + đơn vị con). Cấp phó không tính.
+ */
+export function isUnitHeadTitle(chucVu: string | null | undefined): boolean {
+  const t = (clean(chucVu) ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (!t || /^pho\b/.test(t)) return false;
+  return /^(truong (phong|khoa|ban|bo mon|bo phan|tram|trung tam)|giam doc|vien truong|chanh van phong)\b/.test(t);
+}
+
 /** Số học kỳ từ hoc_ky UEL: "HK01" / "hk1" / "1" → 1. Không nhận dạng được → null. */
 function semesterNoOf(hocKy: string): number | null {
   const m = /^(?:hk)?\s*0*(\d{1,2})$/i.exec(hocKy.trim());

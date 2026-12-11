@@ -13,6 +13,7 @@ import {
   sessionTimesFromStart,
   sessionTimesOf,
   staffRoleOf,
+  isUnitHeadTitle,
   toIsoDate,
   toUelDate,
 } from './uel-sync.mapper';
@@ -35,6 +36,19 @@ describe('uel-sync.mapper', () => {
     expect(staffRoleOf('GV')).toBe('TEACHER');
     expect(staffRoleOf('Chuyên viên')).toBe('EMPLOYEE');
     expect(staffRoleOf(null)).toBe('EMPLOYEE');
+  });
+
+  it('isUnitHeadTitle: trưởng đơn vị (không tính cấp phó)', () => {
+    expect(isUnitHeadTitle('Trưởng phòng')).toBe(true);
+    expect(isUnitHeadTitle(' TRUONG KHOA ')).toBe(true);
+    expect(isUnitHeadTitle('Trưởng bộ môn')).toBe(true);
+    expect(isUnitHeadTitle('Giám đốc Trung tâm')).toBe(true);
+    expect(isUnitHeadTitle('Viện trưởng')).toBe(true);
+    expect(isUnitHeadTitle('Chánh Văn phòng')).toBe(true);
+    expect(isUnitHeadTitle('Phó Trưởng phòng')).toBe(false);
+    expect(isUnitHeadTitle('Phó Giám đốc')).toBe(false);
+    expect(isUnitHeadTitle('Chuyên viên')).toBe(false);
+    expect(isUnitHeadTitle(null)).toBe(false);
   });
 
   it('staffRoleOf theo dữ liệu thật: TG → TEACHER; CH theo đơn vị', () => {
