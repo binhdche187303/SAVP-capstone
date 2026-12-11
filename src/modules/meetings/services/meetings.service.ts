@@ -4402,7 +4402,8 @@ export class MeetingsService {
       isParticipant = !!participant;
     }
 
-    if (!isOrganizer && !isHost && !isParticipant) {
+    if (!isOrganizer && !isHost && !isParticipant
+        && !(await this.checkUserPermission(userId, 'meeting.read.all'))) {
       throw new ForbiddenException({
         success: false,
         message: 'Bạn không có quyền xem cuộc họp này',
@@ -4613,6 +4614,8 @@ export class MeetingsService {
     const qb = this.dataSource
       .getRepository(MeetingEntity)
       .createQueryBuilder('m')
+      // Giữ tên phòng đã xóa mềm trong lịch sử; cuộc họp đã xóa vẫn bị loại bằng m.deleted_at bên dưới.
+      .withDeleted()
       .select(['m.id', 'm.title', 'm.startTime', 'm.endTime', 'm.status', 'm.calendarType'])
       .addSelect('r.id', 'room_id')
       .addSelect('r.room_name', 'room_name')
@@ -4625,7 +4628,7 @@ export class MeetingsService {
       .leftJoin(
         'meeting_participants',
         'mp',
-        'mp.meeting_id = m.id AND mp.user_id = :userId',
+        "mp.meeting_id = m.id AND mp.user_id = :userId AND mp.invitation_status <> 'declined'",
         { userId },
       )
       .leftJoin('rooms', 'r', 'r.id = m.room_id')
@@ -4667,6 +4670,10 @@ export class MeetingsService {
     }
     if (calendarType && calendarType.length > 0) {
       qb.andWhere('m.calendar_type IN (:...calendarType)', { calendarType });
+    }
+
+    if (query.roomId) {
+      qb.andWhere('m.room_id = :roomId', { roomId: query.roomId });
     }
 
     const normalizedQ = this.normalizeSearchQuery(q);
@@ -4735,8 +4742,23 @@ export class MeetingsService {
       });
     });
 
+    const rooms = query.includeRooms ? await this.dataSource.query(
+      `SELECT DISTINCT r.id, r.room_name AS "roomName"
+         FROM meetings m
+         JOIN rooms r ON r.id = m.room_id
+        WHERE m.deleted_at IS NULL
+          AND (m.organizer_id = $1 OR m.host_id = $1 OR EXISTS (
+            SELECT 1 FROM meeting_participants mp
+             WHERE mp.meeting_id = m.id AND mp.user_id = $1 AND mp.invitation_status <> 'declined'))
+          AND (m.status IN ('completed', 'cancelled')
+            OR (m.status IN ('scheduled', 'in_progress') AND m.end_time < NOW()))
+        ORDER BY r.room_name`,
+      [userId],
+    ) : undefined;
+
     return new MeetingHistoryResponseDto({
       items,
+      rooms,
       total,
       page,
       limit,
@@ -4816,20 +4838,8 @@ export class MeetingsService {
     permissionCode: string,
   ): Promise<boolean> {
     try {
-      const result = await this.dataSource
-        .getRepository(UserEntity)
-        .createQueryBuilder('u')
-        .innerJoin(UserRoleEntity, 'ur', 'ur.userId = u.id')
-        .innerJoin('roles', 'r', 'r.id = ur.roleId')
-        .innerJoin('role_permissions', 'rp', 'rp.role_id = r.id')
-        .innerJoin('permissions', 'p', 'p.id = rp.permission_id')
-        .where('u.id = :userId', { userId })
-        .andWhere('p.permissionCode = :permCode', { permissionCode })
-        .andWhere('ur.isActive = :isActive', { isActive: true })
-        .andWhere('(ur.expiredAt IS NULL OR ur.expiredAt > NOW())')
-        .getOne();
-
-      return !!result;
+      const { permissions } = await this.authzRepo.getEffectiveRolesAndPermissions(userId);
+      return permissions.includes(permissionCode);
     } catch {
       return false;
     }

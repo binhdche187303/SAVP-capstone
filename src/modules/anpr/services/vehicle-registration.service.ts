@@ -115,6 +115,7 @@ export class VehicleRegistrationService {
     ownerType: 'personal' | 'school' = 'personal',
     status: 'active' | 'pending' = 'active',
     targetRepo: Repository<VehicleRegistrationEntity> = this.repo,
+    deferSync = false,
   ): Promise<VehicleRegistrationEntity> {
     if (ownerType === 'personal' && !userId) {
       throw new BadRequestException('Vui lòng chọn chủ xe cá nhân.');
@@ -149,12 +150,12 @@ export class VehicleRegistrationService {
       }
       throw e;
     }
-    return this.afterChange(saved);
+    return deferSync ? saved : this.afterChange(saved);
   }
 
   /** Giảng viên, sinh viên, nhân viên tự đăng ký: khóa dòng user để giới hạn 3 xe kể cả khi gửi đồng thời. */
   async registerSelf(userId: string, dto: CreateVehicleRegistrationDto) {
-    return this.repo.manager.transaction(async (manager) => {
+    const saved = await this.repo.manager.transaction(async (manager) => {
       await manager.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [
         userId,
       ]);
@@ -182,10 +183,12 @@ export class VehicleRegistrationService {
         userId,
         dto,
         'personal',
-        'pending',
+        'active',
         manager.getRepository(VehicleRegistrationEntity),
+        true, // Chỉ đồng bộ sau khi transaction đã commit.
       );
     });
+    return this.afterChange(saved);
   }
 
   /**

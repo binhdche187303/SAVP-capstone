@@ -34,7 +34,7 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
       register: jest.fn().mockResolvedValue(entity),
       registerSelf: jest
         .fn()
-        .mockResolvedValue({ ...entity, status: 'pending' }),
+        .mockResolvedValue(entity),
     };
     approvalService = {
       requestChange: jest.fn(),
@@ -66,7 +66,7 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
       id: 'veh1',
       user_id: 'u1',
       plate_number: '30A12345',
-      status: 'pending',
+      status: 'active',
     });
   });
 
