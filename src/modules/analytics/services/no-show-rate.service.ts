@@ -77,6 +77,14 @@ export class NoShowRateService {
     // 6. Validate room ownership
     this.validateRoomOwnership(scopeRoomIds, query.roomId);
 
+    if (query.roomType) {
+      scopeRoomIds = await this.repo.filterRoomScope(
+        scopeRoomIds,
+        query.roomType,
+        query.siteName,
+      );
+    }
+
     // Audit log helper
     const logAction = async (noShowCount: number) => {
       try {
@@ -94,6 +102,8 @@ export class NoShowRateService {
             limit,
             departmentIds: query.departmentIds,
             roomId: query.roomId,
+            roomType: query.roomType,
+            siteName: query.siteName,
             organizerEmail: query.organizerEmail,
             resolvedScopeDepartmentIds: scope.scopeDepartmentIds,
             noShowCount,

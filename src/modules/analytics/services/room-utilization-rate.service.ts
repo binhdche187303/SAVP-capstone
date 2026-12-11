@@ -88,6 +88,14 @@ export class RoomUtilizationRateService {
       }
     }
 
+    if (query.roomType) {
+      scope.scopeRoomIds = await this.repo.filterRoomScope(
+        scope.scopeRoomIds,
+        query.roomType,
+        query.siteName,
+      );
+    }
+
     // Audit Log
     try {
       await this.auditLogsService.logAction({
@@ -103,6 +111,8 @@ export class RoomUtilizationRateService {
           comparisonFrom: comparisonPeriod.from,
           comparisonTo: comparisonPeriod.to,
           roomId: query.roomId,
+          roomType: query.roomType,
+          siteName: query.siteName,
           resolvedScopeRoomIds: scope.scopeRoomIds,
         },
       });

@@ -1,3 +1,6 @@
+import type { FilterSelection } from '../../../common/utils/filter-selection';
+import { RoomType } from '../../rooms/entities/room.entity';
+import { filterRoomAnalyticsScope } from './room-analytics-scope';
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MANAGED_DEPARTMENTS_SQL, departmentSubtreeOfParam } from '../../../common/utils/department-tree.util';
@@ -31,6 +34,19 @@ export class NoShowRateRepository {
   private readonly logger = new Logger(NoShowRateRepository.name);
 
   constructor(private readonly dataSource: DataSource) {}
+
+  filterRoomScope(
+    scopeRoomIds: string[] | null,
+    roomType: RoomType,
+    siteName?: FilterSelection<string>,
+  ): Promise<string[]> {
+    return filterRoomAnalyticsScope(
+      this.dataSource,
+      scopeRoomIds,
+      roomType,
+      siteName,
+    );
+  }
 
   async getManagerDepartmentIds(userId: string): Promise<string[]> {
     const rows = await this.dataSource.query(

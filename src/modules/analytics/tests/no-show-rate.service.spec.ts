@@ -1,3 +1,4 @@
+import { RoomType } from '../../rooms/entities/room.entity';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, BadRequestException } from '@nestjs/common';
 import { NoShowRateService } from '../services/no-show-rate.service';
@@ -22,6 +23,7 @@ describe('NoShowRateService', () => {
     } as unknown as jest.Mocked<AuthzReadRepository>;
 
     mockRepo = {
+      filterRoomScope: jest.fn(),
       getManagerDepartmentIds: jest.fn(),
       getManagerRoomIds: jest.fn(),
       findUserIdByEmail: jest.fn(),
@@ -58,6 +60,23 @@ describe('NoShowRateService', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('meeting-room filter', () => {
+    it('uses the same filtered scope for totals, comparisons and trends', async () => {
+      mockAuthzRepo.getEffectiveRolesAndPermissions.mockResolvedValue({
+        roles: ['BUSINESS_ADMIN'], permissions: ['analytics.room.read'],
+      });
+      mockConfigService.getMaxRangeDays.mockResolvedValue(366);
+      mockRepo.filterRoomScope.mockResolvedValue(['meeting-room']);
+      mockRepo.getKpiAggregate.mockResolvedValue({ totalBookings: 2, noShowCount: 1 });
+      mockRepo.getRoomRanking.mockResolvedValue([]);
+      await service.getNoShowRate({ userId: mockUserId }, { preset: 'custom', from: '2026-06-01', to: '2026-06-02', roomType: RoomType.MEETING_ROOM, siteName: 'Tòa A' });
+      expect(mockRepo.filterRoomScope).toHaveBeenCalledWith(null, RoomType.MEETING_ROOM, 'Tòa A');
+      for (const method of [mockRepo.getKpiAggregate, mockRepo.getRoomRanking, mockRepo.getDailyTrend]) {
+        expect(method.mock.calls[0][0]).toEqual(expect.objectContaining({ scopeRoomIds: ['meeting-room'] }));
+      }
+    });
   });
 
   describe('resolveDateRange', () => {
