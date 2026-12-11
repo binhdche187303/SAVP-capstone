@@ -9,6 +9,8 @@ import {
 import { UserEntity } from '../../../modules/accounts/entities/user.entity.js';
 
 export enum NotificationType {
+  VEHICLE_EDIT_WINDOW = 'vehicle_edit_window',
+  VEHICLE_REVIEW_RESULT = 'vehicle_review_result',
   MEETING_INVITE = 'meeting_invite',
   // Lịch UEL: yêu cầu nộp báo cáo trước họp / trình ký biên bản.
   MEETING_REPORT_REQUESTED = 'meeting_report_requested',

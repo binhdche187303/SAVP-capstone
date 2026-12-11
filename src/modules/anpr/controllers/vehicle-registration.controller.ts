@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Delete,
   Get,
   HttpCode,
@@ -23,6 +24,13 @@ import {
 } from '../../auth/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator.js';
 import { VehicleRegistrationService } from '../services/vehicle-registration.service.js';
+import { VehicleApprovalService } from '../services/vehicle-approval.service.js';
+import {
+  VehicleBulkReviewDto,
+  VehicleChangeRequestDto,
+  VehicleEditWindowDto,
+  VehicleReviewDto,
+} from '../dto/vehicle-workflow.dto.js';
 import { CreateVehicleRegistrationDto } from '../dto/create-vehicle-registration.dto.js';
 import { AdminCreateVehicleRegistrationDto } from '../dto/admin-create-vehicle-registration.dto.js';
 import { UpdateVehicleRegistrationDto } from '../dto/update-vehicle-registration.dto.js';
@@ -51,8 +59,13 @@ const REGISTER_PIPE = new ValidationPipe({ whitelist: true, transform: true });
 @ApiTags('ANPR - Vehicle Registration')
 @Controller('anpr')
 export class VehicleRegistrationController {
+  private denyLegacy(message: string): Promise<never> {
+    return Promise.reject(new ForbiddenException(message));
+  }
+
   constructor(
     private readonly vehicleRegistrationService: VehicleRegistrationService,
+    private readonly vehicleApprovalService: VehicleApprovalService,
     private readonly vehicleUnknownService: VehicleUnknownService,
     private readonly vehicleHistoryService: VehicleHistoryService,
   ) {}
@@ -226,7 +239,7 @@ export class VehicleRegistrationController {
     @CurrentUser() user: { userId: string },
     @Body() dto: CreateVehicleRegistrationDto,
   ) {
-    const entity = await this.vehicleRegistrationService.register(
+    const entity = await this.vehicleRegistrationService.registerSelf(
       user.userId,
       dto,
     );
@@ -265,12 +278,15 @@ export class VehicleRegistrationController {
   @RequirePermissions('anpr.vehicle.admin_register')
   @UsePipes(REGISTER_PIPE)
   @ApiOperation({ summary: 'Quản trị viên cập nhật thông tin đăng ký xe' })
-  async updateAsAdmin(
+  updateAsAdmin(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateVehicleRegistrationDto,
   ) {
-    const entity = await this.vehicleRegistrationService.adminUpdateMetadata(id, dto);
-    return { success: true, data: toVehicleRegistrationResponse(entity) };
+    void id;
+    void dto;
+    return this.denyLegacy(
+      'Hãy dùng quy trình duyệt hoặc chỉnh sửa khẩn cấp có lý do',
+    );
   }
 
   @Patch('admin/vehicle-registrations/:id/status')
@@ -278,12 +294,13 @@ export class VehicleRegistrationController {
   @RequirePermissions('anpr.vehicle.admin_register')
   @UsePipes(REGISTER_PIPE)
   @ApiOperation({ summary: 'Quản trị viên đổi trạng thái đăng ký xe' })
-  async updateStatusAsAdmin(
+  updateStatusAsAdmin(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateVehicleStatusDto,
   ) {
-    const entity = await this.vehicleRegistrationService.adminSetStatus(id, dto.status);
-    return { success: true, data: toVehicleRegistrationResponse(entity) };
+    void id;
+    void dto;
+    return this.denyLegacy('Hãy dùng chỉnh sửa khẩn cấp có lý do');
   }
 
   // ADMIN: xóa mềm bất kỳ biển số (không fold userId — khác route user). VPT-BE-05.
@@ -294,13 +311,11 @@ export class VehicleRegistrationController {
     summary:
       'Admin xóa mềm 1 biển số của bất kỳ user nào (không cần là chủ xe)',
   })
-  async removeAsAdmin(@Param('id', ParseUUIDPipe) id: string) {
-    await this.vehicleRegistrationService.adminSoftDelete(id);
-    return {
-      success: true,
-      message: 'Vehicle deleted successfully',
-      data: null,
-    };
+  removeAsAdmin(@Param('id', ParseUUIDPipe) id: string) {
+    void id;
+    return this.denyLegacy(
+      'Hãy dùng quy trình duyệt hoặc chỉnh sửa khẩn cấp có lý do',
+    );
   }
 
   // ADMIN: đẩy hàng loạt xe đăng ký chưa đồng bộ sang HGVision (xe có từ trước tính năng này,
@@ -367,21 +382,17 @@ export class VehicleRegistrationController {
     summary:
       'Sửa xe (biển số/ghi chú/loại xe) của CHÍNH user đang đăng nhập. Đổi biển: kiểm định dạng + trùng như lúc đăng ký',
   })
-  async update(
+  update(
     @CurrentUser() user: { userId: string },
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateVehicleRegistrationDto,
   ) {
-    const entity = await this.vehicleRegistrationService.updateMetadata(
-      id,
-      user.userId,
-      dto,
+    void user;
+    void id;
+    void dto;
+    return this.denyLegacy(
+      'Hãy gửi yêu cầu sửa xe kèm lý do trong thời gian được mở',
     );
-    return {
-      success: true,
-      message: 'Vehicle updated successfully',
-      data: toVehicleRegistrationResponse(entity),
-    };
   }
 
   // Enable/disable (active↔disabled). Route /status tách riêng (OQ-3).
@@ -392,36 +403,183 @@ export class VehicleRegistrationController {
     summary:
       'Bật/tắt (active↔disabled) 1 biển số CỦA CHÍNH user đang đăng nhập',
   })
-  async updateStatus(
+  updateStatus(
     @CurrentUser() user: { userId: string },
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateVehicleStatusDto,
   ) {
-    const entity = await this.vehicleRegistrationService.setStatus(
-      id,
-      user.userId,
-      dto.status,
-    );
-    return {
-      success: true,
-      message: 'Vehicle status updated successfully',
-      data: toVehicleRegistrationResponse(entity),
-    };
+    void user;
+    void id;
+    void dto;
+    return this.denyLegacy('Người dùng không được tự thay đổi trạng thái xe');
   }
 
   // Xóa-mềm. DELETE trả data:null (OQ-4).
   @Delete('vehicle-registrations/:id')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Xóa mềm 1 biển số CỦA CHÍNH user đang đăng nhập' })
-  async remove(
+  remove(
     @CurrentUser() user: { userId: string },
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    await this.vehicleRegistrationService.softDeleteOwned(id, user.userId);
+    void user;
+    void id;
+    return this.denyLegacy(
+      'Hãy gửi yêu cầu xóa xe kèm lý do trong thời gian được mở',
+    );
+  }
+
+  @Get('vehicle-edit-window')
+  @UseGuards(JwtAuthGuard)
+  async getEditWindow() {
     return {
       success: true,
-      message: 'Vehicle deleted successfully',
-      data: null,
+      data: await this.vehicleApprovalService.getWindow(),
+    };
+  }
+
+  @Patch('admin/vehicle-edit-window')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('anpr.vehicle.admin_register')
+  @UsePipes(REGISTER_PIPE)
+  async setEditWindow(
+    @CurrentUser() user: { userId: string },
+    @Body() dto: VehicleEditWindowDto,
+  ) {
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.setWindow(user.userId, dto),
+    };
+  }
+
+  @Post('vehicle-registrations/:id/change-requests')
+  @UseGuards(JwtAuthGuard)
+  @UsePipes(REGISTER_PIPE)
+  async requestVehicleChange(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VehicleChangeRequestDto,
+  ) {
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.requestChange(
+        user.userId,
+        id,
+        dto,
+      ),
+    };
+  }
+
+  @Get('vehicle-change-requests')
+  @UseGuards(JwtAuthGuard)
+  async myVehicleChanges(@CurrentUser() user: { userId: string }) {
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.listMine(user.userId),
+    };
+  }
+
+  @Get('admin/vehicle-approvals')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequireAnyPermissions(
+    'anpr.vehicle.admin_read',
+    'anpr.vehicle.admin_register',
+  )
+  async pendingVehicleApprovals() {
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.listPending(),
+    };
+  }
+
+  @Post('admin/vehicle-registrations/:id/review')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('anpr.vehicle.admin_register')
+  @UsePipes(REGISTER_PIPE)
+  async reviewVehicleRegistration(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VehicleReviewDto,
+  ) {
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.reviewRegistration(
+        user.userId,
+        id,
+        dto,
+      ),
+    };
+  }
+
+  @Post('admin/vehicle-change-requests/:id/review')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('anpr.vehicle.admin_register')
+  @UsePipes(REGISTER_PIPE)
+  async reviewVehicleChange(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VehicleReviewDto,
+  ) {
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.reviewChange(
+        user.userId,
+        id,
+        dto,
+      ),
+    };
+  }
+
+  @Post('admin/vehicle-approvals/bulk')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('anpr.vehicle.admin_register')
+  @UsePipes(REGISTER_PIPE)
+  async bulkReviewVehicles(
+    @CurrentUser() user: { userId: string },
+    @Body() dto: VehicleBulkReviewDto,
+  ) {
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.bulkReview(user.userId, dto),
+    };
+  }
+
+  @Post('admin/vehicle-registrations/:id/emergency-change')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('anpr.vehicle.admin_register')
+  @UsePipes(REGISTER_PIPE)
+  async emergencyVehicleChange(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VehicleChangeRequestDto,
+  ) {
+    if (dto.action === 'delete')
+      throw new ForbiddenException('Cần quyền xóa xe');
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.emergencyChange(
+        user.userId,
+        id,
+        dto,
+      ),
+    };
+  }
+
+  @Post('admin/vehicle-registrations/:id/emergency-delete')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('anpr.vehicle.admin_delete')
+  @UsePipes(REGISTER_PIPE)
+  async emergencyVehicleDelete(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VehicleChangeRequestDto,
+  ) {
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.emergencyChange(user.userId, id, {
+        ...dto,
+        action: 'delete',
+      }),
     };
   }
 }

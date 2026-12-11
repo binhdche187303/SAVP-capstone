@@ -15,6 +15,8 @@ import {
   type VehicleStatus,
 } from './update-vehicle-status.dto.js';
 
+const VEHICLE_FILTER_STATUSES = [...VEHICLE_STATUSES, 'inactive', 'rejected'] as const;
+
 /**
  * ListVehicleRegistrationsQueryDto (VPL-001 / UC3, mở rộng UC-101 / VPL-002)
  * — query GET /anpr/vehicle-registrations (route USER).
@@ -48,11 +50,11 @@ export class ListVehicleRegistrationsQueryDto {
 
   @ApiPropertyOptional({
     description: 'Lọc theo trạng thái biển số',
-    enum: VEHICLE_STATUSES,
+    enum: VEHICLE_FILTER_STATUSES,
   })
   @IsOptional()
-  @IsIn(VEHICLE_STATUSES, { each: true })
-  status?: FilterSelection<VehicleStatus>;
+  @IsIn(VEHICLE_FILTER_STATUSES, { each: true })
+  status?: FilterSelection<VehicleStatus | 'inactive' | 'rejected'>;
 
   // UC-101: tìm theo biển số (một phần). Service normalize qua normalizePlate rồi ILike.
   @ApiPropertyOptional({
