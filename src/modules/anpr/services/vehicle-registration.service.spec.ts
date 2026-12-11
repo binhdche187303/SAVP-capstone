@@ -31,6 +31,7 @@ describe('VehicleRegistrationService (VPR-001 / UC1)', () => {
     };
     qb = {
       leftJoinAndSelect: jest.fn().mockReturnThis(),
+      withDeleted: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
@@ -312,6 +313,30 @@ describe('VehicleRegistrationService (VPR-001 / UC1)', () => {
       await service.softDeleteOwned('veh1', 'u1');
       expect(repo.softDelete).toHaveBeenCalledWith('veh1');
     });
+
+    it('updatePendingOwned: cho sửa khi status=pending, chặn 403 khi đã active', async () => {
+      repo.findOne.mockResolvedValueOnce({ ...owned(), status: 'pending' });
+      await service.updatePendingOwned('veh1', 'u1', { note: 'sửa khi chờ' });
+      expect(repo.save.mock.calls[0][0].note).toBe('sửa khi chờ');
+
+      repo.findOne.mockResolvedValueOnce({ ...owned(), status: 'active' });
+      await expect(
+        service.updatePendingOwned('veh1', 'u1', { note: 'sửa lén' }),
+      ).rejects.toThrow('Chỉ được sửa trực tiếp khi đăng ký đang chờ duyệt');
+    });
+
+    it('cancelPendingOwned: cho hủy khi status=pending, chặn 403 khi đã active', async () => {
+      repo.findOne.mockResolvedValueOnce({ ...owned(), status: 'pending' });
+      await service.cancelPendingOwned('veh1', 'u1');
+      expect(repo.softDelete).toHaveBeenCalledWith('veh1');
+
+      repo.softDelete.mockClear();
+      repo.findOne.mockResolvedValueOnce({ ...owned(), status: 'active' });
+      await expect(service.cancelPendingOwned('veh1', 'u1')).rejects.toThrow(
+        'Chỉ được hủy trực tiếp khi đăng ký đang chờ duyệt',
+      );
+      expect(repo.softDelete).not.toHaveBeenCalled();
+    });
   });
 
   // ── UC3 (VPL-001): list + getDetail ──
@@ -560,6 +585,19 @@ describe('VehicleRegistrationService (VPR-001 / UC1)', () => {
       const searchAt = order.findIndex((s) => s.includes('unaccent'));
       expect(searchAt).toBeLessThan(cloneAt); // bộ lọc tìm kiếm áp cho cả thống kê
       expect(statusAt).toBeGreaterThan(cloneAt); // lọc trạng thái chỉ áp cho danh sách
+    });
+
+    it('vehicleType lọc không phân biệt hoa/thường và gộp motorbike/motorcycle', async () => {
+      await service.listAll(q({ vehicleType: 'MOTORBIKE' }));
+      const call = findCall('LOWER(vr.vehicleType)');
+      expect(call).toBeDefined();
+      expect(call[1]).toEqual({ vt: ['motorbike', 'motorcycle'] });
+    });
+
+    it('lọc status=rejected gọi withDeleted() để trả về đăng ký bị từ chối', async () => {
+      await service.listAll(q({ status: 'rejected' }));
+      expect(qb.withDeleted).toHaveBeenCalledTimes(1);
+      expect(qb.where).toHaveBeenLastCalledWith("vr.status = 'rejected'");
     });
   });
 

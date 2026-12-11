@@ -132,9 +132,9 @@ export class VehicleRegistrationService {
     const entity = targetRepo.create({
       userId: ownerType === 'school' ? null : userId,
       ownerType,
-      plateRaw: dto.plateRaw,
+      plateRaw: dto.plateRaw.trim(),
       plateNumber,
-      vehicleType: dto.vehicleType ?? null,
+      vehicleType: this.normalizeVehicleType(dto.vehicleType),
       note: dto.note ?? null,
       status,
     });
@@ -160,12 +160,13 @@ export class VehicleRegistrationService {
       ]);
       const roles: Array<{ role_code: string }> = await manager.query(
         `SELECT r.role_code FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-         WHERE ur.user_id = $1 AND ur.is_active = true AND r.role_code IN ('TEACHER', 'STUDENT', 'EMPLOYEE')`,
+         WHERE ur.user_id = $1 AND ur.is_active = true
+           AND r.role_code IN ('TEACHER', 'STUDENT', 'EMPLOYEE', 'MANAGER', 'GUARD')`,
         [userId],
       );
       if (!roles.length)
         throw new ForbiddenException(
-          'Chỉ giảng viên, sinh viên và nhân viên được tự đăng ký xe',
+          'Tài khoản của bạn không thuộc nhóm được tự đăng ký phương tiện',
         );
       const count = await manager
         .getRepository(VehicleRegistrationEntity)
@@ -341,8 +342,14 @@ export class VehicleRegistrationService {
       .where('vr.deletedAt IS NULL');
 
     if (query.vehicleType) {
-      qb.andWhere('vr.vehicleType IN (:...vt)', {
-        vt: filterValues(query.vehicleType),
+      const normalizedTypes = filterValues(query.vehicleType).flatMap((v) => {
+        const lower = v.trim().toLowerCase();
+        return lower === 'motorbike' || lower === 'motorcycle'
+          ? ['motorbike', 'motorcycle']
+          : [lower];
+      });
+      qb.andWhere('LOWER(vr.vehicleType) IN (:...vt)', {
+        vt: [...new Set(normalizedTypes)],
       });
     }
     if (query.plate) {
@@ -391,8 +398,54 @@ export class VehicleRegistrationService {
     };
 
     if (query.status) {
+      const statuses = filterValues(query.status);
+      if (statuses.includes('rejected')) {
+        // Xe bị từ chối đã set deleted_at để nhả biển số + không tính vào hạn mức 3 xe;
+        // khi admin lọc theo 'rejected' cần withDeleted() để vẫn tra cứu được.
+        qb.withDeleted().where(
+          statuses.length === 1
+            ? "vr.status = 'rejected'"
+            : "(vr.deletedAt IS NULL OR vr.status = 'rejected')",
+        );
+        if (query.vehicleType) {
+          const normalizedTypes = filterValues(query.vehicleType).flatMap(
+            (v) => {
+              const lower = v.trim().toLowerCase();
+              return lower === 'motorbike' || lower === 'motorcycle'
+                ? ['motorbike', 'motorcycle']
+                : [lower];
+            },
+          );
+          qb.andWhere('LOWER(vr.vehicleType) IN (:...vt)', {
+            vt: [...new Set(normalizedTypes)],
+          });
+        }
+        if (query.plate) {
+          qb.andWhere('vr.plateNumber ILIKE :p', {
+            p: `%${normalizePlate(query.plate)}%`,
+          });
+        }
+        if (query.userId) {
+          qb.andWhere('vr.userId = :uid', { uid: query.userId });
+        }
+        if (query.owner) {
+          qb.andWhere(
+            "(u.fullName ILIKE :o OR u.email ILIKE :o OR (vr.ownerType = 'school' AND unaccent('Trường Đại học Kinh tế – Luật') ILIKE unaccent(:o)))",
+            { o: `%${query.owner}%` },
+          );
+        }
+        if (query.search) {
+          const kw = `%${query.search.replace(/[\\%_]/g, '\\$&')}%`;
+          const plate = normalizePlate(query.search);
+          const plateCond = plate ? ' OR vr.plateNumber ILIKE :sp' : '';
+          qb.andWhere(
+            `(unaccent(u.fullName) ILIKE unaccent(:s) OR u.email ILIKE :s OR (vr.ownerType = 'school' AND unaccent('Trường Đại học Kinh tế – Luật') ILIKE unaccent(:s))${plateCond})`,
+            { s: kw, ...(plate ? { sp: `%${plate}%` } : {}) },
+          );
+        }
+      }
       qb.andWhere('vr.status IN (:...status)', {
-        status: filterValues(query.status),
+        status: statuses,
       });
     }
 
@@ -433,6 +486,36 @@ export class VehicleRegistrationService {
    * kể cả khi lần xoá ngay lúc đổi bị lỗi. Dòng sống reset trạng thái đồng bộ để biển
    * mới KHÔNG bị coi là "SAVP đã tạo" (tránh ghi đè biển người khác tạo bên HGVision).
    */
+  /**
+   * User tự sửa đăng ký xe khi vẫn đang `pending` (chưa Admin duyệt, chưa đồng bộ HGVision).
+   */
+  async updatePendingOwned(
+    id: string,
+    userId: string,
+    dto: UpdateVehicleRegistrationDto,
+  ): Promise<VehicleRegistrationEntity> {
+    const entity = await this.loadOwned(id, userId);
+    if (entity.status !== 'pending') {
+      throw new ForbiddenException(
+        'Chỉ được sửa trực tiếp khi đăng ký đang chờ duyệt',
+      );
+    }
+    return this.updateRegistrationMetadata(entity, dto);
+  }
+
+  /**
+   * User tự hủy đăng ký xe khi vẫn đang `pending` — xóa mềm để nhả biển số và hoàn lại lượt đăng ký.
+   */
+  async cancelPendingOwned(id: string, userId: string): Promise<void> {
+    const entity = await this.loadOwned(id, userId);
+    if (entity.status !== 'pending') {
+      throw new ForbiddenException(
+        'Chỉ được hủy trực tiếp khi đăng ký đang chờ duyệt',
+      );
+    }
+    await this.repo.softDelete(id);
+  }
+
   async updateMetadata(
     id: string,
     userId: string,
@@ -455,7 +538,8 @@ export class VehicleRegistrationService {
     let changed = false;
     let oldPlate: VehicleRegistrationEntity | null = null;
     if (dto.plateRaw !== undefined) {
-      const plateNumber = this.checkedPlate(dto.plateRaw);
+      const trimmedPlate = dto.plateRaw.trim();
+      const plateNumber = this.checkedPlate(trimmedPlate);
       if (plateNumber !== entity.plateNumber) {
         const dup = await this.repo.findOne({
           where: { plateNumber, deletedAt: IsNull() },
@@ -464,18 +548,23 @@ export class VehicleRegistrationService {
         oldPlate = { ...entity };
         entity.plateNumber = plateNumber;
       }
-      if (dto.plateRaw !== entity.plateRaw) {
-        entity.plateRaw = dto.plateRaw;
+      if (trimmedPlate !== entity.plateRaw) {
+        entity.plateRaw = trimmedPlate;
         changed = true;
       }
     }
     if (dto.vehicleType !== undefined) {
-      entity.vehicleType = dto.vehicleType;
-      changed = true;
+      const normalizedType = this.normalizeVehicleType(dto.vehicleType);
+      if (normalizedType !== entity.vehicleType) {
+        entity.vehicleType = normalizedType;
+        changed = true;
+      }
     }
     if (dto.note !== undefined) {
-      entity.note = dto.note;
-      changed = true;
+      if (dto.note !== entity.note) {
+        entity.note = dto.note;
+        changed = true;
+      }
     }
     if (!changed) {
       return entity; // no-op
@@ -511,8 +600,18 @@ export class VehicleRegistrationService {
       throw e;
     }
     // Biển cũ: không còn ai cần → syncPlate xoá bên HGVision (nhờ dòng bia mộ).
-    await this.syncHook.notify(old.plateNumber);
+    if (old.status !== 'pending') {
+      await this.syncHook.notify(old.plateNumber);
+    }
     return this.afterChange(saved);
+  }
+
+  /** Chuẩn hoá loại xe về chữ thường thống nhất ('CAR'→'car', 'motorcycle'→'motorbike'). */
+  private normalizeVehicleType(value?: string | null): string | null {
+    if (value === undefined || value === null) return null;
+    const lower = value.trim().toLowerCase();
+    if (!lower) return null;
+    return lower === 'motorcycle' ? 'motorbike' : lower;
   }
 
   /** Chuẩn hoá + kiểm định dạng biển (OQ-4: validate trên giá trị ĐÃ normalize). */

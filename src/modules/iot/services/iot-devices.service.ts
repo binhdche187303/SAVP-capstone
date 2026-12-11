@@ -418,7 +418,9 @@ export class IotDevicesService {
     const qb = this.dataSource
       .getRepository(IoTDeviceEntity)
       .createQueryBuilder('d');
-        qb.andWhere("(d.metadata_json IS NULL OR (COALESCE(d.metadata_json->>'mock_camera','false') <> 'true' AND COALESCE(d.metadata_json->>'hidden','false') <> 'true'))");
+    qb.andWhere(
+      "(d.device_type NOT IN ('hgvision_bridge', 'ivss_bridge') AND (d.metadata_json IS NULL OR (COALESCE(d.metadata_json->>'mock_camera','false') <> 'true' AND COALESCE(d.metadata_json->>'hidden','false') <> 'true')))",
+    );
 
     if (query.status) {
       qb.andWhere('d.status IN (:...status)', { status: filterValues(query.status) });
@@ -471,11 +473,15 @@ export class IotDevicesService {
   }> {
     const repo = this.dataSource.getRepository(IoTDeviceEntity);
 
+    const visibleFilter =
+      "(d.device_type NOT IN ('hgvision_bridge', 'ivss_bridge') AND (d.metadata_json IS NULL OR (COALESCE(d.metadata_json->>'mock_camera','false') <> 'true' AND COALESCE(d.metadata_json->>'hidden','false') <> 'true')))";
+
     const statusRows: Array<{ status: IoTDeviceStatus; count: string }> =
       await repo
         .createQueryBuilder('d')
         .select('d.status', 'status')
         .addSelect('COUNT(*)', 'count')
+        .andWhere(visibleFilter)
         .groupBy('d.status')
         .getRawMany();
 
@@ -483,6 +489,7 @@ export class IotDevicesService {
       .createQueryBuilder('d')
       .select('d.deviceType', 'type')
       .addSelect('COUNT(*)', 'count')
+      .andWhere(visibleFilter)
       .groupBy('d.deviceType')
       .getRawMany();
 

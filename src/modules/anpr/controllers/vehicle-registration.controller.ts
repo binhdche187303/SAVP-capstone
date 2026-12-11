@@ -452,6 +452,48 @@ export class VehicleRegistrationController {
     };
   }
 
+  @Patch('vehicle-registrations/:id/pending')
+  @UseGuards(JwtAuthGuard)
+  @UsePipes(REGISTER_PIPE)
+  @ApiOperation({
+    summary:
+      'User sửa trực tiếp đăng ký xe CỦA MÌNH khi vẫn đang ở trạng thái chờ duyệt (pending)',
+  })
+  async updatePendingOwn(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateVehicleRegistrationDto,
+  ) {
+    const entity = await this.vehicleRegistrationService.updatePendingOwned(
+      id,
+      user.userId,
+      dto,
+    );
+    return {
+      success: true,
+      message: 'Pending vehicle registration updated',
+      data: toVehicleRegistrationResponse(entity),
+    };
+  }
+
+  @Delete('vehicle-registrations/:id/pending')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary:
+      'User hủy trực tiếp đăng ký xe CỦA MÌNH khi vẫn đang ở trạng thái chờ duyệt (pending)',
+  })
+  async cancelPendingOwn(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.vehicleRegistrationService.cancelPendingOwned(id, user.userId);
+    return {
+      success: true,
+      message: 'Pending vehicle registration cancelled',
+      data: null,
+    };
+  }
+
   @Post('vehicle-registrations/:id/change-requests')
   @UseGuards(JwtAuthGuard)
   @UsePipes(REGISTER_PIPE)
@@ -476,6 +518,36 @@ export class VehicleRegistrationController {
     return {
       success: true,
       data: await this.vehicleApprovalService.listMine(user.userId),
+    };
+  }
+
+  @Delete('vehicle-change-requests/:id')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'User tự hủy yêu cầu sửa/xóa xe đang chờ duyệt của mình',
+  })
+  async cancelMyVehicleChange(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return {
+      success: true,
+      message: 'Vehicle change request cancelled',
+      data: await this.vehicleApprovalService.cancelMyChangeRequest(
+        user.userId,
+        id,
+      ),
+    };
+  }
+
+  @Get('vehicle-rejected-registrations')
+  @UseGuards(JwtAuthGuard)
+  async myRejectedVehicles(@CurrentUser() user: { userId: string }) {
+    return {
+      success: true,
+      data: await this.vehicleApprovalService.listMyRejectedRegistrations(
+        user.userId,
+      ),
     };
   }
 

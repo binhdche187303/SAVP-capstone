@@ -400,8 +400,8 @@ export class HgvisionFaceSyncService
     }
     try {
       const ins: IdRow[] = await this.dataSource.manager.query(
-        `INSERT INTO iot_devices (device_code, device_name, device_type, status, room_id)
-         VALUES ($1, $2, $3, 'online', NULL) RETURNING id`,
+        `INSERT INTO iot_devices (device_code, device_name, device_type, status, room_id, metadata_json)
+         VALUES ($1, $2, $3, 'online', NULL, '{"hidden": true}'::jsonb) RETURNING id`,
         [
           FACE_BRIDGE_DEVICE_CODE,
           'HGVision (kho khuôn mặt)',

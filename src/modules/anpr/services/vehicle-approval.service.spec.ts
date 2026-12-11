@@ -143,7 +143,7 @@ describe('VehicleApprovalService', () => {
     expect(db.query).not.toHaveBeenCalled();
   });
 
-  it('mở cửa sổ gửi thông báo tới giảng viên, sinh viên và nhân viên', async () => {
+  it('mở cửa sổ gửi thông báo tới giảng viên, sinh viên và nhân viên với ngày định dạng VN', async () => {
     db.query
       .mockResolvedValueOnce([{ enabled: false }])
       .mockResolvedValueOnce([{ enabled: true }])
@@ -154,7 +154,10 @@ describe('VehicleApprovalService', () => {
       endsAt: '2026-12-13T00:00:00Z',
     });
     expect(notifications.createNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ recipientUserIds: ['teacher', 'student'] }),
+      expect.objectContaining({
+        recipientUserIds: ['teacher', 'student'],
+        content: expect.stringContaining('12/12/2026'),
+      }),
     );
   });
 
@@ -163,5 +166,105 @@ describe('VehicleApprovalService', () => {
       service.emergencyChange('admin', 'v1', { action: 'delete', reason: ' ' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(registrations.adminSoftDelete).not.toHaveBeenCalled();
+  });
+
+  it('Admin không dùng xử lý khẩn cấp cho xe đang pending đăng ký mới', async () => {
+    db.query.mockResolvedValueOnce([
+      { id: 'v1', user_id: 'u1', status: 'pending', plate_raw: '30A-12345' },
+    ]);
+    await expect(
+      service.emergencyChange('admin', 'v1', {
+        action: 'status',
+        newStatus: 'active',
+        reason: 'Kích hoạt nhanh',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(registrations.adminSetStatus).not.toHaveBeenCalled();
+  });
+
+  it('emergencyChange áp dụng thay đổi trước, đóng pending cũ và ghi approved + review_history', async () => {
+    db.query
+      .mockResolvedValueOnce([
+        { id: 'v1', user_id: 'u1', status: 'active', plate_raw: '30A-12345' },
+      ])
+      .mockResolvedValueOnce([]) // close stale pending
+      .mockResolvedValueOnce([{ id: 'cr-em', status: 'approved' }]) // insert approved
+      .mockResolvedValueOnce([]); // insert review_history
+    const res = await service.emergencyChange('admin', 'v1', {
+      action: 'update',
+      plateRaw: '51K-99999',
+      vehicleType: 'CAR',
+      reason: 'Đổi biển gấp',
+    });
+    expect(registrations.adminUpdateMetadata).toHaveBeenCalledWith('v1', {
+      plateRaw: '51K-99999',
+      vehicleType: 'car',
+    });
+    expect(res.status).toBe('approved');
+    expect(db.query).toHaveBeenCalledTimes(4);
+  });
+
+  it('emergencyChange lỗi validate/trùng biển không để lại bản ghi pending mồ côi', async () => {
+    db.query.mockResolvedValueOnce([
+      { id: 'v1', user_id: 'u1', status: 'active', plate_raw: '30A-12345' },
+    ]);
+    registrations.adminUpdateMetadata.mockRejectedValueOnce(
+      new ConflictException('Biển số trùng'),
+    );
+    await expect(
+      service.emergencyChange('admin', 'v1', {
+        action: 'update',
+        plateRaw: '51K-88888',
+        reason: 'Đổi biển',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('requestChange từ chối khi thông tin mới không có thay đổi nào', async () => {
+    db.query.mockResolvedValueOnce([{ exists: 1 }]).mockResolvedValueOnce([
+      {
+        id: 'v1',
+        plate_raw: '30A-12345',
+        plate_number: '30A12345',
+        vehicle_type: 'car',
+        note: 'Xe đen',
+      },
+    ]);
+    await expect(
+      service.requestChange('u1', 'v1', {
+        action: 'update',
+        plateRaw: '30A-12345',
+        vehicleType: 'CAR',
+        note: 'Xe đen',
+        reason: 'Sửa lại',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(db.query).toHaveBeenCalledTimes(2);
+  });
+
+  it('setWindow chỉ gửi thông báo tới user đang có xe đã duyệt', async () => {
+    db.query
+      .mockResolvedValueOnce([{ enabled: false }])
+      .mockResolvedValueOnce([{ enabled: true }])
+      .mockResolvedValueOnce([{ id: 'owner-1' }]);
+    await service.setWindow('admin', {
+      enabled: true,
+      startsAt: '2026-12-12T00:00:00Z',
+      endsAt: '2026-12-13T00:00:00Z',
+    });
+    expect(String(db.query.mock.calls[2][0])).toContain(
+      'JOIN vehicle_registrations vr',
+    );
+    expect(notifications.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ recipientUserIds: ['owner-1'] }),
+    );
+  });
+
+  it('user tự hủy yêu cầu sửa/xóa đang pending của mình', async () => {
+    db.query.mockResolvedValueOnce([{ id: 'r1' }]);
+    const res = await service.cancelMyChangeRequest('u1', 'r1');
+    expect(res).toEqual({ id: 'r1' });
+    expect(db.query.mock.calls[0][1]).toEqual(['r1', 'u1']);
   });
 });
