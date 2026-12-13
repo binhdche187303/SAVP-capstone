@@ -33,6 +33,16 @@ export class CameraTraceQueryDto {
   @IsIn(['gate', 'meeting', 'zone'], { each: true })
   kind?: FilterSelection<'gate' | 'meeting' | 'zone'>;
 
+  /** Hướng: in = vào (in/enter), out = ra (out/exit/leave), other = còn lại (xuất hiện/rời đi…). */
+  @IsOptional()
+  @IsIn(['in', 'out', 'other'], { each: true })
+  direction?: FilterSelection<'in' | 'out' | 'other'>;
+
+  /** Đối tượng: person = người đã nhận diện, vehicle = chỉ có biển số, unknown = không nhận diện được. */
+  @IsOptional()
+  @IsIn(['person', 'vehicle', 'unknown'], { each: true })
+  subject?: FilterSelection<'person' | 'vehicle' | 'unknown'>;
+
   /** Tìm theo tên / mã nhân sự / biển số trên toàn bộ kết quả. */
   @IsOptional()
   @IsString()

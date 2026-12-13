@@ -34,6 +34,8 @@ import {
   sessionTimesFromStart,
   sessionTimesOf,
   staffRoleOf,
+  isActingUnitHeadTitle,
+  isGuardStaffType,
   isUnitHeadTitle,
   isCohortInScope,
   toIsoDate,
@@ -718,6 +720,8 @@ export class UelSyncService implements OnModuleInit {
     r.fetched = rows.length;
     // ma_phong_ban → các cán bộ có chuc_vu trưởng đơn vị (đang công tác).
     const headsByDept = new Map<string, Set<string>>();
+    // Người phụ trách (quyền trưởng / phó phụ trách) — chỉ dùng cho đơn vị không có trưởng chính thức.
+    const actingByDept = new Map<string, Set<string>>();
 
     for (const row of rows) {
       const code = clean(row.ma_nhan_su);
@@ -739,9 +743,13 @@ export class UelSyncService implements OnModuleInit {
         if (aliasOf) await this.saveAlias('staff', code, userId, aliasOf);
         if (!resigned && deptCode && isUnitHeadTitle(row.chuc_vu)) {
           headsByDept.set(deptCode, (headsByDept.get(deptCode) ?? new Set()).add(userId));
+        } else if (!resigned && deptCode && isActingUnitHeadTitle(row.chuc_vu)) {
+          actingByDept.set(deptCode, (actingByDept.get(deptCode) ?? new Set()).add(userId));
         }
-        const role = staffRoleOf(row.loai);
+        const role = staffRoleOf(row.loai, row.loai_nhan_su);
         await this.ensureRole(userId, role);
+        // Chỉ thêm, không tự gỡ: GUARD có thể đã được gán tay cho người khác loại nhân sự.
+        if (!resigned && isGuardStaffType(row.loai_nhan_su)) await this.ensureRole(userId, 'GUARD');
         if (role === 'EMPLOYEE') {
           // Bản cũ gán TEACHER cho mọi cán bộ CH thuộc Khoa ⇒ gỡ nếu không dạy lớp HP nào.
           await this.revokeSyncRole(
@@ -758,6 +766,9 @@ export class UelSyncService implements OnModuleInit {
     // ma_quan_ly KHÔNG phải người quản lý (dữ liệu thật: luôn = ma_nhan_su) ⇒ không suy ra
     // quản lý trực tiếp. Trưởng đơn vị lấy theo chuc_vu ("Trưởng phòng"…): đơn vị có đúng 1 trưởng
     // ⇒ gán manager_user_id; không có / nhiều hơn 1 ⇒ giữ trưởng đơn vị gán tay ở màn Phòng ban.
+    for (const [deptCode, acting] of actingByDept) {
+      if (!headsByDept.has(deptCode)) headsByDept.set(deptCode, acting);
+    }
     for (const [deptCode, heads] of headsByDept) {
       if (heads.size !== 1) {
         this.warn(r, `đơn vị ${deptCode}: ${heads.size} cán bộ có chức vụ trưởng đơn vị — giữ trưởng đơn vị hiện tại`);

@@ -141,6 +141,24 @@ export class CameraTraceService {
     const filters: string[] = [];
     if (q.zoneId) filters.push("COALESCE(x.zone_id, d.zone_id) = ANY(" + bind(filterValues(q.zoneId)) + "::uuid[])");
     if (q.kind) filters.push(`x.kind = ANY(${bind(filterValues(q.kind))}::text[])`);
+    if (q.direction) {
+      const DIR_SQL: Record<string, string> = {
+        in: "lower(COALESCE(x.direction, '')) IN ('in', 'enter')",
+        out: "lower(COALESCE(x.direction, '')) IN ('out', 'exit', 'leave')",
+        other: "lower(COALESCE(x.direction, '')) NOT IN ('in', 'enter', 'out', 'exit', 'leave')",
+      };
+      const parts = filterValues(q.direction).map((v) => DIR_SQL[v]).filter(Boolean);
+      if (parts.length) filters.push(`(${parts.join(' OR ')})`);
+    }
+    if (q.subject) {
+      const SUBJECT_SQL: Record<string, string> = {
+        person: 'x.user_id IS NOT NULL',
+        vehicle: "x.user_id IS NULL AND COALESCE(x.plate_number, '') <> ''",
+        unknown: "x.user_id IS NULL AND COALESCE(x.plate_number, '') = ''",
+      };
+      const parts = filterValues(q.subject).map((v) => SUBJECT_SQL[v]).filter(Boolean);
+      if (parts.length) filters.push(`(${parts.join(' OR ')})`);
+    }
     const needle = q.q?.trim();
     if (needle) {
       const like = bind(`%${needle.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);

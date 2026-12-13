@@ -175,6 +175,13 @@ describe('CameraTraceService (họp 20/10 — truy vết theo camera/nhóm/khu v
       expect(params).toContain('%50\\%\\_a%');
     });
 
+    it('lọc hướng + đối tượng chỉ dùng biểu thức whitelist', async () => {
+      await service.trace(CALLER, { deviceId: DEVICE_ID, ...range, direction: ['in', 'out'], subject: 'vehicle' } as any);
+      const { sql } = evSql();
+      expect(sql).toContain("lower(COALESCE(x.direction, '')) IN ('in', 'enter') OR lower(COALESCE(x.direction, '')) IN ('out', 'exit', 'leave')");
+      expect(sql).toContain("x.user_id IS NULL AND COALESCE(x.plate_number, '') <> ''");
+    });
+
     it('trả total (tổng trên mọi trang) và hasMore theo limit', async () => {
       events = [row({ id: 'a', total_count: '7' }), row({ id: 'b', total_count: '7' }), row({ id: 'c', total_count: '7' })];
       const r = await service.trace(CALLER, { deviceId: DEVICE_ID, ...range, limit: 2 });

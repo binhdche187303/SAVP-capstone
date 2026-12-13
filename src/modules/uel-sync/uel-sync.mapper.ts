@@ -29,22 +29,35 @@ export function usernameOf(code: string): string {
   return code.trim().toLowerCase();
 }
 
+const fold = (v: string | null | undefined): string =>
+  (clean(v) ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
 /**
  * Role cán bộ. Dữ liệu thật: `loai` chỉ có "TG" (thỉnh giảng) / "CH" (cơ hữu) ⇒
  * - TG → TEACHER (thỉnh giảng = người dạy).
- * - CH → EMPLOYEE. TEACHER chỉ được thêm khi có tên trong thời khóa biểu (lớp HP / buổi học,
- *   theo mã GV) — tránh gán nhầm thư ký khoa / chuyên viên thuộc Khoa.
+ * - CH: UEL đã bổ sung `loai_nhan_su` ("Giảng viên", "Giảng viên kiêm VCQL", "Chuyên viên"…) ⇒
+ *   "Giảng viên…" (trừ hưu trí) → TEACHER; còn lại → EMPLOYEE. TEACHER vẫn được thêm khi có tên
+ *   trong thời khóa biểu (lớp HP / buổi học, theo mã GV).
  * - Vẫn nhận từ khóa "giảng viên"/"GV" nếu UEL đổi giá trị `loai`.
  */
-export function staffRoleOf(loai: string | null): 'TEACHER' | 'EMPLOYEE' {
-  const l = (clean(loai) ?? '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/đ/gi, 'd')
-    .toLowerCase();
-  return l === 'tg' || /giang vien|^gv\b|lecturer|teacher/.test(l)
-    ? 'TEACHER'
-    : 'EMPLOYEE';
+export function staffRoleOf(
+  loai: string | null,
+  loaiNhanSu?: string | null,
+): 'TEACHER' | 'EMPLOYEE' {
+  const l = fold(loai);
+  if (l === 'tg' || /giang vien|^gv\b|lecturer|teacher/.test(l)) return 'TEACHER';
+  const t = fold(loaiNhanSu);
+  return /^giang vien\b/.test(t) && !/huu tri/.test(t) ? 'TEACHER' : 'EMPLOYEE';
+}
+
+/** `loai_nhan_su` = "Nhân viên Bảo vệ" ⇒ thêm role GUARD (màn hình bảo vệ). */
+export function isGuardStaffType(loaiNhanSu: string | null | undefined): boolean {
+  return /^nhan vien bao ve\b/.test(fold(loaiNhanSu));
 }
 
 /**
@@ -52,14 +65,23 @@ export function staffRoleOf(loai: string | null): 'TEACHER' | 'EMPLOYEE' {
  * (departments.manager_user_id → role MANAGER, xem báo cáo cả đơn vị + đơn vị con). Cấp phó không tính.
  */
 export function isUnitHeadTitle(chucVu: string | null | undefined): boolean {
-  const t = (clean(chucVu) ?? '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/đ/gi, 'd')
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
+  const t = fold(chucVu);
   if (!t || /^pho\b/.test(t)) return false;
   return /^(truong (phong|khoa|ban|bo mon|bo phan|tram|trung tam)|giam doc|vien truong|chanh van phong)\b/.test(t);
+}
+
+/**
+ * Người đang phụ trách đơn vị khi khuyết trưởng: "Quyền Trưởng Bộ môn…", "Phó Trưởng phòng phụ trách",
+ * "Phó Trưởng khoa phụ trách"… (dữ liệu thật 12/2026: 7 người). Chỉ dùng khi đơn vị không có trưởng chính thức.
+ */
+export function isActingUnitHeadTitle(chucVu: string | null | undefined): boolean {
+  const t = fold(chucVu);
+  if (!t) return false;
+  const unit = '(phong|khoa|ban|bo mon|bo phan|tram|trung tam|vien|giam doc|vien truong)';
+  return (
+    new RegExp(`^quyen (truong ${unit}|giam doc|vien truong)\\b`).test(t) ||
+    (/^pho (truong|giam doc|vien truong)\b/.test(t) && /\bphu trach\b/.test(t))
+  );
 }
 
 /** Số học kỳ từ hoc_ky UEL: "HK01" / "hk1" / "1" → 1. Không nhận dạng được → null. */

@@ -14,6 +14,8 @@ import {
   sessionTimesOf,
   staffRoleOf,
   isUnitHeadTitle,
+  isActingUnitHeadTitle,
+  isGuardStaffType,
   toIsoDate,
   toUelDate,
 } from './uel-sync.mapper';
@@ -49,6 +51,35 @@ describe('uel-sync.mapper', () => {
     expect(isUnitHeadTitle('Phó Giám đốc')).toBe(false);
     expect(isUnitHeadTitle('Chuyên viên')).toBe(false);
     expect(isUnitHeadTitle(null)).toBe(false);
+  });
+
+  it('staffRoleOf dùng loai_nhan_su cho cán bộ cơ hữu', () => {
+    expect(staffRoleOf('CH', 'Giảng viên')).toBe('TEACHER');
+    expect(staffRoleOf('CH', 'Giảng viên kiêm VCQL')).toBe('TEACHER');
+    expect(staffRoleOf('CH', 'Giảng viên (HĐ toàn thời gian)')).toBe('TEACHER');
+    expect(staffRoleOf('CH', 'Giảng viên (hưu trí)')).toBe('EMPLOYEE');
+    expect(staffRoleOf('CH', 'Chuyên viên')).toBe('EMPLOYEE');
+    expect(staffRoleOf('CH', 'Viên chức Quản lý')).toBe('EMPLOYEE');
+    expect(staffRoleOf('CH', null)).toBe('EMPLOYEE');
+  });
+
+  it('isGuardStaffType: nhân viên bảo vệ', () => {
+    expect(isGuardStaffType('Nhân viên Bảo vệ')).toBe(true);
+    expect(isGuardStaffType(' NHAN VIEN BAO VE ')).toBe(true);
+    expect(isGuardStaffType('Nhân viên')).toBe(false);
+    expect(isGuardStaffType('Nhân viên Lái xe')).toBe(false);
+    expect(isGuardStaffType(null)).toBe(false);
+  });
+
+  it('isActingUnitHeadTitle: quyền trưởng / phó phụ trách', () => {
+    expect(isActingUnitHeadTitle('Quyền Trưởng Bộ môn trực thuộc Khoa')).toBe(true);
+    expect(isActingUnitHeadTitle('Phó Trưởng phòng phụ trách')).toBe(true);
+    expect(isActingUnitHeadTitle('Phó Trưởng khoa phụ trách')).toBe(true);
+    expect(isActingUnitHeadTitle('Phó Trưởng Bộ môn phụ trách thuộc Khoa')).toBe(true);
+    expect(isActingUnitHeadTitle('Phó Trưởng phòng')).toBe(false);
+    expect(isActingUnitHeadTitle('Trưởng phòng')).toBe(false);
+    expect(isActingUnitHeadTitle('Phó Bí thư Đoàn Thanh niên')).toBe(false);
+    expect(isActingUnitHeadTitle(null)).toBe(false);
   });
 
   it('staffRoleOf theo dữ liệu thật: TG → TEACHER; CH theo đơn vị', () => {
