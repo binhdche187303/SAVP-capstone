@@ -125,6 +125,7 @@ export class AuditLogQueryService {
     user_full_name: string | null;
     user_avatar_url?: string | null;
     ip_address?: string | null;
+    reason?: string | null;
   }): AuditLogItemDto {
     const actorUserId = row.user_id ?? null;
     const actorName =
@@ -144,6 +145,7 @@ export class AuditLogQueryService {
       entityId: row.entity_id ?? null,
       severity: row.severity,
       ipAddress: normalizeAuditIp(row.ip_address),
+      reason: typeof row.reason === 'string' ? row.reason.trim() || null : null,
     };
   }
 

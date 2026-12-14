@@ -66,10 +66,18 @@ describe('UpdateIotDeviceDto (validation + transform)', () => {
     );
   });
 
+  it('accepts editable identity/type and trims the change reason', async () => {
+    const dto = await run({ device_code: ' HT-NEW ', device_type: 'room_camera', reason: ' Sửa thông tin lắp đặt ' });
+    expect(dto.deviceCode).toBe('HT-NEW');
+    expect(dto.deviceType).toBe('room_camera');
+    expect(dto.reason).toBe('Sửa thông tin lắp đặt');
+  });
+
+  it.each([{ device_code: '' }, { device_code: null }, { device_type: 'unknown' }, { device_type: null }, { reason: '   ' }])('rejects invalid edit values: %j', async body => {
+    await expect(run(body)).rejects.toThrow(BadRequestException);
+  });
+
   it('rejects fields outside allowlist with 400 (forbidNonWhitelisted)', async () => {
-    await expect(run({ device_code: 'X' })).rejects.toThrow(
-      BadRequestException,
-    );
     await expect(run({ status: 'offline' })).rejects.toThrow(
       BadRequestException,
     );

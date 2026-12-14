@@ -11,6 +11,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
  * userAgent, requestId. IP được trả cho cột Địa chỉ IP trong nhật ký quản trị.
  */
 export class AuditLogItemDto {
+  @ApiPropertyOptional({ description: 'Lý do thực hiện được ghi trong nhật ký; null nếu không có', nullable: true })
+  reason?: string | null;
+
   @ApiPropertyOptional({ description: 'IP nguồn của thao tác; null nếu không ghi nhận được', nullable: true })
   ipAddress?: string | null;
 

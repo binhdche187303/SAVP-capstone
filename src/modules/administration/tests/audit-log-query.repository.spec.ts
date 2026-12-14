@@ -35,8 +35,12 @@ describe('AuditLogQueryRepository', () => {
         string,
         unknown[],
       ];
-      expect(sql).not.toMatch(/WHERE/i);
+      expect(sql.split('audit_reason ON true').at(-1)).not.toMatch(/WHERE/i);
       expect(sql).toContain('al.ip_address');
+      expect(sql).toContain('audit_reason.reason');
+      expect(sql).toContain("al.metadata_json->'body'");
+      expect(sql).toContain("'rejectionReason'");
+      expect(sql).toContain('al.new_value_json');
       expect(params).toEqual([20, 0]); // limit=20, offset=0
     });
 
@@ -78,7 +82,7 @@ describe('AuditLogQueryRepository', () => {
 
       const [sql] = mockDataSource.query.mock.calls[0] as [string, unknown[]];
       // All 6 conditions should be joined with AND (not OR)
-      const andMatches = sql.match(/\bAND\b/gi);
+      const andMatches = sql.split('audit_reason ON true').at(-1)?.match(/\bAND\b/gi);
       expect(andMatches).toHaveLength(5); // 6 conditions → 5 ANDs
       expect(sql).not.toMatch(/\bOR\b/i);
     });

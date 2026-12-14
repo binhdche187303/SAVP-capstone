@@ -225,9 +225,11 @@ export class IotDevicesService {
     const updates: Partial<
       Pick<
         IoTDeviceEntity,
-        'deviceName' | 'ipAddress' | 'macAddress' | 'networkIdentifier'
+        'deviceCode' | 'deviceType' | 'deviceName' | 'ipAddress' | 'macAddress' | 'networkIdentifier'
       >
     > = {};
+    if (dto.deviceCode !== undefined) updates.deviceCode = dto.deviceCode.trim();
+    if (dto.deviceType !== undefined) updates.deviceType = dto.deviceType;
     if (dto.deviceName !== undefined) updates.deviceName = dto.deviceName;
     if (dto.ipAddress !== undefined) updates.ipAddress = dto.ipAddress;
     if (dto.macAddress !== undefined) updates.macAddress = dto.macAddress;
@@ -241,6 +243,15 @@ export class IotDevicesService {
         code: 'NO_UPDATABLE_FIELDS',
         message: 'No updatable fields were provided.',
       });
+    }
+
+    if (updates.deviceCode !== undefined && updates.deviceCode !== device.deviceCode) {
+      const existing = await this.dataSource.manager.findOne(IoTDeviceEntity, {
+        where: { deviceCode: updates.deviceCode, id: Not(deviceId) },
+      });
+      if (existing) {
+        throw new ConflictException({ code: 'DEVICE_CODE_EXISTS', message: 'Mã thiết bị đã tồn tại.' });
+      }
     }
 
     // 3. MAC unique (khi có gửi, khác null và khác giá trị hiện tại) — loại trừ chính nó.
@@ -285,6 +296,14 @@ export class IotDevicesService {
     if (Object.keys(changes).length === 0) {
       // Không có thay đổi thực → 200, không ghi DB, không audit.
       return device;
+    }
+
+    const reason = typeof dto.reason === 'string' ? dto.reason.trim() : '';
+    if (!reason || reason.length > 1000) {
+      throw new BadRequestException({
+        code: 'DEVICE_UPDATE_REASON_REQUIRED',
+        message: 'Vui lòng nhập lý do thay đổi thiết bị (tối đa 1000 ký tự).',
+      });
     }
 
     // 5. Transaction: cập nhật device + ghi audit (KHÔNG chạm status/health/last_seen).
@@ -332,6 +351,7 @@ export class IotDevicesService {
         userId,
         deviceId: savedDevice.id,
         changes,
+        reason,
       });
 
       await queryRunner.commitTransaction();
@@ -1111,23 +1131,9 @@ export class IotDevicesService {
       });
     }
 
-    // [NEEDS CLARIFICATION] assignRoom availability guard.
-    // Original code blocked status 'deleted' / health 'inactive'/'disabled' (decommissioned).
-    // Tai's enum has no 'deleted'/'inactive'. The general "không khả dụng" convention also
-    // lists OFFLINE, but a freshly created device defaults to OFFLINE, so blocking OFFLINE
-    // here would make it impossible to assign a room to a new device. We therefore block only
-    // DISABLED / MAINTENANCE / health FAULTY and exclude OFFLINE. Confirm if OFFLINE should block.
-    if (
-      device.status === IoTDeviceStatus.DISABLED ||
-      device.status === IoTDeviceStatus.MAINTENANCE ||
-      device.healthStatus === IoTDeviceHealthStatus.FAULTY
-    ) {
-      throw new ConflictException({
-        code: 'DEVICE_NOT_ACTIVE',
-        message: 'Cannot assign room to an unavailable device.',
-      });
-    }
-
+    // Room assignment is configuration. Allow correcting it even while the
+    // device is offline, disabled, under maintenance or faulty; this does not
+    // enable the device or change its operational status.
     const allowedTypes = [
       IoTDeviceType.FACE_SERVER,
       IoTDeviceType.IP_CAMERA,
@@ -1146,32 +1152,28 @@ export class IotDevicesService {
       return device;
     }
 
-    if (device.roomId && device.roomId !== dto.roomId) {
-      throw new ConflictException({
-        code: 'DEVICE_ALREADY_ASSIGNED_TO_ROOM',
-        message: 'Device is already assigned to a different room.',
-      });
-    }
+    if (dto.roomId !== null) {
+      // Validate room
+      const room: Array<{ id: string; is_active: boolean }> =
+        await this.dataSource.manager.query(
+          'SELECT id, is_active FROM rooms WHERE id = $1 AND deleted_at IS NULL',
+          [dto.roomId],
+        );
 
-    // Validate room
-    const room: Array<{ id: string; is_active: boolean }> =
-      await this.dataSource.manager.query(
-        'SELECT id, is_active FROM rooms WHERE id = $1',
-        [dto.roomId],
-      );
+      if (!room || room.length === 0) {
+        throw new NotFoundException({
+          code: 'ROOM_NOT_FOUND',
+          message: 'Room not found.',
+        });
+      }
 
-    if (!room || room.length === 0) {
-      throw new NotFoundException({
-        code: 'ROOM_NOT_FOUND',
-        message: 'Room not found.',
-      });
-    }
+      if (room[0].is_active === false) {
+        throw new ConflictException({
+          code: 'ROOM_NOT_ACTIVE',
+          message: 'Room is not active.',
+        });
+      }
 
-    if (room[0].is_active === false) {
-      throw new ConflictException({
-        code: 'ROOM_NOT_ACTIVE',
-        message: 'Room is not active.',
-      });
     }
 
     const queryRunner = this.dataSource.createQueryRunner();
@@ -1191,7 +1193,7 @@ export class IotDevicesService {
         userId,
         deviceId: savedDevice.id,
         oldRoomId: oldRoomId || null,
-        newRoomId: savedDevice.roomId as string,
+        newRoomId: savedDevice.roomId,
       });
 
       await queryRunner.commitTransaction();
