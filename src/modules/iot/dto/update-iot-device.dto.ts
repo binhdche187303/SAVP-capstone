@@ -1,5 +1,6 @@
 import {
   IsString,
+  IsEnum,
   IsNotEmpty,
   MaxLength,
   IsOptional,
@@ -10,12 +11,13 @@ import {
   ArrayMaxSize,
 } from 'class-validator';
 import { Expose, Transform } from 'class-transformer';
+import { IoTDeviceType } from '../entities/iot-device.entity.js';
 import { normalizeMacAddress } from '../../../common/utils/mac.util.js';
 
 /**
  * UpdateIotDeviceDto (IOT-011)
  *
- * Allowlist 4 trường mô tả/kết nối: device_name, ip_address, mac_address,
+ * Allowlist thông tin định danh, loại, tag và kết nối: device_name, ip_address, mac_address,
  * network_identifier. Map snake_case (API) <-> camelCase (class) bằng @Expose.
  *
  * - 3 trường kết nối (ip/mac/network): @IsOptional + @ValidateIf(v !== null) ->
@@ -24,6 +26,27 @@ import { normalizeMacAddress } from '../../../common/utils/mac.util.js';
  *   vắng mặt thì bỏ qua, nhưng nếu gửi null -> rơi vào @IsString/@IsNotEmpty -> 400.
  */
 export class UpdateIotDeviceDto {
+  @Expose({ name: 'reason' })
+  @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason?: string;
+
+  @Expose({ name: 'device_code' })
+  @ValidateIf((_o, value) => value !== undefined)
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  deviceCode?: string;
+
+  @Expose({ name: 'device_type' })
+  @ValidateIf((_o, value) => value !== undefined)
+  @IsEnum(IoTDeviceType)
+  deviceType?: IoTDeviceType;
+
   @Expose({ name: 'device_name' })
   @ValidateIf((o: UpdateIotDeviceDto) => o.deviceName !== undefined)
   @IsString()

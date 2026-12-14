@@ -29,6 +29,7 @@ export interface AuditLogRow {
   // Chỉ có ở findPaginated (list). findAllForExport KHÔNG select cột này.
   user_avatar_url?: string | null;
   ip_address?: string | null;
+  reason?: string | null;
 }
 
 /** Một giá trị action_type có trong dữ liệu + số bản ghi tương ứng. */
@@ -98,10 +99,37 @@ export class AuditLogQueryRepository {
         al.entity_id,
         al.severity,
         al.ip_address,
+        audit_reason.reason,
         u.full_name AS user_full_name,
         u.avatar_url AS user_avatar_url
       FROM audit_logs al
       LEFT JOIN users u ON u.id = al.user_id
+      LEFT JOIN LATERAL (
+        SELECT btrim(entry.value #>> '{}') AS reason
+        FROM (VALUES
+          (1, al.metadata_json),
+          (2, al.metadata_json->'body'),
+          (3, al.metadata_json->'input'),
+          (4, al.metadata_json->'details'),
+          (5, al.metadata_json->'after'),
+          (6, al.new_value_json),
+          (7, al.new_value_json->'body'),
+          (8, al.new_value_json->'input'),
+          (9, al.new_value_json->'details'),
+          (10, al.new_value_json->'after')
+        ) AS source(priority, payload)
+        CROSS JOIN LATERAL jsonb_each(
+          CASE WHEN jsonb_typeof(source.payload) = 'object' THEN source.payload ELSE '{}'::jsonb END
+        ) AS entry(key, value)
+        WHERE entry.key IN (
+          'reason', 'changeReason', 'change_reason', 'rejectionReason', 'rejection_reason',
+          'rejectReason', 'reject_reason', 'cancelReason', 'cancel_reason',
+          'cancellationReason', 'cancellation_reason', 'deleteReason', 'delete_reason',
+          'overrideReason', 'override_reason', 'revoked_reason', 'dismiss_reason'
+        ) AND jsonb_typeof(entry.value) = 'string' AND btrim(entry.value #>> '{}') <> ''
+        ORDER BY source.priority, CASE WHEN entry.key = 'reason' THEN 0 ELSE 1 END, entry.key
+        LIMIT 1
+      ) audit_reason ON true
       ${sql}
       ORDER BY al.created_at DESC
       LIMIT $${params.length + 1} OFFSET $${params.length + 2}

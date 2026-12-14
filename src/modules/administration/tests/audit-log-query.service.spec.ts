@@ -35,6 +35,7 @@ describe('AuditLogQueryService', () => {
       user_full_name: string | null;
       user_avatar_url: string | null;
       ip_address: string | null;
+      reason: string | null;
     }> = {},
   ) => ({
     id: 'uuid-1',
@@ -338,7 +339,7 @@ describe('AuditLogQueryService', () => {
   // ---------------------------------------------------------------------------
   describe('T025 — response shape', () => {
     it('should only include allowed fields in each item', async () => {
-      const row = makeRow({ ip_address: '::ffff:192.168.1.15' });
+      const row = makeRow({ ip_address: '::ffff:192.168.1.15', reason: ' Hiệu chỉnh camera ' });
       repositoryMock.findPaginated.mockResolvedValue([row]);
       repositoryMock.countMatching.mockResolvedValue(1);
 
@@ -360,6 +361,7 @@ describe('AuditLogQueryService', () => {
       expect(item).not.toHaveProperty('newValueJson');
       expect(item).not.toHaveProperty('metadataJson');
       expect(item.ipAddress).toBe('192.168.1.15');
+      expect(item.reason).toBe('Hiệu chỉnh camera');
       expect(item).not.toHaveProperty('userAgent');
       expect(item).not.toHaveProperty('requestId');
     });

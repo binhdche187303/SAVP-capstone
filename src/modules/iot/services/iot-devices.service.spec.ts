@@ -14,6 +14,8 @@ import {
 } from '@nestjs/common';
 import {
   IoTDeviceType,
+  IoTDeviceStatus,
+  IoTDeviceHealthStatus,
   IoTDeviceEntity,
 } from '../entities/iot-device.entity.js';
 import { probeTcp } from '../utils/rtsp-probe.util.js';
@@ -206,15 +208,45 @@ describe('IotDevicesService', () => {
       ).rejects.toThrow(ConflictException);
     });
 
-    it('should throw ConflictException if device is already assigned to a DIFFERENT room', async () => {
-      (dataSourceMock.manager.findOne as jest.Mock).mockResolvedValue({
-        id: 'dev-1',
-        deviceType: IoTDeviceType.ROOM_CAMERA,
-        roomId: 'room-2',
+    it('reassigns an existing device and audits both old and new rooms', async () => {
+      const device = { id: 'dev-1', deviceType: IoTDeviceType.ROOM_CAMERA, roomId: 'room-2' };
+      (dataSourceMock.manager.findOne as jest.Mock).mockResolvedValue(device);
+      (dataSourceMock.manager.query as jest.Mock).mockResolvedValue([{ id: 'room-1', is_active: true }]);
+      queryRunnerMock.manager.save.mockImplementation(async (_entity, value) => value);
+      const result = await service.assignRoom('user-id', 'dev-1', { roomId: 'room-1' });
+      expect(result.roomId).toBe('room-1');
+      expect(auditRepoMock.logAssignRoom).toHaveBeenCalledWith(queryRunnerMock.manager, {
+        userId: 'user-id', deviceId: 'dev-1', oldRoomId: 'room-2', newRoomId: 'room-1',
       });
-      await expect(
-        service.assignRoom('user-id', 'dev-1', { roomId: 'room-1' }),
-      ).rejects.toThrow(ConflictException);
+      expect(queryRunnerMock.commitTransaction).toHaveBeenCalled();
+    });
+
+    it.each([
+      { status: IoTDeviceStatus.DISABLED },
+      { status: IoTDeviceStatus.MAINTENANCE },
+      { status: IoTDeviceStatus.OFFLINE },
+      { healthStatus: IoTDeviceHealthStatus.FAULTY },
+    ])('allows correcting room configuration without enabling an unavailable device: %j', async (state) => {
+      const device = { id: 'dev-1', deviceType: IoTDeviceType.ROOM_CAMERA, roomId: 'room-old', ...state };
+      (dataSourceMock.manager.findOne as jest.Mock).mockResolvedValue(device);
+      (dataSourceMock.manager.query as jest.Mock).mockResolvedValue([{ id: 'room-1', is_active: true }]);
+      queryRunnerMock.manager.save.mockImplementation(async (_entity, value) => value);
+      const result = await service.assignRoom('user-id', 'dev-1', { roomId: 'room-1' });
+      expect(result).toMatchObject({ roomId: 'room-1', ...state });
+    });
+
+    it('removes a room link and audits the null target without deleting device or history', async () => {
+      (dataSourceMock.manager.findOne as jest.Mock).mockResolvedValue({
+        id: 'dev-1', deviceType: IoTDeviceType.IP_CAMERA, roomId: 'room-old',
+      });
+      queryRunnerMock.manager.save.mockImplementation(async (_entity, value) => value);
+      const result = await service.assignRoom('user-id', 'dev-1', { roomId: null });
+      expect(result.roomId).toBeNull();
+      expect(dataSourceMock.manager.query).not.toHaveBeenCalled();
+      expect(auditRepoMock.logAssignRoom).toHaveBeenCalledWith(queryRunnerMock.manager, {
+        userId: 'user-id', deviceId: 'dev-1', oldRoomId: 'room-old', newRoomId: null,
+      });
+      expect(queryRunnerMock.commitTransaction).toHaveBeenCalled();
     });
 
     it('should return 200 OK (return early) if device is assigned to the SAME room', async () => {
@@ -331,7 +363,7 @@ describe('IotDevicesService', () => {
         async (_entity: unknown, obj: any) => ({ ...obj }),
       );
 
-      const result = await service.update('user-id', 'dev-1', {
+      const result = await service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
         deviceName: 'New Cam',
         ipAddress: '192.168.1.2',
       });
@@ -340,8 +372,36 @@ describe('IotDevicesService', () => {
       expect(queryRunnerMock.manager.save).toHaveBeenCalled();
       expect(auditRepoMock.logDeviceUpdate).toHaveBeenCalledTimes(1);
       expect(queryRunnerMock.commitTransaction).toHaveBeenCalled();
+      expect(auditRepoMock.logDeviceUpdate).toHaveBeenCalledWith(queryRunnerMock.manager, expect.objectContaining({ reason: 'Hiệu chỉnh cấu hình thiết bị' }));
       expect(result.deviceName).toBe('New Cam');
       expect(result.ipAddress).toBe('192.168.1.2');
+    });
+
+    it.each([undefined, '', '   '])('rejects changes without a reason before saving: %s', async (reason) => {
+      (dataSourceMock.manager.findOne as jest.Mock).mockResolvedValue({ id: 'dev-1', deviceName: 'Old Cam' });
+      await expect(service.update('user-id', 'dev-1', { deviceName: 'New Cam', reason })).rejects.toThrow('Vui lòng nhập lý do');
+      expect(queryRunnerMock.startTransaction).not.toHaveBeenCalled();
+      expect(queryRunnerMock.manager.save).not.toHaveBeenCalled();
+    });
+
+    it('edits code and type with before/after audit while preserving device identity', async () => {
+      const device = { id: 'dev-1', deviceCode: 'HT-1', deviceType: IoTDeviceType.IP_CAMERA, roomId: 'room-hall', metadataJson: { serial: 'original-serial' } };
+      (dataSourceMock.manager.findOne as jest.Mock).mockImplementation(async (_entity, options) => options.where.id === 'dev-1' ? device : null);
+      queryRunnerMock.manager.save.mockImplementation(async (_entity, value) => ({ ...value }));
+      const result = await service.update('user-id', 'dev-1', { deviceCode: 'HT-NEW', deviceType: IoTDeviceType.ROOM_CAMERA, reason: '  Hiệu chỉnh loại và mã  ' });
+      expect(result).toMatchObject({ id: 'dev-1', deviceCode: 'HT-NEW', deviceType: IoTDeviceType.ROOM_CAMERA, roomId: 'room-hall', metadataJson: { serial: 'original-serial' } });
+      expect(auditRepoMock.logDeviceUpdate).toHaveBeenCalledWith(queryRunnerMock.manager, {
+        userId: 'user-id', deviceId: 'dev-1', reason: 'Hiệu chỉnh loại và mã', changes: {
+          deviceCode: { old: 'HT-1', new: 'HT-NEW' },
+          deviceType: { old: IoTDeviceType.IP_CAMERA, new: IoTDeviceType.ROOM_CAMERA },
+        },
+      });
+    });
+
+    it('rejects a duplicate device code without saving', async () => {
+      (dataSourceMock.manager.findOne as jest.Mock).mockImplementation(async (_entity, options) => options.where.deviceCode ? { id: 'other' } : { id: 'dev-1', deviceCode: 'HT-1' });
+      await expect(service.update('user-id', 'dev-1', { deviceCode: 'HT-2', reason: 'Đổi mã' })).rejects.toThrow('Mã thiết bị đã tồn tại.');
+      expect(queryRunnerMock.startTransaction).not.toHaveBeenCalled();
     });
 
     it('T2 idempotent: same values => no transaction, no audit', async () => {
@@ -354,7 +414,7 @@ describe('IotDevicesService', () => {
       };
       (dataSourceMock.manager.findOne as jest.Mock).mockResolvedValue(device);
 
-      const result = await service.update('user-id', 'dev-1', {
+      const result = await service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
         deviceName: 'Same Cam',
       });
 
@@ -378,12 +438,12 @@ describe('IotDevicesService', () => {
       );
 
       await expect(
-        service.update('user-id', 'dev-1', {
+        service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
           macAddress: 'BB:BB:BB:BB:BB:BB',
         }),
       ).rejects.toThrow(ConflictException);
       await expect(
-        service.update('user-id', 'dev-1', {
+        service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
           macAddress: 'BB:BB:BB:BB:BB:BB',
         }),
       ).rejects.toThrow('MAC address already exists in the system.');
@@ -392,7 +452,7 @@ describe('IotDevicesService', () => {
     it('T4 not found: device missing => NotFoundException', async () => {
       (dataSourceMock.manager.findOne as jest.Mock).mockResolvedValue(null);
       await expect(
-        service.update('user-id', 'dev-1', { deviceName: 'X' }),
+        service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị', deviceName: 'X' }),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -401,10 +461,10 @@ describe('IotDevicesService', () => {
         id: 'dev-1',
         deviceName: 'Cam',
       });
-      await expect(service.update('user-id', 'dev-1', {})).rejects.toThrow(
+      await expect(service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',})).rejects.toThrow(
         BadRequestException,
       );
-      await expect(service.update('user-id', 'dev-1', {})).rejects.toThrow(
+      await expect(service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',})).rejects.toThrow(
         'No updatable fields were provided.',
       );
     });
@@ -422,7 +482,7 @@ describe('IotDevicesService', () => {
         async (_entity: unknown, obj: any) => ({ ...obj }),
       );
 
-      const result = await service.update('user-id', 'dev-1', {
+      const result = await service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
         ipAddress: null,
       });
 
@@ -448,7 +508,7 @@ describe('IotDevicesService', () => {
         async (_entity: unknown, obj: any) => ({ ...obj }),
       );
 
-      const result = await service.update('user-id', 'dev-1', {
+      const result = await service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
         deviceName: 'New',
       });
 
@@ -474,7 +534,7 @@ describe('IotDevicesService', () => {
       );
 
       await expect(
-        service.update('user-id', 'dev-1', { deviceName: 'New' }),
+        service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị', deviceName: 'New' }),
       ).rejects.toThrow('DB Error');
 
       expect(queryRunnerMock.startTransaction).toHaveBeenCalled();
@@ -501,7 +561,7 @@ describe('IotDevicesService', () => {
         async (_entity: unknown, obj: any) => ({ ...obj }),
       );
 
-      const result = await service.update('user-id', 'dev-1', {
+      const result = await service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
         ipAddress: '192.168.2.10',
       });
 
@@ -532,7 +592,7 @@ describe('IotDevicesService', () => {
 
       // Mô phỏng ĐÚNG DeviceManagement.jsx:234-237 — form luôn gửi kèm
       // ip_address dù user chỉ sửa device_name trên modal Edit.
-      const result = await service.update('user-id', 'dev-1', {
+      const result = await service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
         deviceName: 'New Name',
         ipAddress: '192.168.1.12',
       });
@@ -557,7 +617,7 @@ describe('IotDevicesService', () => {
         async (_entity: unknown, obj: any) => ({ ...obj }),
       );
 
-      const result = await service.update('user-id', 'dev-1', {
+      const result = await service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
         ipAddress: '192.168.3.1',
       });
 
@@ -581,7 +641,7 @@ describe('IotDevicesService', () => {
         async (_entity: unknown, obj: any) => ({ ...obj }),
       );
 
-      const result = await service.update('user-id', 'dev-1', {
+      const result = await service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
         ipAddress: '192.168.2.10',
       });
 
@@ -618,7 +678,7 @@ describe('IotDevicesService', () => {
         async (_entity: unknown, obj: any) => ({ ...obj }),
       );
 
-      const result = await service.update('user-id', 'dev-1', {
+      const result = await service.update('user-id', 'dev-1', { reason: 'Hiệu chỉnh cấu hình thiết bị',
         macAddress: 'BB:BB:BB:BB:BB:BB',
         networkIdentifier: 'net-new',
       });

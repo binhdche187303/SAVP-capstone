@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { auditRequestContext, normalizeAuditIp } from '../../../common/utils/audit-request-context';
 import { EntityManager } from 'typeorm';
 import { maskSensitiveMetadata } from '../../../common/utils/masking.util.js';
 
@@ -16,13 +17,14 @@ export class IotAuditRepository {
 
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'create', 'iot_devices', $2, 'info', $3::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'create', 'iot_devices', $2, 'info', $3::jsonb, $4)
       `,
       [
         params.userId,
         params.deviceId,
         maskedMetadata ? JSON.stringify(maskedMetadata) : null,
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress),
       ],
     );
   }
@@ -33,7 +35,7 @@ export class IotAuditRepository {
       userId: string | null;
       deviceId: string;
       oldRoomId: string | null;
-      newRoomId: string;
+      newRoomId: string | null;
     },
   ): Promise<void> {
     const metadata = {
@@ -43,10 +45,11 @@ export class IotAuditRepository {
 
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'assign_room', 'iot_devices', $2, 'info', $3::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'assign_room', 'iot_devices', $2, 'info', $3::jsonb, $4)
       `,
-      [params.userId, params.deviceId, JSON.stringify(metadata)],
+      [params.userId, params.deviceId, JSON.stringify(metadata),
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress)],
     );
   }
 
@@ -56,19 +59,21 @@ export class IotAuditRepository {
       userId: string | null;
       deviceId: string;
       changes: Record<string, { old: unknown; new: unknown }>;
+      reason?: string;
     },
   ): Promise<void> {
-    // SEC-01: chỉ 4 trường allowlist (device_name/ip/mac/network) đi vào đây,
+    // Only allowed device fields and the user-supplied reason are logged here;
     // không chứa secret. KHÔNG ghi metadata_json của thiết bị.
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'update', 'iot_devices', $2, 'info', $3::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'update', 'iot_devices', $2, 'info', $3::jsonb, $4)
       `,
       [
         params.userId,
         params.deviceId,
-        JSON.stringify({ changed_fields: params.changes }),
+        JSON.stringify({ changed_fields: params.changes, reason: params.reason }),
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress),
       ],
     );
   }
@@ -86,8 +91,8 @@ export class IotAuditRepository {
     // SEC-01: chỉ ghi thay đổi status (không secret). action_type = 'disable' | 'enable'.
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, $2, 'iot_devices', $3, 'info', $4::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, $2, 'iot_devices', $3, 'info', $4::jsonb, $5)
       `,
       [
         params.userId,
@@ -98,6 +103,7 @@ export class IotAuditRepository {
             status: { old: params.oldStatus, new: params.newStatus },
           },
         }),
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress),
       ],
     );
   }
@@ -116,8 +122,8 @@ export class IotAuditRepository {
     if (rows.length === 0) return;
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        SELECT (r->>'userId')::uuid, r->>'action', 'iot_devices', (r->>'deviceId')::uuid, 'info', r->'meta'
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        SELECT (r->>'userId')::uuid, r->>'action', 'iot_devices', (r->>'deviceId')::uuid, 'info', r->'meta', $2
           FROM jsonb_array_elements($1::jsonb) r
       `,
       [
@@ -133,6 +139,7 @@ export class IotAuditRepository {
             },
           })),
         ),
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress),
       ],
     );
   }
@@ -154,10 +161,11 @@ export class IotAuditRepository {
 
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'configure_face_server', 'iot_devices', $2, 'info', $3::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'configure_face_server', 'iot_devices', $2, 'info', $3::jsonb, $4)
       `,
-      [params.userId, params.deviceId, JSON.stringify(safeMetadata)],
+      [params.userId, params.deviceId, JSON.stringify(safeMetadata),
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress)],
     );
   }
 
@@ -172,13 +180,14 @@ export class IotAuditRepository {
     // SEC-01: KHÔNG ghi token/hash. reason là metadata không nhạy cảm.
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'revoke_face_server_token', 'iot_devices', $2, 'info', $3::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'revoke_face_server_token', 'iot_devices', $2, 'info', $3::jsonb, $4)
       `,
       [
         params.userId,
         params.deviceId,
         JSON.stringify({ reason: params.reason }),
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress),
       ],
     );
   }
@@ -193,10 +202,11 @@ export class IotAuditRepository {
     // SEC-01: KHÔNG ghi token/hash mới — chỉ ghi sự kiện rotate.
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'rotate_face_server_token', 'iot_devices', $2, 'info', $3::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'rotate_face_server_token', 'iot_devices', $2, 'info', $3::jsonb, $4)
       `,
-      [params.userId, params.deviceId, JSON.stringify({ rotated: true })],
+      [params.userId, params.deviceId, JSON.stringify({ rotated: true }),
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress)],
     );
   }
 
@@ -218,10 +228,11 @@ export class IotAuditRepository {
 
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'configure_rtsp', 'iot_devices', $2, 'info', $3::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'configure_rtsp', 'iot_devices', $2, 'info', $3::jsonb, $4)
       `,
-      [params.userId, params.deviceId, JSON.stringify(safeMetadata)],
+      [params.userId, params.deviceId, JSON.stringify(safeMetadata),
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress)],
     );
   }
 
@@ -240,10 +251,11 @@ export class IotAuditRepository {
   ): Promise<void> {
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'configure_ai', 'iot_devices', $2, 'info', $3::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'configure_ai', 'iot_devices', $2, 'info', $3::jsonb, $4)
       `,
-      [params.userId, params.deviceId, JSON.stringify(params.configMetadata)],
+      [params.userId, params.deviceId, JSON.stringify(params.configMetadata),
+        normalizeAuditIp(auditRequestContext.getStore()?.ipAddress)],
     );
   }
 }
