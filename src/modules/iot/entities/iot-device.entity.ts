@@ -11,6 +11,7 @@ import { RoomEntity } from '../../../modules/rooms/entities/room.entity.js';
 
 export enum IoTDeviceType {
   IP_CAMERA = 'ip_camera',
+  SECURITY_CAMERA = 'security_camera',
   DOOR_CAMERA = 'door_camera',
   ROOM_CAMERA = 'room_camera',
   ANPR_CAMERA = 'anpr_camera',

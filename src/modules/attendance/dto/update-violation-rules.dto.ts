@@ -53,6 +53,12 @@ export class UpdateViolationRulesDto {
   @IsUUID('all', { each: true })
   deleteIds?: string[];
 
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(120)
+  earlyCheckinMinutes?: number;
+
   @IsInt()
   @Min(0)
   @Max(120)

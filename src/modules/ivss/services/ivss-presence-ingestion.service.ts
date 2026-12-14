@@ -10,6 +10,7 @@ import { ZonePresenceWriterService } from '../../zones/services/zone-presence-wr
 import { StorageService } from '../../storage/storage.service.js';
 import { RestrictedZoneIntrusionService } from '../../restricted-zone/services/restricted-zone-intrusion.service.js';
 import { saveEventSnapshot } from '../../../common/utils/save-event-snapshot.util.js';
+import { getAttendanceLateGraceMinutes } from '../../attendance/utils/get-late-grace-minutes.util.js';
 import {
   IVSS_CHANNEL_PRESENCE_ZONE_MAP_KEY,
   type PresenceSkippedReason,
@@ -373,16 +374,28 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         this.logger.warn(
           `IVSS event ${matchState} (channel=${evt.channelId} szUid=${szUid}).`,
         );
-      } else if (this.realtimeEnabled && meetingId && roomId && userId) {
-        // IRP-001 (#40): broadcast SAU persist (OQ-7), chỉ matched + có họp (OQ-4/5).
-        // C1 gate + C3 best-effort: broadcastPresence tự nuốt lỗi, KHÔNG vỡ ingest.
-        await this.broadcastPresence({
+      } else if (meetingId && roomId && userId) {
+        // Ghi điểm danh cuộc họp từ camera nhận diện (HGVision/IVSS) sang attendance_records
+        // để đồng bộ với /meeting-attendance và /attendance-points (best-effort, không vỡ ingest).
+        await this.recordMeetingAttendance({
           meetingId,
           roomId,
           userId,
-          direction,
+          deviceId,
           eventTime,
         });
+
+        if (this.realtimeEnabled) {
+          // IRP-001 (#40): broadcast SAU persist (OQ-7), chỉ matched + có họp (OQ-4/5).
+          // C1 gate + C3 best-effort: broadcastPresence tự nuốt lỗi, KHÔNG vỡ ingest.
+          await this.broadcastPresence({
+            meetingId,
+            roomId,
+            userId,
+            direction,
+            eventTime,
+          });
+        }
       }
 
       // ZPW-001 (UC-109, A.1): GHI presence SAU raw event + SAU nhánh điểm danh. Chỉ khi KHÔNG
@@ -746,18 +759,183 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
    * VẪN loại `cancelled` (họp đã hủy không điểm danh), `completed` (đã kết
    * thúc), `draft`/`pending_approval` (chưa được duyệt, chưa giữ phòng thật).
    */
+  /**
+   * Ghi nhận điểm danh cuộc họp vào `attendance_records` + `attendance_events` khi camera
+   * nhận diện khớp người thuộc cuộc họp (mirror FaceAttendanceService).
+   * - Lần đầu trong cuộc họp → INSERT `present` (vào sớm / trong grace) hoặc `late` (sau grace).
+   * - Các lần sau → chỉ cập nhật `last_detected_at`.
+   * - Best-effort (try/catch): không bao giờ ném lỗi làm hỏng luồng ingest chính.
+   */
+  private async recordMeetingAttendance(input: {
+    meetingId: string;
+    roomId: string;
+    userId: string;
+    deviceId: string;
+    eventTime: Date;
+  }): Promise<void> {
+    try {
+      const meetings: Array<{
+        id: string;
+        start_time?: Date | string;
+        end_time?: Date | string;
+        actual_end_time?: Date | string | null;
+        status?: string;
+        attendance_enabled?: boolean;
+      }> = await this.dataSource.manager.query(
+        `SELECT id, start_time, end_time, actual_end_time, status, attendance_enabled
+           FROM meetings
+          WHERE id = $1 AND deleted_at IS NULL
+          LIMIT 1`,
+        [input.meetingId],
+      );
+      const meeting = meetings?.[0];
+      if (
+        !meeting ||
+        !meeting.start_time ||
+        !meeting.end_time ||
+        meeting.attendance_enabled === false ||
+        meeting.status === 'completed' ||
+        meeting.status === 'cancelled'
+      ) {
+        return;
+      }
+
+      const effectiveEnd = new Date(meeting.actual_end_time ?? meeting.end_time);
+      if (input.eventTime.getTime() > effectiveEnd.getTime()) return;
+
+      const grace = await getAttendanceLateGraceMinutes(
+        this.dataSource.manager,
+        this.configService,
+      );
+      const start = new Date(meeting.start_time);
+      const isLate = input.eventTime.getTime() > start.getTime() + grace * 60_000;
+      const lateMinutes = isLate
+        ? Math.max(
+            0,
+            Math.round((input.eventTime.getTime() - start.getTime()) / 60_000),
+          )
+        : 0;
+
+      const existing: Array<{ id: string }> =
+        await this.dataSource.manager.query(
+          `SELECT id FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 LIMIT 1`,
+          [input.meetingId, input.userId],
+        );
+
+      let recordId: string;
+      let eventType: 'check_in' | 'face_detected';
+      if (existing?.[0]?.id) {
+        recordId = existing[0].id;
+        eventType = 'face_detected';
+        await this.dataSource.manager.query(
+          `UPDATE attendance_records
+              SET last_detected_at = GREATEST(COALESCE(last_detected_at, $2), $2),
+                  updated_at = now()
+            WHERE id = $1`,
+          [recordId, input.eventTime],
+        );
+      } else {
+        const status = isLate ? 'late' : 'present';
+        const inserted: Array<{ id: string }> =
+          await this.dataSource.manager.query(
+            `INSERT INTO attendance_records
+               (meeting_id, user_id, check_in_method, attendance_source,
+                check_in_time, first_detected_at, last_detected_at,
+                is_present, is_late, late_minutes, attendance_status)
+             VALUES ($1,$2,'door_camera','camera',$3,$3,$3,true,$4,$5,$6)
+             RETURNING id`,
+            [
+              input.meetingId,
+              input.userId,
+              input.eventTime,
+              isLate,
+              lateMinutes,
+              status,
+            ],
+          );
+        recordId = inserted?.[0]?.id;
+        if (!recordId) return;
+        eventType = 'check_in';
+      }
+
+      await this.dataSource.manager.query(
+        `INSERT INTO attendance_events
+           (meeting_id, attendance_record_id, user_id, room_id, device_id,
+            event_type, event_time, source_type)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'camera')`,
+        [
+          input.meetingId,
+          recordId,
+          input.userId,
+          input.roomId,
+          input.deviceId,
+          eventType,
+          input.eventTime,
+        ],
+      );
+
+      if (eventType === 'check_in') {
+        try {
+          this.websocketService.emitToRoom(
+            `meeting:${input.meetingId}`,
+            'meeting.attendance.updated',
+            {
+              meetingId: input.meetingId,
+              userId: input.userId,
+              attendanceStatus: isLate ? 'late' : 'present',
+              checkInTime: input.eventTime.toISOString(),
+            },
+          );
+        } catch (wsErr) {
+          this.logger.warn(
+            `WS emit meeting.attendance.updated failed: ${
+              wsErr instanceof Error ? wsErr.message : 'unknown'
+            }`,
+          );
+        }
+      }
+    } catch (e) {
+      this.logger.warn(
+        `Ghi điểm danh cuộc họp từ camera lỗi (meeting=${input.meetingId} user=${input.userId}): ${
+          e instanceof Error ? e.message : 'unknown'
+        }`,
+      );
+    }
+  }
+
+  /** Đọc số phút cho phép điểm danh vào sớm trước giờ bắt đầu (mặc định 15 phút). */
+  private async getEarlyCheckinMinutes(): Promise<number> {
+    try {
+      const rows: Array<{ config_value: string | null }> =
+        await this.dataSource.manager.query(
+          `SELECT config_value FROM system_configs
+           WHERE config_key = 'attendance.early_checkin_minutes' AND is_active = true LIMIT 1`,
+        );
+      const parsed = Number(rows[0]?.config_value);
+      if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 120) {
+        return Math.floor(parsed);
+      }
+    } catch {
+      // fallback mặc định
+    }
+    return 15;
+  }
+
   private async resolveMeeting(
     roomId: string,
     eventTime: Date,
   ): Promise<string | null> {
+    const earlyMin = await this.getEarlyCheckinMinutes();
     const rows: IdRow[] = await this.dataSource.manager.query(
       `SELECT id FROM meetings
        WHERE room_id = $1 AND status IN ('scheduled', 'in_progress')
-         AND $2 BETWEEN start_time AND end_time
+         AND $2 BETWEEN (start_time - ($3 * interval '1 minute')) AND end_time
          AND deleted_at IS NULL
-       ORDER BY start_time ASC
+       ORDER BY
+         CASE WHEN $2 >= start_time THEN 0 ELSE 1 END ASC,
+         start_time ASC
        LIMIT 1`,
-      [roomId, eventTime],
+      [roomId, eventTime, earlyMin],
     );
     return rows[0]?.id ?? null;
   }

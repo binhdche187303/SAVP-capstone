@@ -1,0 +1,147 @@
+import { ConfigService } from '@nestjs/config';
+import { DataSource } from 'typeorm';
+import { HgvisionCountingPollerService } from './hgvision-counting-poller.service.js';
+import type { HgvisionClient } from './hgvision.client.js';
+import type { ZonePresenceWriterService } from '../zones/services/zone-presence-writer.service.js';
+
+const ZONE_A = '11111111-1111-4111-8111-111111111111';
+const ZONE_B = '22222222-2222-4222-8222-222222222222';
+const DEV_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+describe('HgvisionCountingPollerService', () => {
+  let client: jest.Mocked<Pick<HgvisionClient, 'listCountingLines' | 'getCountingCounts'>>;
+  let dataSource: { query: jest.Mock };
+  let writer: jest.Mocked<Pick<ZonePresenceWriterService, 'writeCountEvent'>>;
+  let config: ConfigService;
+
+  beforeEach(() => {
+    client = {
+      listCountingLines: jest.fn(),
+      getCountingCounts: jest.fn(),
+    };
+    dataSource = { query: jest.fn() };
+    writer = {
+      writeCountEvent: jest.fn().mockResolvedValue({ presenceId: 'p-1' }),
+    };
+    config = new ConfigService({ CAMERA_PROVIDER: 'hgvision' });
+  });
+
+  it('gộp nhiều vạch đếm cùng (zone, device) và ghi count vào zone_presence_events', async () => {
+    client.listCountingLines.mockResolvedValue([
+      { line_id: 'l1', camera_name: 'Cam-A1' },
+      { line_id: 'l2', camera_name: 'Cam-A1' },
+      { line_id: 'l3', camera_name: 'Cam-B1' },
+    ]);
+    client.getCountingCounts
+      .mockResolvedValueOnce({ in_count: 5, out_count: 2 })
+      .mockResolvedValueOnce({ in_count: 3, out_count: 1 })
+      .mockResolvedValueOnce({ in_count: 4, out_count: 0 });
+
+    dataSource.query
+      .mockResolvedValueOnce([
+        {
+          id: DEV_A,
+          zone_id: ZONE_A,
+          device_code: 'CAM-A1',
+          device_name: 'Cam A1',
+          camera_name: 'Cam-A1',
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          config_key: 'hgvision.camera_channel_map',
+          config_json: { 'Cam-B1': 7 },
+        },
+        {
+          config_key: 'ivss.channel_presence_zone_map',
+          config_json: { '7': ZONE_B },
+        },
+      ]);
+
+    const svc = new HgvisionCountingPollerService(
+      client as unknown as HgvisionClient,
+      config,
+      dataSource as unknown as DataSource,
+      writer as unknown as ZonePresenceWriterService,
+    );
+
+    const res = await svc.tick(1_700_000_060_000);
+    expect(res).toEqual({ written: 2, lines: 3 });
+    expect(writer.writeCountEvent).toHaveBeenCalledTimes(2);
+    expect(writer.writeCountEvent).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        zoneId: ZONE_A,
+        deviceId: DEV_A,
+        occupancyCount: 11,
+        metadata: expect.objectContaining({
+          source: 'hgvision_counting',
+          inCount: 8,
+          outCount: 3,
+          lineIds: ['l1', 'l2'],
+        }),
+      }),
+    );
+    expect(writer.writeCountEvent).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        zoneId: ZONE_B,
+        deviceId: null,
+        occupancyCount: 4,
+      }),
+    );
+  });
+
+  it('bỏ qua các tick 0 liên tiếp nhưng vẫn ghi khi số đếm rơi từ >0 về 0', async () => {
+    client.listCountingLines.mockResolvedValue([
+      { line_id: 'l1', camera_name: 'Cam-A1' },
+    ]);
+    dataSource.query.mockImplementation((sql: string) =>
+      sql.includes('iot_devices')
+        ? Promise.resolve([
+            {
+              id: DEV_A,
+              zone_id: ZONE_A,
+              device_code: 'Cam-A1',
+              device_name: 'Cam-A1',
+              camera_name: 'Cam-A1',
+            },
+          ])
+        : Promise.resolve([]),
+    );
+
+    const svc = new HgvisionCountingPollerService(
+      client as unknown as HgvisionClient,
+      config,
+      dataSource as unknown as DataSource,
+      writer as unknown as ZonePresenceWriterService,
+    );
+
+    // Tick 1: 0 liên tiếp từ đầu → bỏ qua
+    client.getCountingCounts.mockResolvedValueOnce({ in_count: 0, out_count: 0 });
+    expect(await svc.tick(1_700_000_060_000)).toEqual({ written: 0, lines: 1 });
+
+    // Tick 2: có 6 lượt → ghi
+    client.getCountingCounts.mockResolvedValueOnce({ in_count: 4, out_count: 2 });
+    expect(await svc.tick(1_700_000_120_000)).toEqual({ written: 1, lines: 1 });
+
+    // Tick 3: rơi về 0 → ghi 1 lần để cập nhật biểu đồ về 0
+    client.getCountingCounts.mockResolvedValueOnce({ in_count: 0, out_count: 0 });
+    expect(await svc.tick(1_700_000_180_000)).toEqual({ written: 1, lines: 1 });
+
+    // Tick 4: vẫn 0 → bỏ qua
+    client.getCountingCounts.mockResolvedValueOnce({ in_count: 0, out_count: 0 });
+    expect(await svc.tick(1_700_000_240_000)).toEqual({ written: 0, lines: 1 });
+  });
+
+  it('không ném lỗi ra ngoài khi HGVision API gặp sự cố', async () => {
+    client.listCountingLines.mockRejectedValue(new Error('timeout'));
+    const svc = new HgvisionCountingPollerService(
+      client as unknown as HgvisionClient,
+      config,
+      dataSource as unknown as DataSource,
+      writer as unknown as ZonePresenceWriterService,
+    );
+    expect(await svc.tick(1_700_000_060_000)).toEqual({ written: 0, lines: 0 });
+  });
+});

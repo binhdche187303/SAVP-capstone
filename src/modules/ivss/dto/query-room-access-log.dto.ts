@@ -45,7 +45,7 @@ export class QueryRoomAccessLogDto {
   @IsOptional()
   @Transform(({ value }) => value === undefined ? undefined : Array.isArray(value) ? value : [value])
   @IsArray()
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(500, { message: 'Chỉ được lọc tối đa 500 phòng cùng lúc' })
   @IsUUID('4', { each: true })
   roomIds?: string[];
 

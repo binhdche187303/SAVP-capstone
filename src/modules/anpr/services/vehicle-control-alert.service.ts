@@ -394,7 +394,7 @@ export class VehicleControlAlertService {
          FROM users u
          JOIN user_roles ur ON ur.user_id = u.id AND ur.is_active = true
          JOIN roles r ON r.id = ur.role_id
-        WHERE r.role_code IN ('MANAGER','BUSINESS_ADMIN','SYSTEM_ADMIN')
+        WHERE r.role_code IN ('GUARD','BUSINESS_ADMIN','SYSTEM_ADMIN')
           AND u.deleted_at IS NULL`,
     );
     const ids = rows.map((r) => r.id);

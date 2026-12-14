@@ -225,18 +225,48 @@ export class HgvisionCameraImportService {
     hgNames: Set<string> | null,
   ): Promise<ImportRowResult> {
     const code = (r.code ?? '').trim();
-    const sourceName = LEGACY_CAMERA_NAMES[code.toUpperCase()] ?? code;
+    const displayName = (r.name ?? '').trim();
+    const sourceName =
+      LEGACY_CAMERA_NAMES[code.toUpperCase()] ?? (displayName || code);
     const sourceKey = sourceName.toLowerCase();
     const ip = (r.ip ?? '').trim() || null;
+    const brandRaw = (r.brand ?? '').trim().toLowerCase();
+    const brand =
+      brandRaw ||
+      (/hik/i.test(r.model ?? '')
+        ? 'hikvision'
+        : /samsung|hanwha|wisenet/i.test(r.model ?? '')
+          ? 'samsung'
+          : /dh-|dahua/i.test(r.model ?? '')
+            ? 'dahua'
+            : '');
     let zone = zoneForCode(code);
-    const base = { row: rowNo, code, ip, zone: zone?.name ?? null, hg: null };
+    let existingZoneId: string | null = null;
+    let roomId: string | null = null;
+    let resolvedRoomName: string | null = null;
+
+    const base: {
+      row: number;
+      code: string;
+      ip: string | null;
+      zone: string | null;
+      hg: ImportRowResult['hg'];
+    } = { row: rowNo, code, ip, zone: zone?.name ?? null, hg: null };
     const fail = (message: string): ImportRowResult => ({
       ...base,
       action: 'error',
       message,
     });
 
-    if (!zone && !LEGACY_CAMERA_NAMES[code.toUpperCase()])
+    const usesNewTemplate = Boolean(
+      displayName ||
+        brandRaw ||
+        (r.zoneName ?? '').trim() ||
+        (r.roomName ?? '').trim() ||
+        (r.rtspUrl ?? '').trim(),
+    );
+
+    if (!usesNewTemplate && !zone && !LEGACY_CAMERA_NAMES[code.toUpperCase()])
       return fail('Mã không thuộc khu vực nào (G-, T1-, T2-, HT-, B1-, Gate…)');
     if (
       !ip ||
@@ -251,6 +281,34 @@ export class HgvisionCameraImportService {
     seen.add(key);
     seen.add(ip);
 
+    // Khớp khu vực theo tên/mã truyền từ Excel mẫu mới (nếu có).
+    const requestedZone = (r.zoneName ?? '').trim();
+    if (requestedZone) {
+      const matchedZone = await this.findZoneByNameOrCode(requestedZone);
+      if (!matchedZone) {
+        return fail(`Không tìm thấy khu vực "${requestedZone}"`);
+      }
+      existingZoneId = matchedZone.id;
+      zone = {
+        code: matchedZone.zone_code,
+        name: matchedZone.zone_name,
+        type: matchedZone.zone_type,
+        building: matchedZone.building,
+        floor: matchedZone.floor,
+      };
+    }
+
+    // Khớp phòng theo tên/mã phòng (vd: A.512, Phòng A.512) nếu có.
+    const requestedRoom = (r.roomName ?? '').trim();
+    if (requestedRoom) {
+      const matchedRoom = await this.findRoomByNameOrCode(requestedRoom);
+      if (!matchedRoom) {
+        return fail(`Không tìm thấy phòng "${requestedRoom}"`);
+      }
+      roomId = matchedRoom.id;
+      resolvedRoomName = matchedRoom.room_name;
+    }
+
     const existing: Array<{ id: string }> = await this.dataSource.query(
       `SELECT id FROM iot_devices
         WHERE lower(device_code) = $1 OR ip_address = $2
@@ -260,7 +318,7 @@ export class HgvisionCameraImportService {
     // Các camera cổng/thang máy giữ khu vực hiện tại, hoặc lấy từ bản đồ kênh cũ.
     // Hai camera IT/sảnh được chuyển A1 tầng 1 theo yêu cầu riêng trước đó.
     const channel = LEGACY_CHANNELS[code.toUpperCase()];
-    if (channel && ![2, 6].includes(channel)) {
+    if (!requestedZone && channel && ![2, 6].includes(channel)) {
       const oldZones: Array<{ zone_code: string; zone_name: string; zone_type: string; building: string | null; floor: string | null }> =
         await this.dataSource.query(`SELECT zone_code, zone_name, zone_type, building, floor FROM zones
           WHERE deleted_at IS NULL AND (
@@ -274,66 +332,98 @@ export class HgvisionCameraImportService {
       if (oldZones[0]) zone = { code: oldZones[0].zone_code, name: oldZones[0].zone_name,
         type: oldZones[0].zone_type, building: oldZones[0].building, floor: oldZones[0].floor };
     }
-    if (!zone) return fail('Camera thang máy chưa có khu vực; cần kiểm tra ánh xạ kênh 7 trước khi import.');
-    base.zone = zone.name;
+    if (!zone && LEGACY_CAMERA_NAMES[code.toUpperCase()]) {
+      return fail('Camera thang máy chưa có khu vực; cần kiểm tra ánh xạ kênh 7 trước khi import.');
+    }
+    base.zone =
+      [zone?.name, resolvedRoomName].filter(Boolean).join(' · ') || null;
     const action = existing[0] ? 'update' : 'create';
     if (dryRun) return { ...base, action };
 
     try {
-      const zoneId = await this.ensureZone(zone);
-      const isGate = zone.type === 'gate';
+      const zoneId = existingZoneId ?? (zone ? await this.ensureZone(zone) : null);
+      const isGate = zone?.type === 'gate';
       const meta = {
         source: 'hgvision',
         camera_name: sourceName,
+        brand: brand || null,
         model: r.model?.trim() || null,
         serial: r.serial?.trim() || null,
         cabinet: r.cabinet?.trim() || null,
         drawing_no: r.drawingNo?.trim() || null,
       };
+      const deviceDisplayName =
+        displayName || (zone ? `${code} ${zone.name}` : resolvedRoomName ? `${code} ${resolvedRoomName}` : code);
       let deviceId: string;
       if (existing[0]) {
         deviceId = existing[0].id;
         await this.dataSource.query(
           `UPDATE iot_devices
-              SET device_code = $2, ip_address = $3, zone_id = $4,
+              SET device_code = $2,
+                  ip_address = $3,
+                  zone_id = COALESCE($4, zone_id),
                   metadata_json = COALESCE(metadata_json, '{}'::jsonb) || $5::jsonb,
+                  device_name = COALESCE(NULLIF($6, ''), device_name),
+                  room_id = COALESCE($7, room_id),
                   updated_at = now()
             WHERE id = $1`,
-          [existing[0].id, code, ip, zoneId, JSON.stringify(meta)],
+          [
+            existing[0].id,
+            code,
+            ip,
+            zoneId,
+            JSON.stringify(meta),
+            displayName,
+            roomId,
+          ],
         );
       } else {
         const ins: Array<{ id: string }> = await this.dataSource.query(
-          `INSERT INTO iot_devices (device_code, device_name, device_type, zone_id, ip_address, status, metadata_json)
-           VALUES ($1, $2, $3, $4, $5, 'offline', $6::jsonb) RETURNING id`,
+          `INSERT INTO iot_devices (device_code, device_name, device_type, zone_id, room_id, ip_address, status, metadata_json)
+           VALUES ($1, $2, $3, $4, $5, $6, 'offline', $7::jsonb) RETURNING id`,
           [
             code,
-            `${code} ${zone.name}`,
+            deviceDisplayName,
             isGate ? 'door_camera' : 'ip_camera',
             zoneId,
+            roomId,
             ip,
             JSON.stringify(meta),
           ],
         );
         deviceId = ins[0].id;
       }
-      await this.ensureGroupMember(zone, zoneId, deviceId);
+      if (zone && zoneId) {
+        await this.ensureGroupMember(zone, zoneId, deviceId);
+      }
     } catch (e) {
       return fail(`Lỗi lưu thiết bị: ${(e as Error).message}`);
     }
 
     if (!pushToHg) return { ...base, action, hg: 'skipped' };
-    if (!r.username?.trim() || !r.password)
+    const customRtsp = (r.rtspUrl ?? '').trim();
+    const autoRtsp =
+      !customRtsp && r.username?.trim() && r.password
+        ? this.buildRtspForBrand(brand, ip, r.username.trim(), r.password)
+        : null;
+    const rtspMainUrl = customRtsp || autoRtsp;
+
+    if (!rtspMainUrl && (!r.username?.trim() || !r.password))
       return {
         ...base,
         action,
         hg: hgNames?.has(sourceKey) ? 'exists' : 'failed',
         message: 'Thiếu tài khoản camera để thêm sang HGVision',
       };
-    // CGI này chỉ dành cho Dahua trong danh sách bản vẽ. Camera cũ là
-    // HIKVISION/SAMSUNG: bỏ CGI, lấy luồng và đổi codec qua ONVIF chuẩn bên dưới.
-    const codec = LEGACY_CAMERA_NAMES[code.toUpperCase()]
+
+    // CGI chỉ dành cho Dahua trong danh sách bản vẽ (bỏ qua với Samsung/Hikvision/RTSP).
+    const isNonDahua =
+      !!rtspMainUrl ||
+      !!LEGACY_CAMERA_NAMES[code.toUpperCase()] ||
+      brand === 'onvif';
+    const codec = isNonDahua
       ? { ok: true }
-      : await this.forceH264(ip, r.username.trim(), r.password);
+      : await this.forceH264(ip, r.username!.trim(), r.password!);
     const warn = codec.ok ? undefined : codec.message;
     if (hgNames?.has(sourceKey))
       return {
@@ -343,17 +433,28 @@ export class HgvisionCameraImportService {
         ...(warn ? { message: warn } : {}),
       };
     try {
-      await this.createWithOnvifRetry({
-        name: sourceName,
-        protocol: 'ONVIF',
-        ip,
-        port: '80',
-        username: r.username.trim(),
-        password: r.password,
-        forceH264: true,
-        group: zone.name,
-        usingAi: true,
-      });
+      if (rtspMainUrl) {
+        await this.cameras.createCamera({
+          name: sourceName,
+          protocol: 'RTSP',
+          mainUrl: rtspMainUrl,
+          forceH264: false,
+          group: zone?.name,
+          usingAi: r.usingAi ?? true,
+        });
+      } else {
+        await this.createWithOnvifRetry({
+          name: sourceName,
+          protocol: 'ONVIF',
+          ip,
+          port: '80',
+          username: r.username!.trim(),
+          password: r.password!,
+          forceH264: true,
+          group: zone?.name,
+          usingAi: r.usingAi ?? true,
+        });
+      }
       hgNames?.add(sourceKey);
       return {
         ...base,
@@ -369,6 +470,72 @@ export class HgvisionCameraImportService {
         message: `HGVision: ${(e as Error).message}${warn ? ` · ${warn}` : ''}`,
       };
     }
+  }
+
+  /** Tự sinh URL RTSP chuẩn theo hãng (tự mã hóa ký tự đặc biệt như @ trong mật khẩu). */
+  private buildRtspForBrand(
+    brand: string,
+    ip: string,
+    username: string,
+    password: string,
+  ): string | null {
+    const u = encodeURIComponent(username);
+    const p = encodeURIComponent(password);
+    if (brand === 'samsung' || brand === 'hanwha' || brand === 'wisenet') {
+      return `rtsp://${u}:${p}@${ip}:554/profile2/media.smp`;
+    }
+    if (brand === 'hikvision' || brand === 'hik') {
+      return `rtsp://${u}:${p}@${ip}:554/Streaming/Channels/101`;
+    }
+    return null;
+  }
+
+  private async findZoneByNameOrCode(input: string): Promise<{
+    id: string;
+    zone_code: string;
+    zone_name: string;
+    zone_type: string;
+    building: string | null;
+    floor: string | null;
+  } | null> {
+    const rows: Array<{
+      id: string;
+      zone_code: string;
+      zone_name: string;
+      zone_type: string;
+      building: string | null;
+      floor: string | null;
+    }> = await this.dataSource.query(
+      `SELECT id, zone_code, zone_name, zone_type, building, floor
+         FROM zones
+        WHERE deleted_at IS NULL
+          AND (lower(zone_name) = lower($1) OR lower(zone_code) = lower($1))
+        LIMIT 1`,
+      [input],
+    );
+    return rows[0] ?? null;
+  }
+
+  private async findRoomByNameOrCode(
+    input: string,
+  ): Promise<{ id: string; room_name: string } | null> {
+    const cleaned = input.replace(/^phòng\s+/i, '').trim();
+    const rows: Array<{ id: string; room_name: string }> =
+      await this.dataSource.query(
+        `SELECT id, room_name
+           FROM rooms
+          WHERE deleted_at IS NULL
+            AND (
+              lower(room_name) = lower($1)
+              OR lower(room_code) = lower($1)
+              OR lower(room_name) = lower($2)
+              OR lower(room_code) = lower($2)
+              OR lower(room_name) = lower('Phòng ' || $2)
+            )
+          LIMIT 1`,
+        [input, cleaned],
+      );
+    return rows[0] ?? null;
   }
 
   /** Thử lại khi HGVision chưa đọc được ONVIF (camera đang áp cấu hình codec mới). */

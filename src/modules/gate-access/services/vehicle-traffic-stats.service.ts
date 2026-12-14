@@ -54,7 +54,8 @@ const AGG_COLS: SourceCols = {
 const RAW_COLS: SourceCols = {
   zone: 'zone_id',
   vehicleType: "payload_json->>'vehicleType'",
-  direction: "payload_json->>'direction'",
+  direction:
+    "COALESCE(payload_json->>'gateDirection', payload_json->>'direction')",
   matchState: "payload_json->>'matchState'",
   plate: "payload_json->>'plateNumber'",
   ts: 'event_time',

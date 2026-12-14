@@ -1,5 +1,8 @@
 import { RoomType } from '../../rooms/entities/room.entity';
-import { filterRoomAnalyticsScope } from './room-analytics-scope';
+import {
+  EFFECTIVE_ROOM_BOOKINGS_CTE,
+  filterRoomAnalyticsScope,
+} from './room-analytics-scope';
 import { filterValues, type FilterSelection } from '../../../common/utils/filter-selection.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -39,8 +42,9 @@ export class RoomUsageDashboardRepository {
   ): Promise<string[]> {
     // Overlap: booking overlaps period if start < period_end AND end > period_start
     const sql = `
+      WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
       SELECT DISTINCT rb.room_id AS room_id
-      FROM room_bookings rb
+      FROM effective_room_bookings rb
       INNER JOIN meetings m ON m.id = rb.meeting_id
       INNER JOIN users u ON u.id = m.organizer_id
       WHERE u.department_id IN (
@@ -48,8 +52,6 @@ export class RoomUsageDashboardRepository {
       )
       AND rb.reserved_start_time < ($3 || ' 23:59:59.999+07')::timestamptz
       AND rb.reserved_end_time > ($2 || ' 00:00:00+07')::timestamptz
-      AND rb.status IN ('approved', 'active', 'completed', 'released')
-      AND m.deleted_at IS NULL
     `;
     const rows = await this.dataSource.query(sql, [userId, from, to]);
     return rows.map((r: { room_id: string }) => r.room_id);
@@ -117,15 +119,13 @@ export class RoomUsageDashboardRepository {
 
     // Overlap: booking contributes if it overlaps [from, to] period
     const sql = `
+      WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
       SELECT
         rb.room_id AS room_id,
         SUM(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 60)::double precision AS booked_minutes
-      FROM room_bookings rb
+      FROM effective_room_bookings rb
       INNER JOIN rooms r ON r.id = rb.room_id
-      INNER JOIN meetings m ON m.id = rb.meeting_id
-      WHERE rb.status IN ('approved', 'active', 'completed', 'released')
-        AND m.deleted_at IS NULL
-        AND rb.reserved_start_time < ($${toIdx} || ' 23:59:59.999+07')::timestamptz
+      WHERE rb.reserved_start_time < ($${toIdx} || ' 23:59:59.999+07')::timestamptz
         AND rb.reserved_end_time > ($${fromIdx} || ' 00:00:00+07')::timestamptz
         AND ${scope.clause}
       GROUP BY rb.room_id
@@ -253,6 +253,7 @@ export class RoomUsageDashboardRepository {
   ): Promise<any[]> {
     // Overlap: include meetings whose booking overlaps the period [from, to]
     const sql = `
+      WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
       SELECT
         m.id AS "meetingId",
         m.title AS title,
@@ -268,13 +269,11 @@ export class RoomUsageDashboardRepository {
         (SELECT COUNT(*)::int FROM meeting_participants mp
           WHERE mp.meeting_id = m.id
             AND mp.attendance_status = 'absent') AS "noShowCount"
-      FROM room_bookings rb
+      FROM effective_room_bookings rb
       INNER JOIN meetings m ON m.id = rb.meeting_id
       INNER JOIN users u ON u.id = m.organizer_id
-      LEFT JOIN room_booking_usages rbu ON rbu.booking_id = rb.id
+      LEFT JOIN room_booking_usages rbu ON rbu.booking_id = rb.booking_id
       WHERE rb.room_id = $1
-        AND rb.status IN ('approved', 'active', 'completed', 'released')
-        AND m.deleted_at IS NULL
         AND rb.reserved_start_time < ($3 || ' 23:59:59.999+07')::timestamptz
         AND rb.reserved_end_time > ($2 || ' 00:00:00+07')::timestamptz
       ORDER BY rb.reserved_start_time ASC
@@ -289,10 +288,7 @@ export class RoomUsageDashboardRepository {
   ): Promise<
     Array<{ date: string; meetingCount: number; bookedMinutes: number }>
   > {
-    const conditions: string[] = [
-      "rb.status IN ('approved', 'active', 'completed', 'released')",
-      'm.deleted_at IS NULL',
-    ];
+    const conditions: string[] = [];
     const values: unknown[] = [];
     let idx = 1;
 
@@ -316,11 +312,12 @@ export class RoomUsageDashboardRepository {
     values.push(from, to);
 
     const sql = `
+      WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
       SELECT
         (rb.reserved_start_time AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS date,
         COUNT(DISTINCT m.id)::int AS meeting_count,
         SUM(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 60)::double precision AS booked_minutes
-      FROM room_bookings rb
+      FROM effective_room_bookings rb
       INNER JOIN meetings m ON m.id = rb.meeting_id
       WHERE ${conditions.join(' AND ')}
       GROUP BY (rb.reserved_start_time AT TIME ZONE 'Asia/Ho_Chi_Minh')::date

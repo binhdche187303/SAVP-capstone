@@ -22,6 +22,7 @@ import {
 
 export const CAMERA_DEVICE_TYPES: readonly IoTDeviceType[] = [
   IoTDeviceType.IP_CAMERA,
+  IoTDeviceType.SECURITY_CAMERA,
   IoTDeviceType.DOOR_CAMERA,
   IoTDeviceType.ROOM_CAMERA,
   IoTDeviceType.ANPR_CAMERA,

@@ -1,6 +1,9 @@
 import type { FilterSelection } from '../../../common/utils/filter-selection';
 import { RoomType } from '../../rooms/entities/room.entity';
-import { filterRoomAnalyticsScope } from './room-analytics-scope';
+import {
+  EFFECTIVE_ROOM_BOOKINGS_CTE,
+  filterRoomAnalyticsScope,
+} from './room-analytics-scope';
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MANAGED_DEPARTMENTS_SQL } from '../../../common/utils/department-tree.util';
@@ -30,8 +33,9 @@ export class RoomUtilizationRateRepository {
     to: string,
   ): Promise<string[]> {
     const sql = `
+      WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
       SELECT DISTINCT rb.room_id AS room_id
-      FROM room_bookings rb
+      FROM effective_room_bookings rb
       INNER JOIN meetings m ON m.id = rb.meeting_id
       INNER JOIN users u ON u.id = m.organizer_id
       WHERE u.department_id IN (
@@ -39,8 +43,6 @@ export class RoomUtilizationRateRepository {
       )
       AND rb.reserved_start_time >= ($2 || ' 00:00:00+07')::timestamptz
       AND rb.reserved_start_time <= ($3 || ' 23:59:59.999+07')::timestamptz
-      AND rb.status IN ('approved', 'active', 'completed', 'released')
-      AND m.deleted_at IS NULL
     `;
     const rows = await this.dataSource.query(sql, [userId, from, to]);
     return rows.map((r: { room_id: string }) => r.room_id);
@@ -108,6 +110,7 @@ export class RoomUtilizationRateRepository {
       };
     }
 
+    const bookedConditions: string[] = [];
     const conditions: string[] = [
       "rb.status IN ('approved', 'active', 'completed', 'released')",
       'm.deleted_at IS NULL',
@@ -116,12 +119,14 @@ export class RoomUtilizationRateRepository {
     let idx = 1;
 
     if (scopeRoomIds !== null) {
+      bookedConditions.push(`rb.room_id = ANY($${idx}::uuid[])`);
       conditions.push(`rb.room_id = ANY($${idx}::uuid[])`);
       values.push(scopeRoomIds);
       idx++;
     }
 
     if (roomIdFilter) {
+      bookedConditions.push(`rb.room_id = $${idx}`);
       conditions.push(`rb.room_id = $${idx}`);
       values.push(roomIdFilter);
       idx++;
@@ -129,6 +134,12 @@ export class RoomUtilizationRateRepository {
 
     const fromIdx = idx;
     const toIdx = idx + 1;
+    bookedConditions.push(
+      `rb.reserved_start_time >= ($${fromIdx} || ' 00:00:00+07')::timestamptz`,
+    );
+    bookedConditions.push(
+      `rb.reserved_start_time <= ($${toIdx} || ' 23:59:59.999+07')::timestamptz`,
+    );
     conditions.push(
       `rb.reserved_start_time >= ($${fromIdx} || ' 00:00:00+07')::timestamptz`,
     );
@@ -138,10 +149,10 @@ export class RoomUtilizationRateRepository {
     values.push(from, to);
 
     const bookedSql = `
+      WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
       SELECT SUM(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 60)::double precision AS booked_minutes
-      FROM room_bookings rb
-      INNER JOIN meetings m ON m.id = rb.meeting_id
-      WHERE ${conditions.join(' AND ')}
+      FROM effective_room_bookings rb
+      WHERE ${bookedConditions.join(' AND ')}
     `;
     const bookedRows = await this.dataSource.query(bookedSql, values);
     const bookedMinutesSum = bookedRows?.[0]?.booked_minutes ?? 0;

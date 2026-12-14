@@ -18,7 +18,8 @@ export class VehicleHourlyRollupService implements HourlyRollup {
       `INSERT INTO kpi_vehicle_hourly
          (bucket_hour, zone_id, vehicle_type, direction, match_state, event_count)
        SELECT date_trunc('hour', event_time, 'UTC'), zone_id,
-              payload_json->>'vehicleType', payload_json->>'direction',
+              payload_json->>'vehicleType',
+              COALESCE(payload_json->>'gateDirection', payload_json->>'direction'),
               payload_json->>'matchState', COUNT(*)
        FROM iot_device_events
        WHERE event_type = 'ivss_vehicle_event' AND event_time >= $1 AND event_time < $2

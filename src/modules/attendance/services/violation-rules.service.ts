@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { UpdateViolationRulesDto } from '../dto/update-violation-rules.dto.js';
 
+const EARLY_CHECKIN_KEY = 'attendance.early_checkin_minutes';
 const LATE_KEY = 'attendance.late_grace_minutes';
 const EARLY_KEY = 'attendance.early_leave_threshold_minutes';
 
@@ -26,7 +27,7 @@ export class ViolationRulesService {
     const cfg: Array<{ config_key: string; config_value: string }> =
       await this.dataSource.query(
         `SELECT config_key, config_value FROM system_configs WHERE config_key = ANY($1)`,
-        [[LATE_KEY, EARLY_KEY]],
+        [[EARLY_CHECKIN_KEY, LATE_KEY, EARLY_KEY]],
       );
     const num = (k: string, d: number) => {
       const v = Number(cfg.find((c) => c.config_key === k)?.config_value);
@@ -34,6 +35,7 @@ export class ViolationRulesService {
     };
     return {
       rules,
+      earlyCheckinMinutes: num(EARLY_CHECKIN_KEY, 15),
       lateGraceMinutes: num(LATE_KEY, 5),
       earlyLeaveThresholdMinutes: num(EARLY_KEY, 15),
     };
@@ -92,15 +94,33 @@ export class ViolationRulesService {
         }
       }
 
-      for (const [key, val] of [
-        [LATE_KEY, dto.lateGraceMinutes],
-        [EARLY_KEY, dto.earlyLeaveThresholdMinutes],
-      ] as const) {
-        await m.query(
-          `UPDATE system_configs SET config_value = $2, version_no = version_no + 1
-            WHERE config_key = $1`,
-          [key, String(val)],
+      const thresholdEntries: Array<[string, number, string]> = [
+        [LATE_KEY, dto.lateGraceMinutes, 'Số phút ân hạn đi trễ cuộc họp'],
+        [EARLY_KEY, dto.earlyLeaveThresholdMinutes, 'Ngưỡng phút tính về sớm cuộc họp'],
+      ];
+      if (dto.earlyCheckinMinutes !== undefined) {
+        thresholdEntries.push([
+          EARLY_CHECKIN_KEY,
+          dto.earlyCheckinMinutes,
+          'Số phút cho phép điểm danh vào sớm trước giờ bắt đầu cuộc họp',
+        ]);
+      }
+      for (const [key, val, desc] of thresholdEntries) {
+        const updated = await m.query(
+          `UPDATE system_configs
+              SET config_value = $2, version_no = version_no + 1, is_active = true, updated_by = $3, updated_at = NOW()
+            WHERE config_key = $1
+            RETURNING id`,
+          [key, String(val), actorId],
         );
+        if (!Array.isArray(updated) || updated.length === 0) {
+          await m.query(
+            `INSERT INTO system_configs
+               (config_key, config_value, value_type, config_group, description, version_no, is_sensitive, is_active, updated_by)
+             VALUES ($1, $2, 'number', 'attendance', $3, 1, false, true, $4)`,
+            [key, String(val), desc, actorId],
+          );
+        }
       }
     });
     return this.getConfig(true);

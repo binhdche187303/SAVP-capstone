@@ -1811,12 +1811,33 @@ export class IotDevicesService {
           }
         | undefined;
 
-      // Config-gate (giữ pre-check): các trường hợp này KHÔNG probe, health=warning.
-      // Camera cổng / biển số gắn theo khu vực, không theo phòng → chấp nhận room HOẶC zone.
-      if (!device.roomId && !device.zoneId) {
-        is_available = false;
-        reason_code = 'DEVICE_ROOM_ASSIGNMENT_REQUIRED';
-        device.healthStatus = IoTDeviceHealthStatus.WARNING;
+      // Chỉ kiểm tra kết nối (không bắt buộc gán phòng/khu vực trước khi Ping).
+      // Nếu camera không lưu RTSP ở SAVP (vd camera đồng bộ HGVision) nhưng có IP → TCP ping trực tiếp.
+      if ((!device.streamUrl || !rtspConfig) && device.ipAddress) {
+        check_type = 'tcp_ping';
+        const timeoutMs = this.configService.get<number>(
+          'RTSP_RUNTIME_PROBE_TIMEOUT_MS',
+          5000,
+        );
+        const tcp554 = await probeTcp(device.ipAddress, 554, timeoutMs);
+        const tcp = tcp554 === 'online'
+          ? tcp554
+          : await probeTcp(device.ipAddress, 80, timeoutMs);
+        runtime_verified = true;
+        if (tcp === 'online') {
+          is_available = true;
+          reason_code = null;
+          message = 'Thiết bị phản hồi kết nối mạng (Ping thành công).';
+          device.status = IoTDeviceStatus.ONLINE;
+          device.healthStatus = IoTDeviceHealthStatus.HEALTHY;
+          device.lastSeenAt = new Date();
+        } else {
+          is_available = false;
+          reason_code = 'RTSP_UNREACHABLE';
+          message = 'Không kết nối được tới IP thiết bị (mất mạng hoặc tắt nguồn).';
+          device.status = IoTDeviceStatus.OFFLINE;
+          device.healthStatus = IoTDeviceHealthStatus.FAULTY;
+        }
       } else if (!device.streamUrl || !rtspConfig) {
         is_available = false;
         reason_code = 'RTSP_CONFIG_MISSING';

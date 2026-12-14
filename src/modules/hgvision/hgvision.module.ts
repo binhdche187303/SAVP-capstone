@@ -7,7 +7,9 @@ import { AnprModule } from '../anpr/anpr.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { HgvisionClient } from './hgvision.client.js';
 import { HGVISION_CLIENT } from './hgvision.constants.js';
+import { ZonesModule } from '../zones/zones.module.js';
 import { HgvisionPollerService } from './hgvision-poller.service.js';
+import { HgvisionCountingPollerService } from './hgvision-counting-poller.service.js';
 import { HgvisionCameraService } from './hgvision-camera.service.js';
 import { HgvisionCameraImportService } from './hgvision-camera-import.service.js';
 import { HgvisionCameraController } from './hgvision-camera.controller.js';
@@ -32,6 +34,7 @@ import { NotificationsModule } from '../notifications/notifications.module.js';
     NotificationsModule,
     AccountsModule,
     AlertsModule,
+    ZonesModule,
   ],
   controllers: [HgvisionCameraController],
   providers: [
@@ -50,6 +53,7 @@ import { NotificationsModule } from '../notifications/notifications.module.js';
         }),
     },
     HgvisionPollerService,
+    HgvisionCountingPollerService,
     HgvisionCameraService,
     HgvisionCameraImportService,
     HgvisionSnapshotService,

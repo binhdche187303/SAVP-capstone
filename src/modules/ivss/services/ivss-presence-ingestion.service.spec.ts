@@ -931,7 +931,8 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
       wire();
       await service.onFaceEvent(evt({ utc: nowIso() }));
       const q = captured.find((c) => c.sql.includes('FROM meetings'))!;
-      expect(q.sql).toContain('BETWEEN start_time AND end_time');
+      expect(q.sql).toContain("BETWEEN (start_time - ($3 * interval '1 minute')) AND end_time");
+      expect(q.params[2]).toBe(15);
       expect(q.sql).toContain('deleted_at IS NULL');
     });
 

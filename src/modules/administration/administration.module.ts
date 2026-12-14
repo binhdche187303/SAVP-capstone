@@ -20,6 +20,8 @@ import { SystemConfigController } from './controllers/system-config.controller.j
 import { SystemConfigService } from './services/system-config.service.js';
 import { ChannelMapConfigController } from './controllers/channel-map-config.controller.js';
 import { ChannelMapConfigService } from './services/channel-map-config.service.js';
+import { UiAppearanceConfigController } from './controllers/ui-appearance-config.controller.js';
+import { UiAppearanceConfigService } from './services/ui-appearance-config.service.js';
 import { AuthModule } from '../auth/auth.module.js';
 
 /**
@@ -74,6 +76,7 @@ import { AuthModule } from '../auth/auth.module.js';
     UserAuditLogsController,
     SystemConfigController,
     ChannelMapConfigController,
+    UiAppearanceConfigController,
   ],
   providers: [
     // Ghi nhật ký tự động mọi thao tác thay đổi dữ liệu (không sót module nào).
@@ -86,6 +89,7 @@ import { AuthModule } from '../auth/auth.module.js';
     AuditLogQueryRepository,
     SystemConfigService,
     ChannelMapConfigService,
+    UiAppearanceConfigService,
   ],
   exports: [TypeOrmModule, BackgroundJobsService, AuditLogsService],
 })
