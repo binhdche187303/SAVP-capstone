@@ -60,6 +60,8 @@ export interface CameraOverviewItem {
   /** Khu vực SAVP của camera (gán ở thiết bị hoặc qua ánh xạ camera → kênh → khu vực); null nếu chưa gán. */
   zoneId: string | null;
   zoneName: string | null;
+  /** Tòa nhà / nhóm gốc chứa khu vực (vd: "Tòa A", "Tòa B", "Cổng"); null nếu chưa gán. */
+  building: string | null;
   /** Phòng gán cho camera (nếu kiêm giám sát phòng họp/phòng học); null nếu chỉ theo dõi khu vực. */
   roomId: string | null;
   roomName: string | null;
@@ -180,7 +182,7 @@ export class HgvisionCameraService {
               d.metadata_json->'tags' AS tags
          FROM iot_devices d
          LEFT JOIN rooms r ON r.id = d.room_id AND r.deleted_at IS NULL
-        WHERE d.device_type IN ('ip_camera', 'door_camera', 'room_camera', 'anpr_camera', 'face_camera')`,
+        WHERE d.device_type IN ('ip_camera', 'security_camera', 'door_camera', 'room_camera', 'anpr_camera', 'face_camera')`,
     );
     const metaByName = new Map<
       string,
@@ -199,23 +201,27 @@ export class HgvisionCameraService {
         tags,
       });
     }
-    const zoneName = new Map<string, string>();
+    const zoneInfo = new Map<string, { name: string; building: string | null }>();
     if (byName.size > 0) {
-      const zones: { id: string; zone_name: string }[] = await q.query(
-        `SELECT id::text AS id, zone_name FROM zones WHERE deleted_at IS NULL AND id::text = ANY($1)`,
-        [[...new Set(byName.values())]],
-      );
-      for (const z of zones) zoneName.set(z.id, z.zone_name);
+      const zones: { id: string; zone_name: string; building: string | null }[] =
+        await q.query(
+          `SELECT id::text AS id, zone_name, building FROM zones WHERE deleted_at IS NULL AND id::text = ANY($1)`,
+          [[...new Set(byName.values())]],
+        );
+      for (const z of zones) {
+        zoneInfo.set(z.id, { name: z.zone_name, building: z.building ?? null });
+      }
     }
     const allKeys = new Set([...byName.keys(), ...metaByName.keys()]);
     for (const key of allKeys) {
       const zId = byName.get(key);
-      const zName = zId ? zoneName.get(zId) : undefined;
+      const zMeta = zId ? zoneInfo.get(zId) : undefined;
       const meta = metaByName.get(key);
-      if (zId && zName) {
+      if (zId && zMeta) {
         out.set(key, {
           id: zId,
-          name: zName,
+          name: zMeta.name,
+          building: zMeta.building,
           roomId: meta?.roomId ?? null,
           roomName: meta?.roomName ?? null,
           tags: meta?.tags ?? [],
@@ -224,6 +230,7 @@ export class HgvisionCameraService {
         out.set(key, {
           id: null,
           name: null,
+          building: null,
           roomId: meta.roomId,
           roomName: meta.roomName,
           tags: meta.tags,
@@ -715,6 +722,7 @@ export class HgvisionCameraService {
 export interface CameraZone {
   id: string | null;
   name: string | null;
+  building?: string | null;
   roomId?: string | null;
   roomName?: string | null;
   tags?: string[];
@@ -739,6 +747,7 @@ function toOverview(
     group: c.camera_group || null,
     zoneId: zone?.id ?? null,
     zoneName: zone?.name ?? null,
+    building: zone?.building ?? null,
     roomId: zone?.roomId ?? null,
     roomName: zone?.roomName ?? null,
     tags: zone?.tags ?? [],

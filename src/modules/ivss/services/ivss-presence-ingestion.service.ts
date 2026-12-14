@@ -168,7 +168,8 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         evt.utc,
         evt.allowHistorical === true,
       );
-      const meetingId = roomId
+      let effectiveRoomId = roomId;
+      let meetingId = roomId
         ? await this.resolveMeeting(roomId, eventTime)
         : null;
 
@@ -189,9 +190,24 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         );
         isParticipant = !!pr[0];
       }
+      // Hỗ trợ camera kiêm nhiều phòng (vd: T1-5 phục vụ cả P. A102 + P. A114 qua
+      // iot_devices.metadata_json.served_room_ids): nếu phòng chính không có cuộc họp
+      // phù hợp cho người này thì kiểm tra thêm các phòng phụ được gán.
+      if (roomId && (!meetingId || (userId && !isParticipant))) {
+        const alt = await this.resolveServedRoomMeeting(
+          roomId,
+          eventTime,
+          userId,
+        );
+        if (alt) {
+          effectiveRoomId = alt.roomId;
+          meetingId = alt.meetingId;
+          isParticipant = alt.isParticipant;
+        }
+      }
       const matchState = this.matchStateOf(
         userId,
-        roomId,
+        effectiveRoomId,
         isParticipant,
         isZoneContext,
       );
@@ -919,6 +935,62 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       // fallback mặc định
     }
     return 15;
+  }
+
+  private async resolveServedRoomMeeting(
+    primaryRoomId: string,
+    eventTime: Date,
+    userId: string | null,
+  ): Promise<{ roomId: string; meetingId: string; isParticipant: boolean } | null> {
+    try {
+      const devRows: Array<{ served_room_ids: unknown }> =
+        await this.dataSource.manager.query(
+          `SELECT metadata_json->'served_room_ids' AS served_room_ids
+             FROM iot_devices
+            WHERE room_id = $1
+              AND jsonb_typeof(metadata_json->'served_room_ids') = 'array'`,
+          [primaryRoomId],
+        );
+      const extraRoomIds = [
+        ...new Set(
+          devRows.flatMap((r) =>
+            Array.isArray(r.served_room_ids)
+              ? r.served_room_ids.filter(
+                  (id): id is string =>
+                    typeof id === 'string' &&
+                    UUID_RE.test(id) &&
+                    id !== primaryRoomId,
+                )
+              : [],
+          ),
+        ),
+      ];
+      if (extraRoomIds.length === 0) return null;
+
+      let fallback: { roomId: string; meetingId: string; isParticipant: boolean } | null = null;
+      for (const extraRoomId of extraRoomIds) {
+        const mId = await this.resolveMeeting(extraRoomId, eventTime);
+        if (!mId) continue;
+        let isPart = false;
+        if (userId) {
+          const pr: IdRow[] = await this.dataSource.manager.query(
+            `SELECT id FROM meeting_participants
+             WHERE meeting_id = $1 AND user_id = $2 LIMIT 1`,
+            [mId, userId],
+          );
+          isPart = !!pr[0];
+        }
+        if (isPart) {
+          return { roomId: extraRoomId, meetingId: mId, isParticipant: true };
+        }
+        if (!fallback) {
+          fallback = { roomId: extraRoomId, meetingId: mId, isParticipant: false };
+        }
+      }
+      return fallback;
+    } catch {
+      return null;
+    }
   }
 
   private async resolveMeeting(
