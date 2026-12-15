@@ -115,12 +115,13 @@ describeDb('VIS-BE-001 public visitor API', () => {
     expect(missing.body.message).toBe('Không tìm thấy lượt đăng ký với mã này');
   });
 
-  it('tìm người gặp: 1 ký tự → rỗng; tìm không dấu; không trả đối tác; chỉ 4 trường', async () => {
+  it('tìm người gặp: <3 ký tự → rỗng; tìm không dấu; không trả đối tác; chỉ 3 trường', async () => {
     const get = (q: string) => request(rig.app.getHttpServer()).get(`/api/v1/public/visitor-hosts?q=${encodeURIComponent(q)}`);
     expect((await get('a')).body.data).toEqual([]);
+    expect((await get('ng')).body.data).toEqual([]);
     const found = (await get(`${TAG} nguyen van chu`)).body.data;
     expect(found).toHaveLength(1);
-    expect(Object.keys(found[0]).sort()).toEqual(['departmentId', 'departmentName', 'fullName', 'id']);
+    expect(Object.keys(found[0]).sort()).toEqual(['departmentName', 'fullName', 'id']);
     expect((await get(`${TAG} Đối Tác`)).body.data).toEqual([]);
     const one = await request(rig.app.getHttpServer()).get(`/api/v1/public/visitor-hosts/${hostId}`);
     expect(one.body.data.fullName).toContain('Nguyễn Văn Chủ');
