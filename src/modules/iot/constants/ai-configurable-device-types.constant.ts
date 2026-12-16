@@ -11,6 +11,7 @@ import { IoTDeviceType } from '../entities/iot-device.entity.js';
  */
 export const AI_CONFIGURABLE_DEVICE_TYPES = [
   IoTDeviceType.IP_CAMERA,
+  IoTDeviceType.SECURITY_CAMERA,
   IoTDeviceType.DOOR_CAMERA,
   IoTDeviceType.ROOM_CAMERA,
   IoTDeviceType.ANPR_CAMERA,

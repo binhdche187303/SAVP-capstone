@@ -1137,6 +1137,7 @@ export class IotDevicesService {
     const allowedTypes = [
       IoTDeviceType.FACE_SERVER,
       IoTDeviceType.IP_CAMERA,
+      IoTDeviceType.SECURITY_CAMERA,
       IoTDeviceType.ROOM_CAMERA,
     ];
 
@@ -1767,6 +1768,13 @@ export class IotDevicesService {
     let runtime_verified = false;
     let reason_code: string | null = null;
     let message = 'Camera availability checked successfully';
+    // Kiểm tra kết nối chỉ đo sức khỏe: thiết bị admin đã tắt / đưa vào bảo trì giữ nguyên
+    // trạng thái đó (khôi phục sau khi các nhánh bên dưới đặt status).
+    const lockedStatus =
+      device.status === IoTDeviceStatus.DISABLED ||
+      device.status === IoTDeviceStatus.MAINTENANCE
+        ? device.status
+        : null;
 
     if (device.deviceType === IoTDeviceType.FACE_SERVER) {
       check_type = 'heartbeat_status';
@@ -1824,12 +1832,22 @@ export class IotDevicesService {
           ? tcp554
           : await probeTcp(device.ipAddress, 80, timeoutMs);
         runtime_verified = true;
-        if (tcp === 'online') {
+        if (tcp554 === 'online') {
           is_available = true;
           reason_code = null;
           message = 'Thiết bị phản hồi kết nối mạng (Ping thành công).';
           device.status = IoTDeviceStatus.ONLINE;
           device.healthStatus = IoTDeviceHealthStatus.HEALTHY;
+          device.lastSeenAt = new Date();
+        } else if (tcp === 'online') {
+          // Chỉ cổng 80 (web quản trị) trả lời: thiết bị còn mạng nhưng chưa xác nhận được
+          // cổng RTSP 554 ⇒ online nhưng cảnh báo, không coi là luồng hình hoạt động.
+          is_available = true;
+          reason_code = 'RTSP_PORT_UNVERIFIED';
+          message =
+            'Thiết bị phản hồi cổng web (80) nhưng không phản hồi cổng RTSP (554) — chưa xác nhận được luồng hình.';
+          device.status = IoTDeviceStatus.ONLINE;
+          device.healthStatus = IoTDeviceHealthStatus.WARNING;
           device.lastSeenAt = new Date();
         } else {
           is_available = false;
@@ -1902,6 +1920,8 @@ export class IotDevicesService {
         }
       }
     }
+
+    if (lockedStatus) device.status = lockedStatus;
 
     const currentMetadata = device.metadataJson || {};
 

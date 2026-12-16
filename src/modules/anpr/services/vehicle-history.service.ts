@@ -225,7 +225,7 @@ export class VehicleHistoryService {
                 ])
                 ORDER BY camera.camera_name LIMIT 1
              ) mapped ON true
-            WHERE device.device_type IN ('ip_camera', 'door_camera', 'anpr_camera', 'face_camera', 'room_camera')
+            WHERE device.device_type IN ('ip_camera', 'security_camera', 'door_camera', 'anpr_camera', 'face_camera', 'room_camera')
          )
          SELECT DISTINCT camera_name FROM (
            -- Kênh đã gán cổng: luôn hiện, không yêu cầu có sự kiện xe.

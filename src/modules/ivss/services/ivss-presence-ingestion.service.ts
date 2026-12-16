@@ -193,13 +193,16 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       // Hỗ trợ camera kiêm nhiều phòng (vd: T1-5 phục vụ cả P. A102 + P. A114 qua
       // iot_devices.metadata_json.served_room_ids): nếu phòng chính không có cuộc họp
       // phù hợp cho người này thì kiểm tra thêm các phòng phụ được gán.
+      // Chỉ chuyển sang phòng phụ khi người đó là thành viên cuộc họp ở đó, hoặc phòng chính
+      // không có cuộc họp — không đổi cuộc họp của phòng chính lấy một cuộc họp người đó cũng
+      // không tham gia. Từ đây mọi chỗ ghi (raw event, điểm danh, broadcast) dùng effectiveRoomId.
       if (roomId && (!meetingId || (userId && !isParticipant))) {
         const alt = await this.resolveServedRoomMeeting(
           roomId,
           eventTime,
           userId,
         );
-        if (alt) {
+        if (alt && (alt.isParticipant || !meetingId)) {
           effectiveRoomId = alt.roomId;
           meetingId = alt.meetingId;
           isParticipant = alt.isParticipant;
@@ -267,7 +270,8 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         szUid,
         userId,
         channelId: evt.channelId,
-        roomId,
+        roomId: effectiveRoomId,
+        ...(effectiveRoomId !== roomId ? { cameraRoomId: roomId } : {}),
         meetingId,
         direction,
         matchState,
@@ -358,7 +362,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
            RETURNING id`,
           [
             deviceId,
-            roomId,
+            effectiveRoomId,
             meetingId,
             eventTime,
             JSON.stringify(payload),
@@ -390,12 +394,12 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         this.logger.warn(
           `IVSS event ${matchState} (channel=${evt.channelId} szUid=${szUid}).`,
         );
-      } else if (meetingId && roomId && userId) {
+      } else if (meetingId && effectiveRoomId && userId) {
         // Ghi điểm danh cuộc họp từ camera nhận diện (HGVision/IVSS) sang attendance_records
         // để đồng bộ với /meeting-attendance và /attendance-points (best-effort, không vỡ ingest).
         await this.recordMeetingAttendance({
           meetingId,
-          roomId,
+          roomId: effectiveRoomId,
           userId,
           deviceId,
           eventTime,
@@ -406,7 +410,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
           // C1 gate + C3 best-effort: broadcastPresence tự nuốt lỗi, KHÔNG vỡ ingest.
           await this.broadcastPresence({
             meetingId,
-            roomId,
+            roomId: effectiveRoomId,
             userId,
             direction,
             eventTime,

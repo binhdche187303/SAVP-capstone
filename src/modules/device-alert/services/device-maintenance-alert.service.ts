@@ -79,7 +79,7 @@ export class DeviceMaintenanceAlertService {
               AND metadata_json->'changed_fields'->'status'->>'new' = 'offline'
          ) a ON true
         WHERE d.status = 'offline'
-          AND d.device_type IN ('ip_camera','door_camera','room_camera','anpr_camera')
+          AND d.device_type IN ('ip_camera','security_camera','door_camera','room_camera','anpr_camera')
           AND COALESCE(a.at, d.last_seen_at, d.updated_at) <= $1`,
       [cutoff],
     );

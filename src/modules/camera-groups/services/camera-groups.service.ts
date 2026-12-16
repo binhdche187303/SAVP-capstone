@@ -4,7 +4,7 @@ import { CameraGroupHgSyncService } from './camera-group-hg-sync.service.js';
 import { CameraGroupDevicesDto, CreateCameraGroupDto, UpdateCameraGroupDto } from '../dto/camera-group.dto.js';
 
 /** Loại thiết bị được xếp vào nhóm camera. */
-export const CAMERA_DEVICE_TYPES = ['ip_camera', 'door_camera', 'room_camera', 'anpr_camera'];
+export const CAMERA_DEVICE_TYPES = ['ip_camera', 'security_camera', 'door_camera', 'room_camera', 'anpr_camera'];
 
 export interface CameraGroupRow {
   id: string;

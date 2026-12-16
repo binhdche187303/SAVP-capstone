@@ -657,6 +657,33 @@ describe('gộp mã trùng email (cùng 1 người có 2 mã)', () => {
     expect(calls("SET employment_status = 'resigned'")).toHaveLength(1);
   });
 
+  it('cán bộ: "Nhân viên Bảo vệ" ⇒ gán GUARD; loại khác ⇒ gỡ GUARD do đồng bộ gán', async () => {
+    const staff = (loai_nhan_su: string) =>
+      makeServiceWith(
+        (a) =>
+          a === 'nhansu/ds_nhansu'
+            ? [{ ma_nhan_su: '16.001', ho: 'Nguyễn Văn', ten: 'An', email: 'an@uel.edu.vn', loai: 'CH', loai_nhan_su }]
+            : [],
+        owner('Nguyễn Văn An', '16.001'),
+      );
+    const revokeGuard = (calls: (n: string) => [string, unknown[]?][]) =>
+      calls("'{\"revokedBy\":\"uel_sync\"}'").filter(([, p]) => p?.[0] === 'GUARD');
+    const grantGuard = (calls: (n: string) => [string, unknown[]?][]) =>
+      calls('INSERT INTO user_roles').filter(([, p]) => p?.[1] === 'GUARD');
+
+    const guard = staff('Nhân viên Bảo vệ');
+    await guard.svc.start({ steps: ['staff'] });
+    expect(grantGuard(guard.calls)).toHaveLength(1);
+    expect(revokeGuard(guard.calls)).toHaveLength(0);
+
+    const driver = staff('Nhân viên Lái xe');
+    await driver.svc.start({ steps: ['staff'] });
+    expect(grantGuard(driver.calls)).toHaveLength(0);
+    const revoke = revokeGuard(driver.calls);
+    expect(revoke).toHaveLength(1);
+    expect(revoke[0][0]).toContain('ur.assigned_by IS NULL');
+  });
+
   it('giảng viên buổi học tìm theo cả mã phụ', async () => {
     const { svc, calls } = makeServiceWith(
       () => [

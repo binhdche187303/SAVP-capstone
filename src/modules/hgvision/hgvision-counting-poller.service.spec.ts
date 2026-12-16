@@ -92,6 +92,42 @@ describe('HgvisionCountingPollerService', () => {
     );
   });
 
+  it('vạch đọc counts lỗi thì lượt sau lấy bù từ mốc cũ, không mất cửa sổ', async () => {
+    client.listCountingLines.mockResolvedValue([
+      { line_id: 'l1', camera_name: 'Cam-A1' },
+    ]);
+    dataSource.query.mockImplementation((sql: string) =>
+      sql.includes('iot_devices')
+        ? Promise.resolve([
+            { id: DEV_A, zone_id: ZONE_A, device_code: 'Cam-A1', device_name: 'Cam-A1', camera_name: 'Cam-A1' },
+          ])
+        : Promise.resolve([]),
+    );
+    const svc = new HgvisionCountingPollerService(
+      client as unknown as HgvisionClient,
+      config,
+      dataSource as unknown as DataSource,
+      writer as unknown as ZonePresenceWriterService,
+    );
+
+    const t1 = 1_700_000_060; // giây
+    client.getCountingCounts.mockResolvedValueOnce({ in_count: 1, out_count: 0 });
+    await svc.tick(t1 * 1000);
+
+    // Tick 2: HGVision 502 cho l1 ⇒ không ghi, không tiến mốc.
+    client.getCountingCounts.mockRejectedValueOnce(new Error('502'));
+    await svc.tick((t1 + 60) * 1000);
+    expect(writer.writeCountEvent).toHaveBeenCalledTimes(1);
+
+    // Tick 3: đọc lại từ mốc t1 (gồm cả cửa sổ bị lỗi).
+    client.getCountingCounts.mockResolvedValueOnce({ in_count: 4, out_count: 0 });
+    await svc.tick((t1 + 120) * 1000);
+    expect(client.getCountingCounts).toHaveBeenLastCalledWith('l1', t1, t1 + 120);
+    expect(writer.writeCountEvent).toHaveBeenLastCalledWith(
+      expect.objectContaining({ occupancyCount: 4, metadata: expect.objectContaining({ windowSec: 120 }) }),
+    );
+  });
+
   it('bỏ qua các tick 0 liên tiếp nhưng vẫn ghi khi số đếm rơi từ >0 về 0', async () => {
     client.listCountingLines.mockResolvedValue([
       { line_id: 'l1', camera_name: 'Cam-A1' },

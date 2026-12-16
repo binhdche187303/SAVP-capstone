@@ -1279,6 +1279,7 @@ describe('IotDevicesService', () => {
         expect(where.deviceType).toEqual(
           In([
             IoTDeviceType.IP_CAMERA,
+            IoTDeviceType.SECURITY_CAMERA,
             IoTDeviceType.DOOR_CAMERA,
             IoTDeviceType.ROOM_CAMERA,
             IoTDeviceType.ANPR_CAMERA,
@@ -2105,14 +2106,38 @@ describe('IotDevicesService', () => {
     });
 
     // ── Config-gate: KHÔNG probe ──
-    it('AC-6: thiếu room → DEVICE_ROOM_ASSIGNMENT_REQUIRED, không probe', async () => {
+    it('AC-6: thiếu room vẫn Ping (không còn bắt buộc gán phòng trước khi kiểm tra)', async () => {
       dataSourceMock.manager.findOne.mockResolvedValue(
         camera({ roomId: null }),
       );
+      probeRtspRuntimeMock.mockResolvedValue(probeResult() as any);
       const r = await service.checkAvailability('u1', 'cam-1');
-      expect(lac(r).reason_code).toBe('DEVICE_ROOM_ASSIGNMENT_REQUIRED');
-      expect(lac(r).runtime_verified).toBe(false);
-      expect(probeRtspRuntimeMock).not.toHaveBeenCalled();
+      expect(lac(r).reason_code).not.toBe('DEVICE_ROOM_ASSIGNMENT_REQUIRED');
+      expect(probeRtspRuntimeMock).toHaveBeenCalled();
+    });
+
+    it('camera đang tắt / bảo trì: Ping thành công vẫn giữ nguyên trạng thái', async () => {
+      for (const status of ['disabled', 'maintenance']) {
+        dataSourceMock.manager.findOne.mockResolvedValue(camera({ status }));
+        probeRtspRuntimeMock.mockResolvedValue(probeResult() as any);
+        const r = await service.checkAvailability('u1', 'cam-1');
+        expect(lac(r).is_available).toBe(true);
+        expect(r.status).toBe(status);
+      }
+    });
+
+    it('TCP ping chỉ cổng 80 trả lời → online nhưng WARNING, RTSP_PORT_UNVERIFIED', async () => {
+      dataSourceMock.manager.findOne.mockResolvedValue(
+        camera({ streamUrl: null, metadataJson: {}, ipAddress: '10.0.0.9' }),
+      );
+      probeTcpMock.mockImplementation(async (_ip, port) =>
+        port === 80 ? 'online' : 'offline',
+      );
+      const r = await service.checkAvailability('u1', 'cam-1');
+      expect(lac(r).check_type).toBe('tcp_ping');
+      expect(lac(r).reason_code).toBe('RTSP_PORT_UNVERIFIED');
+      expect(r.status).toBe('online');
+      expect(r.healthStatus).toBe('warning');
     });
 
     it('1.1: camera biển số gắn khu vực (không phòng) vẫn Ping được', async () => {

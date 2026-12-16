@@ -40,6 +40,24 @@ describe('UiAppearanceConfigService', () => {
     expect(dataSource.query).toHaveBeenCalledTimes(3);
   });
 
+  it('UPDATE ... RETURNING trả [rows, rowCount] (driver postgres) mà 0 dòng ⇒ vẫn INSERT', async () => {
+    dataSource.query
+      .mockResolvedValueOnce([]) // get()
+      .mockResolvedValueOnce([[], 0]) // UPDATE: dạng thật của TypeORM
+      .mockResolvedValueOnce([]); // INSERT
+    await service.update({ branding: { systemName: 'UEL' } }, 'admin-1');
+    expect(dataSource.query).toHaveBeenCalledTimes(3);
+    expect(dataSource.query.mock.calls[2][0]).toContain('INSERT INTO system_configs');
+  });
+
+  it('UPDATE trúng 1 dòng ⇒ không INSERT', async () => {
+    dataSource.query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([[{ id: 'cfg-1' }], 1]);
+    await service.update({ branding: { systemName: 'UEL' } }, 'admin-1');
+    expect(dataSource.query).toHaveBeenCalledTimes(2);
+  });
+
   it('chặn đường dẫn javascript: không an toàn ở logo/link', async () => {
     await expect(
       service.update(

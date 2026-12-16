@@ -199,6 +199,52 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
     expect(p.meetingId).toBe(MEETING_UUID);
   });
 
+  describe('camera kiêm nhiều phòng (served_room_ids)', () => {
+    const ROOM2 = '44444444-4444-4444-8444-444444444444';
+    const MEETING2 = '55555555-5555-4555-8555-555555555555';
+    const wireMultiRoom = (opts: { primaryMeeting: boolean; participantOf: string[] }) => {
+      wire();
+      const base = dsMock.manager.query.getMockImplementation();
+      dsMock.manager.query.mockImplementation((sql: string, params: any[]) => {
+        if (sql.includes("metadata_json->'served_room_ids'")) {
+          captured.push({ sql, params });
+          return Promise.resolve([{ served_room_ids: [ROOM2] }]);
+        }
+        if (sql.includes('FROM meetings') && params?.includes(ROOM2)) {
+          captured.push({ sql, params });
+          return Promise.resolve([{ id: MEETING2 }]);
+        }
+        if (sql.includes('FROM meetings') && params?.includes(ROOM_UUID) && !opts.primaryMeeting) {
+          captured.push({ sql, params });
+          return Promise.resolve([]);
+        }
+        if (sql.includes('FROM meeting_participants')) {
+          captured.push({ sql, params });
+          return Promise.resolve(opts.participantOf.includes(params?.[0]) ? [{ id: 'p' }] : []);
+        }
+        return base(sql, params);
+      });
+    };
+
+    it('thành viên cuộc họp ở phòng phụ ⇒ raw event + payload ghi phòng phụ', async () => {
+      wireMultiRoom({ primaryMeeting: true, participantOf: [MEETING2] });
+      await service.onFaceEvent(evt());
+      expect(insert()!.params[1]).toBe(ROOM2);
+      const p = payloadOf();
+      expect(p.roomId).toBe(ROOM2);
+      expect(p.cameraRoomId).toBe(ROOM_UUID);
+      expect(p.meetingId).toBe(MEETING2);
+      expect(p.matchState).toBe('matched');
+    });
+
+    it('không tham gia họp ở phòng phụ ⇒ giữ cuộc họp + phòng chính', async () => {
+      wireMultiRoom({ primaryMeeting: true, participantOf: [] });
+      await service.onFaceEvent(evt());
+      expect(insert()!.params[1]).toBe(ROOM_UUID);
+      expect(payloadOf().meetingId).toBe(MEETING_UUID);
+    });
+  });
+
   it('C1: INSERT dùng event_type=ivss_face_event + source_protocol=ivss', async () => {
     wire();
     await service.onFaceEvent(evt());

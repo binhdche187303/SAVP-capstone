@@ -458,7 +458,7 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
       expect(c.sql).toContain('WITH configured_cameras AS');
       expect(c.sql).toContain('FROM inventory_cameras');
       expect(c.sql).toContain('gate_map.config_json->>camera.mapped_channel');
-      expect(c.sql).toContain("device.device_type IN ('ip_camera', 'door_camera', 'anpr_camera', 'face_camera', 'room_camera')");
+      expect(c.sql).toContain("device.device_type IN ('ip_camera', 'security_camera', 'door_camera', 'anpr_camera', 'face_camera', 'room_camera')");
       expect(c.sql).toContain("gate_zone.zone_type = 'gate'");
       expect(c.sql).toContain("gate_zone.deleted_at IS NULL");
       expect(c.sql).toContain("gate_map.config_key = 'ivss.channel_zone_map'");

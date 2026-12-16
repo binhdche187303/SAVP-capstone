@@ -119,7 +119,7 @@ export class RecordingSessionService {
       });
     }
     const device = deviceRows[0];
-    if (!['ip_camera', 'room_camera'].includes(device.device_type)) {
+    if (!['ip_camera', 'security_camera', 'room_camera'].includes(device.device_type)) {
       throw new BadRequestException({
         code: 'INVALID_VIDEO_SOURCE_DEVICE',
         message: 'cameraDeviceId must reference an RTSP-capable room camera.',

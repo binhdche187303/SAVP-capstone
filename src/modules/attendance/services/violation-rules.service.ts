@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import { UpdateViolationRulesDto } from '../dto/update-violation-rules.dto.js';
 
 const EARLY_CHECKIN_KEY = 'attendance.early_checkin_minutes';
@@ -106,14 +107,14 @@ export class ViolationRulesService {
         ]);
       }
       for (const [key, val, desc] of thresholdEntries) {
-        const updated = await m.query(
+        const updated = returnedRows<{ id: string }>(await m.query(
           `UPDATE system_configs
               SET config_value = $2, version_no = version_no + 1, is_active = true, updated_by = $3, updated_at = NOW()
             WHERE config_key = $1
             RETURNING id`,
           [key, String(val), actorId],
-        );
-        if (!Array.isArray(updated) || updated.length === 0) {
+        ));
+        if (updated.length === 0) {
           await m.query(
             `INSERT INTO system_configs
                (config_key, config_value, value_type, config_group, description, version_no, is_sensitive, is_active, updated_by)

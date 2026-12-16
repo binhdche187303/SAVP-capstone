@@ -38,6 +38,7 @@ import type { AssignZoneDevicesDto } from '../dto/assign-zone-devices.dto.js';
  */
 const ZONE_ASSIGNABLE_DEVICE_TYPES: readonly IoTDeviceType[] = [
   IoTDeviceType.IP_CAMERA,
+  IoTDeviceType.SECURITY_CAMERA,
   IoTDeviceType.DOOR_CAMERA,
   IoTDeviceType.ROOM_CAMERA,
   IoTDeviceType.ANPR_CAMERA,

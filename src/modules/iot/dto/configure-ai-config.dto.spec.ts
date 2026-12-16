@@ -16,9 +16,10 @@ const errOn = (
 ) => errors.find((e) => e.property === property)?.constraints;
 
 describe('AI_CONFIGURABLE_DEVICE_TYPES (UC-96)', () => {
-  it('đúng 6 loại (+ ANPR_CAMERA 2.2.1) (= allowlist UC-94), không MICROPHONE/CAPTURE_AGENT/DISPLAY', () => {
+  it('đúng 7 loại (+ ANPR_CAMERA 2.2.1, SECURITY_CAMERA) (= allowlist UC-94), không MICROPHONE/CAPTURE_AGENT/DISPLAY', () => {
     expect([...AI_CONFIGURABLE_DEVICE_TYPES]).toEqual([
       IoTDeviceType.IP_CAMERA,
+      IoTDeviceType.SECURITY_CAMERA,
       IoTDeviceType.DOOR_CAMERA,
       IoTDeviceType.ROOM_CAMERA,
       IoTDeviceType.ANPR_CAMERA,

@@ -748,8 +748,13 @@ export class UelSyncService implements OnModuleInit {
         }
         const role = staffRoleOf(row.loai, row.loai_nhan_su);
         await this.ensureRole(userId, role);
-        // Chỉ thêm, không tự gỡ: GUARD có thể đã được gán tay cho người khác loại nhân sự.
-        if (!resigned && isGuardStaffType(row.loai_nhan_su)) await this.ensureRole(userId, 'GUARD');
+        // GUARD theo loai_nhan_su "Nhân viên Bảo vệ". Không còn là bảo vệ (đổi loại / nghỉ) ⇒ gỡ
+        // GUARD do đồng bộ gán; GUARD admin gán tay (assigned_by có giá trị) giữ nguyên.
+        if (!resigned && isGuardStaffType(row.loai_nhan_su)) {
+          await this.ensureRole(userId, 'GUARD');
+        } else {
+          await this.revokeSyncRole('GUARD', 'u.id = $2', [userId]);
+        }
         if (role === 'EMPLOYEE') {
           // Bản cũ gán TEACHER cho mọi cán bộ CH thuộc Khoa ⇒ gỡ nếu không dạy lớp HP nào.
           await this.revokeSyncRole(

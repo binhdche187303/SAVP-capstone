@@ -38,11 +38,14 @@ interface ZoneBucketAcc {
   outCount: number;
   lineIds: string[];
   cameraNames: Set<string>;
+  fromSec: number;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
 const MIN_POLL_INTERVAL_MS = 10_000;
 const INITIAL_DELAY_MS = 5_000;
+/** Lấy bù tối đa 1 giờ cho vạch bị lỗi liên tiếp (tránh 1 cửa sổ quá dài sau sự cố kéo dài). */
+const MAX_CATCHUP_SEC = 3_600;
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -72,6 +75,11 @@ export class HgvisionCountingPollerService
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private lastWindowEndSec = 0;
+  /**
+   * Mốc cuối đã ghi xong của từng vạch. Chỉ tiến khi đọc counts + ghi DB thành công, để lượt
+   * sau lấy bù cửa sổ bị lỗi (HGVision timeout/5xx) thay vì mất hẳn lưu lượng của khoảng đó.
+   */
+  private readonly lineWindowEndSec = new Map<string, number>();
   /** Ghi nhớ lượt trước của từng (zone, device) để bỏ qua các tick 0 liên tiếp. */
   private readonly lastCountByKey = new Map<string, number>();
 
@@ -133,8 +141,17 @@ export class HgvisionCountingPollerService
       const lines = await this.client.listCountingLines();
       if (!Array.isArray(lines) || lines.length === 0) {
         this.lastWindowEndSec = nowSec;
+        this.lineWindowEndSec.clear();
         return { written: 0, lines: 0 };
       }
+      const lineFromSec = (lineId: string): number => {
+        const last = this.lineWindowEndSec.get(lineId);
+        if (last === undefined || last >= nowSec) return fromSec;
+        return Math.max(last, nowSec - MAX_CATCHUP_SEC);
+      };
+      const advance = (lineIds: string[]) => {
+        for (const id of lineIds) this.lineWindowEndSec.set(id, nowSec);
+      };
 
       const targetResolver = await this.buildCameraTargetResolver();
       const buckets = new Map<string, ZoneBucketAcc>();
@@ -142,10 +159,14 @@ export class HgvisionCountingPollerService
       for (const line of lines) {
         if (!line?.line_id || !line?.camera_name) continue;
         const target = targetResolver(line.camera_name);
-        if (!target) continue;
+        if (!target) {
+          advance([line.line_id]);
+          continue;
+        }
 
-        const counts = await this.fetchLineCounts(line, fromSec, nowSec);
-        if (!counts) continue;
+        const lineFrom = lineFromSec(line.line_id);
+        const counts = await this.fetchLineCounts(line, lineFrom, nowSec);
+        if (!counts) continue; // giữ mốc cũ ⇒ lượt sau lấy bù
 
         const key = `${target.zoneId}::${target.deviceId ?? ''}`;
         let acc = buckets.get(key);
@@ -157,6 +178,7 @@ export class HgvisionCountingPollerService
             outCount: 0,
             lineIds: [],
             cameraNames: new Set<string>(),
+            fromSec: lineFrom,
           };
           buckets.set(key, acc);
         }
@@ -164,17 +186,20 @@ export class HgvisionCountingPollerService
         acc.outCount += counts.outCount;
         acc.lineIds.push(line.line_id);
         acc.cameraNames.add(line.camera_name);
+        acc.fromSec = Math.min(acc.fromSec, lineFrom);
       }
 
       const eventTime = new Date(nowSec * 1000);
-      const windowSec = Math.max(1, nowSec - fromSec);
       let written = 0;
 
       for (const [key, acc] of buckets) {
         const total = Math.max(0, acc.inCount + acc.outCount);
         const prev = this.lastCountByKey.get(key) ?? 0;
         // Bỏ qua các tick 0 liên tiếp để không làm phình bảng; vẫn ghi khi rơi từ >0 về 0.
-        if (total === 0 && prev === 0) continue;
+        if (total === 0 && prev === 0) {
+          advance(acc.lineIds);
+          continue;
+        }
 
         try {
           await this.zonePresenceWriter.writeCountEvent({
@@ -188,10 +213,11 @@ export class HgvisionCountingPollerService
               lineIds: acc.lineIds,
               inCount: acc.inCount,
               outCount: acc.outCount,
-              windowSec,
+              windowSec: Math.max(1, nowSec - acc.fromSec),
             },
           });
           this.lastCountByKey.set(key, total);
+          advance(acc.lineIds);
           written++;
         } catch (e) {
           this.logger.warn(
@@ -200,6 +226,11 @@ export class HgvisionCountingPollerService
         }
       }
 
+      // Bỏ mốc của vạch đã bị xóa trên HGVision.
+      const liveIds = new Set(lines.map((l) => l?.line_id).filter(Boolean));
+      for (const id of [...this.lineWindowEndSec.keys()]) {
+        if (!liveIds.has(id)) this.lineWindowEndSec.delete(id);
+      }
       this.lastWindowEndSec = nowSec;
       return { written, lines: lines.length };
     } catch (e) {

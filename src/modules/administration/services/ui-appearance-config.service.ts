@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import {
   DEFAULT_UI_APPEARANCE_CONFIG,
   type UiAppearanceConfig,
@@ -146,7 +147,7 @@ export class UiAppearanceConfigService {
     value: UiAppearanceConfig,
     actorId: string,
   ): Promise<void> {
-    const updated: Array<{ id: string }> = await this.dataSource.query(
+    const updated = returnedRows<{ id: string }>(await this.dataSource.query(
       `UPDATE system_configs
           SET config_json = $2::jsonb,
               version_no = version_no + 1,
@@ -156,7 +157,7 @@ export class UiAppearanceConfigService {
         WHERE config_key = $1
         RETURNING id`,
       [UI_APPEARANCE_CONFIG_KEY, JSON.stringify(value), actorId],
-    );
+    ));
     if (!updated.length) {
       await this.dataSource.query(
         `INSERT INTO system_configs
