@@ -396,7 +396,7 @@ export class AttendancePenaltyReportService {
           ) ar ON TRUE
          WHERE m.deleted_at IS NULL AND m.attendance_enabled
            AND m.status <> 'cancelled'
-           AND (m.status = 'completed' OR m.end_time < NOW())
+           AND (m.end_time < NOW() OR (m.status = 'completed' AND m.start_time <= NOW()))
            AND m.start_time >= $1 AND m.start_time < $2
       ),
       rows AS (

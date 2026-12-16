@@ -218,7 +218,7 @@ export class VpdtPublicService {
                 CASE
                   WHEN m.status = 'cancelled' THEN 'unmarked'
                   WHEN mp.excuse_status = 'approved' OR ar.violation_rule_code = 'EXCUSED' THEN 'excused'
-                  WHEN ar.id IS NULL AND (m.status = 'completed' OR m.end_time < NOW()) THEN 'absent'
+                  WHEN ar.id IS NULL AND (m.end_time < NOW() OR (m.status = 'completed' AND m.start_time <= NOW())) THEN 'absent'
                   WHEN ar.id IS NULL THEN 'unmarked'
                   WHEN ar.attendance_status = 'left_early' OR ar.left_early THEN 'leftEarly'
                   WHEN ar.attendance_status = 'late' OR ar.is_late THEN 'late'
