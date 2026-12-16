@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
 import { SwaggerModule } from '@nestjs/swagger';
 import { json, urlencoded } from 'express';
 import { join } from 'path';
@@ -8,6 +9,7 @@ import { AppModule } from './app.module';
 import { useContainer } from 'class-validator';
 import { buildSwaggerConfig, SWAGGER_DOCS_PATH } from './config/swagger.config';
 import { deviceCallbackTimeout } from './config/device-callback-timeout.middleware';
+import { swaggerBasicAuth } from './config/swagger-basic-auth.middleware';
 import { auditRequestContextMiddleware } from './common/utils/audit-request-context';
 
 // Nest mac dinh dung body-parser cua express voi limit 100kb — qua nho cho
@@ -102,8 +104,20 @@ async function bootstrap() {
   });
 
   // Swagger/OpenAPI docs phơi toàn bộ bề mặt API ⇒ mặc định TẮT; chỉ bật ở môi trường dev/nội bộ (SWAGGER_ENABLED=true).
+  // Bật thì BẮT BUỘC có SWAGGER_USER/SWAGGER_PASSWORD (Basic Auth) — thiếu thì không mount, tránh lộ công khai.
   const swaggerEnabled = configService.get<boolean>('SWAGGER_ENABLED', false);
-  if (swaggerEnabled) {
+  const swaggerUser = configService.get<string>('SWAGGER_USER', '') ?? '';
+  const swaggerPassword = configService.get<string>('SWAGGER_PASSWORD', '') ?? '';
+  if (swaggerEnabled && !(swaggerUser && swaggerPassword)) {
+    Logger.warn(
+      'SWAGGER_ENABLED=true nhưng thiếu SWAGGER_USER/SWAGGER_PASSWORD ⇒ KHÔNG bật /api/docs.',
+      'Bootstrap',
+    );
+  } else if (swaggerEnabled) {
+    app.use(
+      [`/${SWAGGER_DOCS_PATH}`, `/${SWAGGER_DOCS_PATH}-json`, `/${SWAGGER_DOCS_PATH}-yaml`],
+      swaggerBasicAuth(swaggerUser, swaggerPassword),
+    );
     const document = SwaggerModule.createDocument(app, buildSwaggerConfig());
     SwaggerModule.setup(SWAGGER_DOCS_PATH, app, document, {
       // Không lưu token Bearer vào localStorage của trình duyệt.

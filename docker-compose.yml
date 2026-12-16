@@ -64,6 +64,8 @@ services:
       MOCK_RECORDING_ENABLED: ${MOCK_RECORDING_ENABLED:-false}
       # Trang tài liệu API /api/v1/docs — tắt ở production để không lộ toàn bộ danh sách API.
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      SWAGGER_USER: ${SWAGGER_USER:-}
+      SWAGGER_PASSWORD: ${SWAGGER_PASSWORD:-}
       TRANSCRIPTION_PROVIDER: ${DOCKER_TRANSCRIPTION_PROVIDER:-mock}
       REDIS_HOST: redis
       REDIS_PORT: 6379
