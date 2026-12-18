@@ -100,6 +100,7 @@ export class AttendancePenaltyReportService {
     const items = await this.dataSource.query(
       `${this.baseCte()}
        SELECT meeting_id AS "meetingId", meeting_code AS "meetingCode", title, start_time AS "startTime",
+              end_time AS "endTime", meeting_phase AS phase,
               category, points, late_minutes AS "lateMinutes",
               excuse_status AS "excuseStatus", excuse_reason AS "excuseReason",
               excuse_review_note AS "excuseReviewNote"
@@ -142,6 +143,8 @@ export class AttendancePenaltyReportService {
               COUNT(*) FILTER (WHERE r.category = 'left_early')::int AS "leftEarly",
               COUNT(*) FILTER (WHERE r.category = 'absent')::int AS absent,
               COUNT(*) FILTER (WHERE r.category = 'excused')::int AS excused,
+              COUNT(*) FILTER (WHERE r.category = 'not_arrived')::int AS "notArrived",
+              COUNT(*) FILTER (WHERE r.category = 'upcoming')::int AS upcoming,
               COUNT(*) FILTER (WHERE r.excuse_status = 'pending')::int AS "pendingExcuses",
               COALESCE(SUM(r.points), 0)::int AS "totalPoints"
          FROM users u
@@ -198,12 +201,15 @@ export class AttendancePenaltyReportService {
        SELECT r.meeting_id AS "meetingId", r.meeting_code AS "meetingCode", r.title,
               r.start_time AS "startTime", r.end_time AS "endTime",
               rm.room_name AS "roomName", h.full_name AS "hostName",
+              r.meeting_phase AS phase,
               COUNT(*)::int AS invited,
               COUNT(*) FILTER (WHERE r.category = 'present')::int AS present,
               COUNT(*) FILTER (WHERE r.category = 'late')::int AS late,
               COUNT(*) FILTER (WHERE r.category = 'left_early')::int AS "leftEarly",
               COUNT(*) FILTER (WHERE r.category = 'absent')::int AS absent,
               COUNT(*) FILTER (WHERE r.category = 'excused')::int AS excused,
+              COUNT(*) FILTER (WHERE r.category = 'not_arrived')::int AS "notArrived",
+              COUNT(*) FILTER (WHERE r.category = 'upcoming')::int AS upcoming,
               COUNT(*) FILTER (WHERE r.excuse_status = 'pending')::int AS "pendingExcuses",
               COALESCE(SUM(r.points), 0)::int AS "totalPoints"
          FROM rows r
@@ -212,7 +218,7 @@ export class AttendancePenaltyReportService {
          LEFT JOIN rooms rm ON rm.id = r.room_id
         WHERE ($3::uuid[] IS NULL OR u.department_id IN (${departmentSubtreeOfParam('$3')}))
           AND ($4::text IS NULL OR lower(r.title) LIKE $4 OR lower(COALESCE(r.meeting_code, '')) LIKE $4)
-        GROUP BY r.meeting_id, r.meeting_code, r.title, r.start_time, r.end_time, rm.room_name, h.full_name
+        GROUP BY r.meeting_id, r.meeting_code, r.title, r.start_time, r.end_time, rm.room_name, h.full_name, r.meeting_phase
         ORDER BY r.start_time DESC`,
       [range.from, range.to, deptFilter, search],
     );
@@ -278,7 +284,8 @@ export class AttendancePenaltyReportService {
           m.organizer_id = $2 OR m.host_id = $2 OR EXISTS (
             SELECT 1 FROM meeting_participants member WHERE member.meeting_id = m.id
               AND member.user_id = $2 AND member.invitation_status <> 'declined'))
-          AND (m.status IN ('completed', 'cancelled') OR (m.status IN ('scheduled', 'in_progress') AND m.end_time < NOW()))` : 'AND m.attendance_enabled'}`,
+          AND (m.status IN ('completed', 'cancelled', 'in_progress')
+               OR (m.status = 'scheduled' AND (m.end_time < NOW() OR m.start_time <= NOW())))` : 'AND m.attendance_enabled'}`,
       personalHistory ? [meetingId, actorId] : [meetingId],
     );
     if (!meeting) {
@@ -296,7 +303,8 @@ export class AttendancePenaltyReportService {
               r.check_in_time AS "checkInTime", r.check_out_time AS "checkOutTime",
               ${personalHistory ? "COALESCE(r.category, 'not_recorded') AS category" : 'r.category'}, r.points, r.late_minutes AS "lateMinutes",
               r.excuse_status AS "excuseStatus", r.excuse_reason AS "excuseReason",
-              r.excuse_review_note AS "excuseReviewNote", r.record_note AS note
+              r.excuse_review_note AS "excuseReviewNote", r.record_note AS note,
+              r.meeting_phase AS phase
          ${personalHistory ? `FROM users u LEFT JOIN rows r ON r.user_id = u.id AND r.meeting_id = $3::uuid` : 'FROM rows r JOIN users u ON u.id = r.user_id'}
          LEFT JOIN departments d ON d.id = u.department_id
         WHERE ${personalHistory ? `(u.id = $5::uuid OR EXISTS (
@@ -410,7 +418,10 @@ export class AttendancePenaltyReportService {
   }
 
   /**
-   * CTE "rows": 1 dòng / (cuộc họp đã kết thúc có điểm danh, thành viên).
+   * CTE "rows": 1 dòng / (cuộc họp có điểm danh, thành viên) — cuộc họp đã kết thúc + mọi cuộc
+   * họp trong ngày hôm nay (đang diễn ra / sắp diễn ra) để theo dõi ra vào real time.
+   * Chưa kết thúc: chưa ghi nhận ⇒ 'not_arrived' (đang họp) / 'upcoming' (chưa tới giờ), chưa
+   * trừ điểm; chỉ khi kết thúc mới chốt 'absent' + điểm theo quy định.
    * $1 = from, $2 = to (theo giờ bắt đầu họp).
    */
   private baseCte() {
@@ -419,10 +430,13 @@ export class AttendancePenaltyReportService {
         SELECT m.id AS meeting_id, m.meeting_code, m.title, m.start_time, m.end_time, m.host_id, m.room_id,
                m.attendee_scope,
                mp.user_id, mp.excuse_status, mp.excuse_reason, mp.excuse_review_note,
+               ph.phase AS meeting_phase,
                ar.late_minutes, ar.penalty_points AS record_points,
                ar.check_in_time, ar.check_out_time, ar.note AS record_note,
                CASE
                  WHEN mp.excuse_status = 'approved' OR ar.violation_rule_code = 'EXCUSED' THEN 'excused'
+                 WHEN ph.phase = 'upcoming' AND (ar.id IS NULL OR ar.attendance_status = 'absent') THEN 'upcoming'
+                 WHEN ph.phase = 'in_progress' AND (ar.id IS NULL OR ar.attendance_status = 'absent') THEN 'not_arrived'
                  WHEN ar.id IS NULL THEN 'absent'
                  WHEN ar.attendance_status = 'left_early' OR ar.left_early THEN 'left_early'
                  WHEN ar.attendance_status = 'late' OR ar.is_late THEN 'late'
@@ -430,6 +444,13 @@ export class AttendancePenaltyReportService {
                  ELSE 'present'
                END AS category
           FROM meetings m
+          CROSS JOIN LATERAL (
+            SELECT CASE
+                     WHEN m.end_time < NOW() OR m.status = 'completed' THEN 'ended'
+                     WHEN m.start_time <= NOW() THEN 'in_progress'
+                     ELSE 'upcoming'
+                   END AS phase
+          ) ph
           JOIN meeting_participants mp ON mp.meeting_id = m.id AND mp.invitation_status <> 'declined'
           LEFT JOIN LATERAL (
             SELECT a.* FROM attendance_records a
@@ -438,13 +459,15 @@ export class AttendancePenaltyReportService {
           ) ar ON TRUE
          WHERE m.deleted_at IS NULL AND m.attendance_enabled
            AND m.status <> 'cancelled'
-           AND (m.end_time < NOW() OR (m.status = 'completed' AND m.start_time <= NOW()))
+           AND (ph.phase = 'ended'
+                OR (m.start_time AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                   <= (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)
            AND m.start_time >= $1 AND m.start_time < $2
       ),
       rows AS (
         -- Điểm: đã duyệt lý do / lịch toàn thể VPĐT (attendee_scope='ALL') ⇒ 0; bản ghi đã chốt ⇒ giữ; còn lại theo quy định.
         SELECT b.*,
-               CASE WHEN b.category = 'excused' OR b.attendee_scope = 'ALL' THEN 0
+               CASE WHEN b.category = 'excused' OR b.attendee_scope = 'ALL' OR b.meeting_phase <> 'ended' THEN 0
                     ELSE COALESCE(b.record_points, vr.penalty_points, 0)
                END AS points
           FROM base b
@@ -454,15 +477,19 @@ export class AttendancePenaltyReportService {
       )`;
   }
 
-  private summarize(items: Array<{ category: string; points: number | string; excuseStatus: string | null }>) {
+  private summarize(items: Array<{ category: string; points: number | string; excuseStatus: string | null; phase?: string }>) {
     const count = (c: string) => items.filter((i) => i.category === c).length;
     return {
       totalMeetings: items.length,
+      // Đã kết thúc ⇒ đã chốt tình trạng + điểm (cuộc họp trong ngày chưa kết thúc chưa tính).
+      evaluatedMeetings: items.filter((i) => !i.phase || i.phase === 'ended').length,
       present: count('present'),
       late: count('late'),
       leftEarly: count('left_early'),
       absent: count('absent'),
       excused: count('excused'),
+      notArrived: count('not_arrived'),
+      upcoming: count('upcoming'),
       pendingExcuses: items.filter((i) => i.excuseStatus === 'pending').length,
       totalPoints: items.reduce((s, i) => s + Number(i.points), 0),
     };
