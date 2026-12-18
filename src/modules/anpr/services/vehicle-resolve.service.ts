@@ -208,6 +208,12 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
           [String(evt.channelId)],
         );
 
+        // Lượt xe đã ghi rồi (HGVision quét lại lịch sử sau mỗi lần khởi động lại; chống trùng
+        // in-memory của poller mất khi restart) → bỏ qua, KHÔNG ghi thêm dòng/cảnh báo.
+        if (await this.isAlreadyRecorded(manager, evt.channelId, evt.plateNumber, eventTime)) {
+          return true;
+        }
+
         const wasMerged = await this.mergeIntoRecentEvent(
           manager,
           evt.channelId,
@@ -384,6 +390,41 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
    * đóng race window giữa "SELECT thấy/không thấy" và "ghi". KHÔNG đổi logic
    * SELECT/similarity/UPDATE bên trong — chỉ đổi nguồn connection thực thi.
    */
+  /**
+   * Đã có dòng cùng kênh, cùng biển (biển gốc hoặc một lần đọc đã gộp) bao trùm thời điểm
+   * này chưa? Dòng gộp giữ event_time = lần đọc CUỐI, nên lượt đọc t thuộc dòng đó khi
+   * event_time ∈ [t, t + MAX_MERGE_DURATION]. Không dùng created_at — replay tới muộn hàng giờ.
+   */
+  private async isAlreadyRecorded(
+    manager: EntityManager,
+    channelId: number,
+    plateNumber: string,
+    eventTime: Date,
+  ): Promise<boolean> {
+    try {
+      const rows: Array<{ id: string }> | undefined = await manager.query(
+        `SELECT id FROM iot_device_events
+          WHERE event_type = 'ivss_vehicle_event'
+            AND payload_json->>'channelId' = $1
+            AND event_time BETWEEN $2::timestamptz AND $3::timestamptz
+            AND (payload_json->>'plateNumber' = $4 OR payload_json->'rawReads' ? $4)
+          LIMIT 1`,
+        [
+          String(channelId),
+          eventTime,
+          new Date(eventTime.getTime() + MAX_MERGE_DURATION_SECONDS * 1000),
+          plateNumber,
+        ],
+      );
+      return !!rows?.length;
+    } catch (e) {
+      this.logger.warn(
+        `isAlreadyRecorded failed (plate=${plateNumber}): ${e instanceof Error ? e.message : 'unknown'}`,
+      );
+      return false;
+    }
+  }
+
   private async mergeIntoRecentEvent(
     manager: EntityManager,
     channelId: number,

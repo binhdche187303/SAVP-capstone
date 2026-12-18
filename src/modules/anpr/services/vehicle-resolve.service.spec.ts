@@ -446,6 +446,30 @@ describe('VehicleResolveService (VRE-001 / UC5)', () => {
   });
 
   // ── B3 (GAW-001): readers channel_zone/direction_map + resolveUserByPlate mở rộng ──
+  describe('Replay HGVision sau khởi động lại: lượt xe đã ghi KHÔNG ghi trùng', () => {
+    it('đã có dòng cùng kênh + biển bao trùm thời điểm → không INSERT, không cảnh báo, không gate log', async () => {
+      wire(GATE);
+      const base = dsMock.manager.query.getMockImplementation();
+      dsMock.manager.query.mockImplementation((sql: string, params: any[]) => {
+        if (sql.includes("payload_json->'rawReads' ? $4")) return Promise.resolve([{ id: 'old' }]);
+        return base(sql, params);
+      });
+      await service.onVehicleEvent(evt({ utc: new Date().toISOString() }));
+      expect(insert()).toBeUndefined();
+      expect(alertMock.evaluate).not.toHaveBeenCalled();
+      expect(gateMock.writeGateLog).not.toHaveBeenCalled();
+    });
+
+    it('chưa có → ghi bình thường; câu kiểm tra dùng event_time (không created_at)', async () => {
+      wire();
+      await service.onVehicleEvent(evt());
+      const check = dsMock.manager.query.mock.calls.find(([sql]: [string]) => sql.includes("payload_json->'rawReads' ? $4"));
+      expect(check[0]).toContain('event_time BETWEEN');
+      expect(check[0]).not.toContain('created_at');
+      expect(insert()).toBeDefined();
+    });
+  });
+
   describe('channel maps readers (GAW-001)', () => {
     const UUID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 
