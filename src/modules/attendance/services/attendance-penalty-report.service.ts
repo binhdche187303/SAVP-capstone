@@ -308,26 +308,68 @@ export class AttendancePenaltyReportService {
       [new Date(start - 1000), new Date(start + 1000), meetingId, deptFilter, ...(personalHistory ? [actorId] : [])],
     );
     // Chỉ lấy nhật ký của những người đã vượt qua bộ lọc phạm vi ở trên.
+    // Sự kiện HGVision đều ghi dưới thiết bị gom IVSS-BRIDGE ⇒ tìm camera thật qua channelId
+    // (hgvision.camera_channel_map {camera_name: channelId} → iot_devices) để hiển thị đúng tên.
+    const cameraOf = (alias: string, channelExpr: string) => `
+         LEFT JOIN LATERAL (
+           SELECT m.key AS camera_name
+             FROM system_configs sc
+            CROSS JOIN LATERAL jsonb_each_text(CASE WHEN jsonb_typeof(sc.config_json) = 'object'
+                                                    THEN sc.config_json ELSE '{}'::jsonb END) m
+            WHERE sc.config_key = 'hgvision.camera_channel_map' AND sc.is_active = true
+              AND m.value = ${channelExpr}
+            LIMIT 1) ${alias}n ON true
+         LEFT JOIN LATERAL (
+           SELECT rd.id, rd.device_code, rd.device_name
+             FROM iot_devices rd
+            WHERE ${alias}n.camera_name IS NOT NULL
+              AND lower(trim(${alias}n.camera_name)) IN (lower(trim(rd.metadata_json->>'camera_name')),
+                                                        lower(trim(rd.device_code)), lower(trim(rd.device_name)))
+            ORDER BY (rd.metadata_json->>'camera_name' IS NOT NULL) DESC
+            LIMIT 1) ${alias} ON true`;
+    const hasImage = (e: string) => `(${e}.snapshot_file_id IS NOT NULL
+                     OR NULLIF(${e}.payload_json->>'remoteImagePath', '') IS NOT NULL
+                     OR NULLIF(${e}.payload_json->>'remotePlateImagePath', '') IS NOT NULL)`;
     const events = items.length ? await this.dataSource.query(
       `SELECT ae.id::text AS id, ae.user_id::text AS "userId", ae.event_time AS "eventTime",
               CASE WHEN ae.event_type = 'check_out' THEN 'leave' ELSE 'enter' END AS direction,
-              'attendance' AS source, NULL::text AS "snapshotEventId",
-              ae.device_id::text AS "deviceId", ad.device_code AS "deviceCode",
-              COALESCE(NULLIF(ad.device_name, ''), NULLIF(ae.metadata_json->>'cameraName', '')) AS "deviceName"
+              'attendance' AS source, fe.snapshot_event_id AS "snapshotEventId",
+              COALESCE(ac.id, ae.device_id)::text AS "deviceId",
+              CASE WHEN ac.id IS NOT NULL THEN ac.device_code WHEN acn.camera_name IS NOT NULL THEN NULL
+                   ELSE ad.device_code END AS "deviceCode",
+              CASE WHEN ac.id IS NOT NULL THEN COALESCE(NULLIF(ac.device_name, ''), acn.camera_name)
+                   WHEN acn.camera_name IS NOT NULL THEN acn.camera_name
+                   ELSE COALESCE(NULLIF(ad.device_name, ''), NULLIF(ae.metadata_json->>'cameraName', '')) END AS "deviceName"
          FROM attendance_events ae
          LEFT JOIN iot_devices ad ON ad.id = ae.device_id
+         -- Điểm danh bằng camera: gắn lượt nhận diện gốc gần nhất (±2 phút) để lấy ảnh + camera.
+         LEFT JOIN LATERAL (
+           SELECT CASE WHEN ${hasImage('src')} THEN src.id::text END AS snapshot_event_id,
+                  src.payload_json->>'channelId' AS channel_id
+             FROM iot_device_events src
+            WHERE ae.source_type = 'camera'
+              AND src.payload_json->>'userId' = ae.user_id::text
+              AND src.event_type = 'ivss_face_event'
+              AND src.event_time BETWEEN ae.event_time - interval '2 minutes'
+                                     AND ae.event_time + interval '2 minutes'
+            ORDER BY abs(extract(epoch FROM src.event_time - ae.event_time)), ${hasImage('src')} DESC
+            LIMIT 1) fe ON true
+         ${cameraOf('ac', 'fe.channel_id')}
         WHERE ae.meeting_id = $1 AND ae.user_id = ANY($2::uuid[])
           AND ae.event_type IN ('check_in', 'check_out')
         UNION ALL
        SELECT e.id::text, e.payload_json->>'userId', e.event_time,
               e.payload_json->>'direction', 'camera',
-              CASE WHEN e.snapshot_file_id IS NOT NULL
-                     OR NULLIF(e.payload_json->>'remoteImagePath', '') IS NOT NULL
-                     OR NULLIF(e.payload_json->>'remotePlateImagePath', '') IS NOT NULL
-                   THEN e.id::text ELSE NULL END,
-              e.device_id::text, d.device_code, NULLIF(d.device_name, '')
+              CASE WHEN ${hasImage('e')} THEN e.id::text ELSE NULL END,
+              COALESCE(ec.id, e.device_id)::text,
+              CASE WHEN ec.id IS NOT NULL THEN ec.device_code WHEN ecn.camera_name IS NOT NULL THEN NULL
+                   ELSE d.device_code END,
+              CASE WHEN ec.id IS NOT NULL THEN COALESCE(NULLIF(ec.device_name, ''), ecn.camera_name)
+                   WHEN ecn.camera_name IS NOT NULL THEN ecn.camera_name
+                   ELSE NULLIF(d.device_name, '') END
          FROM iot_device_events e
          LEFT JOIN iot_devices d ON d.id = e.device_id
+         ${cameraOf('ec', "e.payload_json->>'channelId'")}
         WHERE e.meeting_id = $1 AND e.event_type = 'ivss_face_event'
           AND e.payload_json->>'userId' = ANY($3::text[])
           AND e.payload_json->>'direction' IN ('enter', 'leave')
