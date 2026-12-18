@@ -161,6 +161,7 @@ export class PersonWatchlistCheckService {
         alertType: 'person_watchlist_match',
         zoneId,
         dedupeKey: subjectId,
+        triggeredAt: PersonWatchlistCheckService.seenAt(location?.eventTime),
         severity: match.priority as AlertSeverity,
         ruleId: rule?.id ?? null,
         payloadJson: {
@@ -275,6 +276,12 @@ export class PersonWatchlistCheckService {
     } catch {
       return null;
     }
+  }
+
+  /** Giờ camera ghi nhận (ISO) → Date; thiếu/hỏng → bây giờ. */
+  private static seenAt(eventTime?: string | null): Date {
+    const d = eventTime ? new Date(eventTime) : null;
+    return d && !Number.isNaN(d.getTime()) ? d : new Date();
   }
 
   private pruneThrottle(now: number, throttleMs: number): void {

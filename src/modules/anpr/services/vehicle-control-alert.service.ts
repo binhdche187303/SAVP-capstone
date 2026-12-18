@@ -19,6 +19,8 @@ const UUID_RE =
 export interface VehicleControlAlertContext {
   channelId: number;
   direction: string;
+  /** Giờ camera ghi nhận xe (không phải giờ xử lý — replay lịch sử có thể tới muộn). */
+  eventTime?: Date;
 }
 
 export interface VehicleControlAlertOptions {
@@ -214,6 +216,7 @@ export class VehicleControlAlertService {
           sourceEventId: eventId ?? null,
           payloadJson: payload,
           dedupeKey: plateNumber,
+          triggeredAt: context.eventTime,
         });
         isNew = res?.isNew !== false;
       } catch (e) {

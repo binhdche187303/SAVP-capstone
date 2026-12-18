@@ -106,6 +106,7 @@ export class StrangerAlertService implements StrangerAlertHook {
         zoneId,
         ruleId: rule?.id ?? null,
         sourceEventId: eventId,
+        triggeredAt: evt.capturedAt,
         payloadJson: {
           ...meta,
           deviceCode: evt.deviceCode,
@@ -200,13 +201,13 @@ export class StrangerAlertService implements StrangerAlertHook {
       if (query.from) {
         params.push(query.from);
         conds.push(
-          `e.created_at >= ($${params.length}::date)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'`,
+          `e.event_time >= ($${params.length}::date)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'`,
         );
       }
       if (query.to) {
         params.push(query.to);
         conds.push(
-          `e.created_at < ($${params.length}::date + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'`,
+          `e.event_time < ($${params.length}::date + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'`,
         );
       }
     } else {
@@ -218,7 +219,7 @@ export class StrangerAlertService implements StrangerAlertHook {
           ),
       );
       conds.push(
-        `e.created_at >= now() - ($${params.length} * interval '1 minute')`,
+        `e.event_time >= now() - ($${params.length} * interval '1 minute')`,
       );
     }
     if (query.deviceId) {
@@ -261,24 +262,24 @@ export class StrangerAlertService implements StrangerAlertHook {
                       ELSE 'event:' || e.id::text
                     END
                   ) AS stranger_id,
-                  MIN(e.created_at)                                    AS first_seen,
-                  MAX(e.created_at)                                    AS last_seen,
+                  MIN(e.event_time)                                    AS first_seen,
+                  MAX(e.event_time)                                    AS last_seen,
                   COUNT(*)::int                                        AS hit_count,
-                  (array_agg(e.room_id ORDER BY e.created_at DESC))[1] AS room_id,
+                  (array_agg(e.room_id ORDER BY e.event_time DESC))[1] AS room_id,
                   (array_agg(e.payload_json->'extracted_fields'->>'similarity'
-                             ORDER BY e.created_at DESC))[1]           AS similarity,
-                  (array_agg(e.id ORDER BY e.created_at DESC))[1]      AS latest_event_id,
-                  (array_agg(e.id ORDER BY e.created_at DESC)
+                             ORDER BY e.event_time DESC))[1]           AS similarity,
+                  (array_agg(e.id ORDER BY e.event_time DESC))[1]      AS latest_event_id,
+                  (array_agg(e.id ORDER BY e.event_time DESC)
                      FILTER (WHERE e.snapshot_file_id IS NOT NULL))[1] AS snapshot_event_id,
-                  (array_agg(e.snapshot_file_id ORDER BY e.created_at DESC)
+                  (array_agg(e.snapshot_file_id ORDER BY e.event_time DESC)
                      FILTER (WHERE e.snapshot_file_id IS NOT NULL))[1] AS snapshot_file_id,
-                  (array_agg(e.payload_json->>'dismissedAt' ORDER BY e.created_at DESC)
+                  (array_agg(e.payload_json->>'dismissedAt' ORDER BY e.event_time DESC)
                      FILTER (WHERE e.payload_json ? 'dismissedAt'))[1] AS dismissed_at,
-                  (array_agg(e.payload_json->>'dismissedBy' ORDER BY e.created_at DESC)
+                  (array_agg(e.payload_json->>'dismissedBy' ORDER BY e.event_time DESC)
                      FILTER (WHERE e.payload_json ? 'dismissedAt'))[1] AS dismissed_by,
-                  (array_agg(e.payload_json->>'dismissReason' ORDER BY e.created_at DESC)
+                  (array_agg(e.payload_json->>'dismissReason' ORDER BY e.event_time DESC)
                      FILTER (WHERE e.payload_json ? 'dismissedAt'))[1] AS dismiss_reason,
-                  (array_agg(e.payload_json->>'dismissNote' ORDER BY e.created_at DESC)
+                  (array_agg(e.payload_json->>'dismissNote' ORDER BY e.event_time DESC)
                      FILTER (WHERE e.payload_json ? 'dismissedAt'))[1] AS dismiss_note
              FROM iot_device_events e
             WHERE ${where}
@@ -364,7 +365,7 @@ export class StrangerAlertService implements StrangerAlertHook {
       similarity: string | null;
       has_snapshot: boolean;
     }[] = await this.dataSource.manager.query(
-      `SELECT e.id, e.created_at,
+      `SELECT e.id, e.event_time AS created_at,
               e.payload_json->'extracted_fields'->>'similarity' AS similarity,
               (e.snapshot_file_id IS NOT NULL)                  AS has_snapshot
          FROM iot_device_events e
@@ -384,7 +385,7 @@ export class StrangerAlertService implements StrangerAlertHook {
                 AND (e.payload_json->'extracted_fields'->>'stranger_id')
                     IS NOT DISTINCT FROM $2)
             )
-        ORDER BY e.created_at DESC
+        ORDER BY e.event_time DESC
         LIMIT 100`,
       [deviceId, strangerId],
     );
@@ -408,7 +409,7 @@ export class StrangerAlertService implements StrangerAlertHook {
   > {
     const events: { room_id: string | null; created_at: Date | string }[] =
       await this.dataSource.manager.query(
-        `SELECT COALESCE(e.room_id, d.room_id) AS room_id, e.created_at
+        `SELECT COALESCE(e.room_id, d.room_id) AS room_id, e.event_time AS created_at
            FROM iot_device_events e LEFT JOIN iot_devices d ON d.id = e.device_id
           WHERE e.id = $1 AND (e.event_type = 'face_stranger' OR (e.event_type = 'ivss_face_event' AND e.payload_json->>'matchState' = 'unmatched_both')) LIMIT 1`,
         [eventId],

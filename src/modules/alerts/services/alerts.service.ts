@@ -279,8 +279,10 @@ export class AlertsService {
       sourceEventId: input.sourceEventId ?? null,
       occurredAt:
         (input.payloadJson?.occurredAt as string | undefined) ??
-        new Date().toISOString(),
+        (input.triggeredAt ?? new Date()).toISOString(),
     };
+    // Giờ camera ghi nhận (replay lịch sử HGVision có thể tới muộn hàng giờ) — KHÔNG dùng giờ xử lý.
+    const seenAt = (input.triggeredAt ?? new Date()).toISOString();
     const debounceSeconds =
       await this.securityAlertConfigService.getDebounceSeconds();
 
@@ -332,7 +334,7 @@ export class AlertsService {
          ) AS is_debounced
        )
        UPDATE security_alerts
-          SET last_seen_at = NOW(),
+          SET last_seen_at = GREATEST(COALESCE(last_seen_at, triggered_at), $7::timestamptz),
               -- [FIX] bumpOccurrence() dùng raw SQL (this.repo.query), KHÔNG đi qua
               -- Repository.update()/save() nên @UpdateDateColumn của TypeORM KHÔNG tự
               -- update — updated_at bị đứng yên ở thời điểm INSERT vĩnh viễn dù alert vẫn
@@ -378,6 +380,7 @@ export class AlertsService {
         debounceSeconds,
         input.alertType,
         JSON.stringify(input.payloadJson ?? {}),
+        seenAt,
       ],
     );
     return this.getOrThrow(id);

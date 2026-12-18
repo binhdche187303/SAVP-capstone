@@ -351,7 +351,7 @@ describe('VehicleResolveService (VRE-001 / UC5)', () => {
       await service.onVehicleEvent(evt({ eventAction: 'in' }));
       expect(alertMock.evaluate).toHaveBeenCalledWith(
         '30A12345',
-        { channelId: 5, direction: 'enter' },
+        { channelId: 5, direction: 'enter', eventTime: expect.any(Date) },
         expect.any(String),
         { registeredActive: true },
       );
@@ -411,7 +411,7 @@ describe('VehicleResolveService (VRE-001 / UC5)', () => {
       await service.onVehicleEvent(evt());
       expect(alertMock.evaluate).toHaveBeenCalledWith(
         '30A12345',
-        { channelId: 5, direction: 'enter' },
+        { channelId: 5, direction: 'enter', eventTime: expect.any(Date) },
         'evt1',
         expect.any(Object),
       );
@@ -422,7 +422,7 @@ describe('VehicleResolveService (VRE-001 / UC5)', () => {
       await expect(service.onVehicleEvent(evt())).resolves.toBeUndefined();
       expect(alertMock.evaluate).toHaveBeenCalledWith(
         '30A12345',
-        { channelId: 5, direction: 'enter' },
+        { channelId: 5, direction: 'enter', eventTime: expect.any(Date) },
         undefined,
         expect.any(Object),
       );

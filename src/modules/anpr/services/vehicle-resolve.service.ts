@@ -254,7 +254,7 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
       void this.vehicleControlAlertService
         .evaluate(
           evt.plateNumber,
-          { channelId: evt.channelId, direction },
+          { channelId: evt.channelId, direction, eventTime },
           eventId ?? undefined,
           // STT 20 (perf): matched = đăng ký active đã resolve ở trên → evaluate bỏ query đăng ký.
           { registeredActive: resolved !== null },
