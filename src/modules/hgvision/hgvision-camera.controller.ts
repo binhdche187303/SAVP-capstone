@@ -27,6 +27,7 @@ import { CreateHgCameraDto } from './dto/create-hg-camera.dto.js';
 import { ImportHgCamerasDto } from './dto/import-hg-cameras.dto.js';
 import { HgvisionCameraImportService } from './hgvision-camera-import.service.js';
 import { HgvisionCountingPollerService } from './hgvision-counting-poller.service.js';
+import { HgvisionEventMediaService } from './hgvision-event-media.service.js';
 
 export const HGVISION_CAMERA_READ = 'hgvision.camera.read';
 export const HGVISION_SYSTEM_READ = 'hgvision.system.read';
@@ -52,7 +53,32 @@ export class HgvisionCameraController {
     private readonly snapshots: HgvisionSnapshotService,
     private readonly importer: HgvisionCameraImportService,
     private readonly counting: HgvisionCountingPollerService,
+    private readonly eventMediaService: HgvisionEventMediaService,
   ) {}
+
+  /** Lịch sử di chuyển: camera + khoảng thời gian để xem lại video của 1 lượt nhận diện. */
+  @Get('events/:eventId/media')
+  @RequirePermissions(HGVISION_CAMERA_READ)
+  @ApiOperation({ summary: 'Camera và thời điểm của 1 lượt nhận diện (xem lại video)' })
+  async eventMedia(@Param('eventId', ParseUUIDPipe) eventId: string) {
+    return {
+      success: true,
+      message: 'Event media',
+      data: await this.eventMediaService.getMedia(eventId),
+    };
+  }
+
+  /** Lịch sử di chuyển: quỹ đạo đối tượng của 1 lượt nhận diện (HGVision counting:read). */
+  @Get('events/:eventId/trajectory')
+  @RequirePermissions(HGVISION_CAMERA_READ)
+  @ApiOperation({ summary: 'Quỹ đạo di chuyển của đối tượng trong 1 lượt nhận diện' })
+  async eventTrajectory(@Param('eventId', ParseUUIDPipe) eventId: string) {
+    return {
+      success: true,
+      message: 'Event trajectory',
+      data: await this.eventMediaService.getTrajectory(eventId),
+    };
+  }
 
   /**
    * Tình trạng vạch đếm lưu lượng ở lượt quét gần nhất (trang /zone-traffic): vạch nào đã

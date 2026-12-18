@@ -46,8 +46,23 @@ export interface HgvisionHistoryQuery {
   startTime: number; // epoch giây
   endTime: number; // epoch giây
   hasFace?: boolean;
+  /** Lọc theo tên camera (camera_id). */
+  cameraIds?: string[];
+  /** Lọc theo định danh khuôn mặt (face_ident). */
+  faceIdent?: string;
   page?: number;
   pageSize?: number;
+}
+
+/** Quỹ đạo 1 đối tượng (GET /api/counting-objects/{object_id}/trajectory). */
+export interface HgvisionTrajectory {
+  object_id?: string;
+  camera_id?: string;
+  object_type?: string;
+  object_image_path?: string;
+  points?: Array<{ timestamp: number; x: number; y: number; w?: number; h?: number }>;
+  lines?: HgvisionCountingLine[];
+  [k: string]: unknown;
 }
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -313,6 +328,8 @@ export class HgvisionClient {
       page_size: String(q.pageSize ?? 100),
     });
     if (q.hasFace !== undefined) params.set('has_face', String(q.hasFace));
+    if (q.cameraIds?.length) params.set('camera_id', q.cameraIds.join(','));
+    if (q.faceIdent) params.set('face_ident', q.faceIdent);
     return this.get<HgvisionHistoryPage>(`/api/history?${params.toString()}`);
   }
 
@@ -475,6 +492,17 @@ export class HgvisionClient {
   ): Promise<HgvisionCounts> {
     return this.get(
       `/api/counting-lines/${seg(lineId)}/counts?from=${from}&to=${to}`,
+    );
+  }
+
+  /** Quỹ đạo đối tượng (counting:read); `cameraName` để kèm vạch đếm + khung tham chiếu. */
+  getObjectTrajectory(
+    objectId: string,
+    cameraName?: string,
+  ): Promise<HgvisionTrajectory> {
+    const q = cameraName ? `?camera_name=${seg(cameraName)}` : '';
+    return this.get<HgvisionTrajectory>(
+      `/api/counting-objects/${seg(objectId)}/trajectory${q}`,
     );
   }
 

@@ -285,6 +285,11 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         // ZPW-001: lý do skip presence (null nếu sẽ ghi appear). Nhánh B: link raw event
         // qua metadata_json.sourceEventId của zone_presence_events, KHÔNG cột event_id.
         presenceSkipped,
+        // HGVision: để xem lại video / quỹ đạo của đúng lượt nhận diện (trang Lịch sử di chuyển).
+        ...(evt.hgObjectId ? { hgObjectId: evt.hgObjectId } : {}),
+        ...(evt.cameraName ? { cameraName: evt.cameraName } : {}),
+        ...(evt.firstSeenAt ? { firstSeenAt: evt.firstSeenAt } : {}),
+        ...(evt.lastSeenAt ? { lastSeenAt: evt.lastSeenAt } : {}),
       };
 
       // [FIX 2026-08-17] Dedupe spam TRƯỚC INSERT — camera bắn nhiều frame liên tục

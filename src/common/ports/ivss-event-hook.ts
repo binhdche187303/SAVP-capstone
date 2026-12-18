@@ -25,6 +25,11 @@ export interface IvssFaceEvent {
   imageBase64?: string;
   /** Cho phép poller lịch sử giữ lại timestamp cũ khi replay dữ liệu. */
   allowHistorical?: boolean;
+  /** HGVision: object_id (tra quỹ đạo), tên camera gốc, lần đầu/cuối thấy (ISO) — metadata-only. */
+  hgObjectId?: string;
+  cameraName?: string;
+  firstSeenAt?: string;
+  lastSeenAt?: string;
 }
 
 export interface IvssEventHandlerPort {

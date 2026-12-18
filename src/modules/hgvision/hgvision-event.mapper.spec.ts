@@ -52,6 +52,10 @@ describe('hgvision-event.mapper', () => {
       personUid: 'EMP001',
       name: 'EMP001',
       utc: '2025-10-10T09:53:20.000Z',
+      hgObjectId: 'cam1_1760090000_42',
+      cameraName: 'Phong C401',
+      firstSeenAt: '2025-10-10T09:53:20.000Z',
+      lastSeenAt: '2025-10-10T09:53:32.000Z',
     });
   });
 
@@ -103,6 +107,9 @@ describe('hgvision-event.mapper', () => {
       name: undefined,
       similarity: undefined,
       utc: '2025-10-10T09:53:20.000Z',
+      hgObjectId: 'o2',
+      cameraName: 'Phong C401',
+      firstSeenAt: '2025-10-10T09:53:20.000Z',
     });
   });
 

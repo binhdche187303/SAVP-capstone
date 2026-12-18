@@ -69,6 +69,14 @@ export function toIvssFaceEvent(
     personUid,
     name: personUid,
     utc: new Date(ts * 1000).toISOString(),
+    ...(obj.object_id ? { hgObjectId: obj.object_id } : {}),
+    ...(obj.camera_id ? { cameraName: obj.camera_id } : {}),
+    ...(obj.first_timestamp !== undefined && {
+      firstSeenAt: new Date(obj.first_timestamp * 1000).toISOString(),
+    }),
+    ...(obj.last_timestamp !== undefined && {
+      lastSeenAt: new Date(obj.last_timestamp * 1000).toISOString(),
+    }),
   };
 }
 
