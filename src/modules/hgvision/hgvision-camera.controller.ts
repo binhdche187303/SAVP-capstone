@@ -26,6 +26,7 @@ import { HgvisionSnapshotService } from './hgvision-snapshot.service.js';
 import { CreateHgCameraDto } from './dto/create-hg-camera.dto.js';
 import { ImportHgCamerasDto } from './dto/import-hg-cameras.dto.js';
 import { HgvisionCameraImportService } from './hgvision-camera-import.service.js';
+import { HgvisionCountingPollerService } from './hgvision-counting-poller.service.js';
 
 export const HGVISION_CAMERA_READ = 'hgvision.camera.read';
 export const HGVISION_SYSTEM_READ = 'hgvision.system.read';
@@ -50,7 +51,24 @@ export class HgvisionCameraController {
     private readonly cameras: HgvisionCameraService,
     private readonly snapshots: HgvisionSnapshotService,
     private readonly importer: HgvisionCameraImportService,
+    private readonly counting: HgvisionCountingPollerService,
   ) {}
+
+  /**
+   * Tình trạng vạch đếm lưu lượng ở lượt quét gần nhất (trang /zone-traffic): vạch nào đã
+   * gắn khu vực, vạch nào chưa, lỗi gần nhất (VD thiếu quyền counting:read). Chỉ đọc bộ nhớ,
+   * không gọi HGVision. Cùng quyền với trang lưu lượng để ai xem được biểu đồ đều thấy.
+   */
+  @Get('counting/status')
+  @RequirePermissions('campus_dashboard.traffic.read')
+  @ApiOperation({ summary: 'Tình trạng vạch đếm lưu lượng HGVision' })
+  countingStatus() {
+    return {
+      success: true,
+      message: 'HGVision counting status',
+      data: this.counting.getStatus(),
+    };
+  }
 
   @Post('cameras')
   @RequirePermissions(HGVISION_CAMERA_WRITE)

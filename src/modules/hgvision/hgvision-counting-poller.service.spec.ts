@@ -180,4 +180,65 @@ describe('HgvisionCountingPollerService', () => {
     );
     expect(await svc.tick(1_700_000_060_000)).toEqual({ written: 0, lines: 0 });
   });
+
+  it('khớp tên camera HGVision khác dấu/khoảng trắng và báo vạch chưa gắn khu vực', async () => {
+    client.listCountingLines.mockResolvedValue([
+      { line_id: 'l1', line_name: 'Cửa A', camera_name: '  Hành  lang Tầng 5 ' },
+      { line_id: 'l2', camera_name: 'Cam lạ' },
+    ]);
+    client.getCountingCounts.mockResolvedValue({ in_count: 2, out_count: 1 });
+    dataSource.query
+      .mockResolvedValueOnce([
+        {
+          id: DEV_A,
+          zone_id: ZONE_A,
+          device_code: 'CAM-T5',
+          device_name: 'Camera T5',
+          camera_name: 'Hanh lang tang 5',
+        },
+      ])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: ZONE_A, zone_name: 'Tòa A – Tầng 5' }]);
+
+    const svc = new HgvisionCountingPollerService(
+      client as unknown as HgvisionClient,
+      config,
+      dataSource as unknown as DataSource,
+      writer as unknown as ZonePresenceWriterService,
+    );
+    svc.onModuleInit();
+    svc.onModuleDestroy();
+
+    const res = await svc.tick(1_700_000_060_000);
+    expect(res).toEqual({ written: 1, lines: 2 });
+    expect(writer.writeCountEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ zoneId: ZONE_A, deviceId: DEV_A, occupancyCount: 3 }),
+    );
+    expect(client.getCountingCounts).toHaveBeenCalledTimes(1);
+
+    const status = svc.getStatus();
+    expect(status.enabled).toBe(true);
+    expect(status.lastError).toBeNull();
+    expect(status.lines).toEqual([
+      expect.objectContaining({
+        lineId: 'l1', lineName: 'Cửa A', mapped: true, zoneId: ZONE_A,
+        zoneName: 'Tòa A – Tầng 5', lastIn: 2, lastOut: 1, readError: false,
+      }),
+      expect.objectContaining({
+        lineId: 'l2', cameraName: 'Cam lạ', mapped: false, zoneId: null, lastIn: null,
+      }),
+    ]);
+  });
+
+  it('ghi lỗi gần nhất vào tình trạng khi HGVision từ chối (VD thiếu quyền counting:read)', async () => {
+    client.listCountingLines.mockRejectedValue(new Error('HGVision 403 insufficient_scope counting:read'));
+    const svc = new HgvisionCountingPollerService(
+      client as unknown as HgvisionClient,
+      config,
+      dataSource as unknown as DataSource,
+      writer as unknown as ZonePresenceWriterService,
+    );
+    await svc.tick(1_700_000_060_000);
+    expect(svc.getStatus().lastError).toContain('counting:read');
+  });
 });

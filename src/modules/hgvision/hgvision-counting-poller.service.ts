@@ -10,7 +10,11 @@ import { DataSource } from 'typeorm';
 import { HgvisionClient } from './hgvision.client.js';
 import type { HgvisionCountingLine } from './hgvision.client.js';
 import { HGVISION_CLIENT } from './hgvision.constants.js';
-import { parseCameraChannelMap } from './hgvision-event.mapper.js';
+import {
+  cameraNameKey,
+  parseCameraChannelMap,
+  resolveCameraChannel,
+} from './hgvision-event.mapper.js';
 import { ZonePresenceWriterService } from '../zones/services/zone-presence-writer.service.js';
 
 interface ConfigRow {
@@ -28,7 +32,29 @@ interface DeviceZoneRow {
 
 interface ResolvedCameraTarget {
   zoneId: string;
+  zoneName: string | null;
   deviceId: string | null;
+}
+
+/** Tình trạng 1 vạch đếm ở lượt quét gần nhất (hiển thị trên trang /zone-traffic). */
+export interface CountingLineStatus {
+  lineId: string;
+  lineName: string | null;
+  cameraName: string;
+  zoneId: string | null;
+  zoneName: string | null;
+  mapped: boolean;
+  /** Tổng vào/ra của cửa sổ đọc gần nhất; null khi chưa gắn khu vực hoặc đọc lỗi. */
+  lastIn: number | null;
+  lastOut: number | null;
+  readError: boolean;
+}
+
+export interface CountingPollerStatus {
+  enabled: boolean;
+  lastTickAt: string | null;
+  lastError: string | null;
+  lines: CountingLineStatus[];
 }
 
 interface ZoneBucketAcc {
@@ -82,6 +108,14 @@ export class HgvisionCountingPollerService
   private readonly lineWindowEndSec = new Map<string, number>();
   /** Ghi nhớ lượt trước của từng (zone, device) để bỏ qua các tick 0 liên tiếp. */
   private readonly lastCountByKey = new Map<string, number>();
+  /** Vạch chưa gắn khu vực đã cảnh báo (chỉ cảnh báo 1 lần / vạch / camera). */
+  private readonly warnedUnmapped = new Set<string>();
+  private status: CountingPollerStatus = {
+    enabled: false,
+    lastTickAt: null,
+    lastError: null,
+    lines: [],
+  };
 
   constructor(
     @Inject(HGVISION_CLIENT) private readonly client: HgvisionClient,
@@ -95,6 +129,7 @@ export class HgvisionCountingPollerService
       .get<string>('CAMERA_PROVIDER', 'ivss')
       .toLowerCase();
     if (provider !== 'hgvision') return;
+    this.status.enabled = true;
 
     const intervalMs = Math.max(
       MIN_POLL_INTERVAL_MS,
@@ -128,6 +163,11 @@ export class HgvisionCountingPollerService
     }
   }
 
+  /** Tình trạng lượt quét gần nhất — để trang /zone-traffic chỉ ra vạch nào chưa gắn khu vực. */
+  getStatus(): CountingPollerStatus {
+    return { ...this.status, lines: this.status.lines.map((l) => ({ ...l })) };
+  }
+
   async tick(nowMs = Date.now()): Promise<{ written: number; lines: number }> {
     if (this.running) return { written: 0, lines: 0 };
     this.running = true;
@@ -142,6 +182,12 @@ export class HgvisionCountingPollerService
       if (!Array.isArray(lines) || lines.length === 0) {
         this.lastWindowEndSec = nowSec;
         this.lineWindowEndSec.clear();
+        this.status = {
+          ...this.status,
+          lastTickAt: new Date(nowMs).toISOString(),
+          lastError: null,
+          lines: [],
+        };
         return { written: 0, lines: 0 };
       }
       const lineFromSec = (lineId: string): number => {
@@ -155,18 +201,43 @@ export class HgvisionCountingPollerService
 
       const targetResolver = await this.buildCameraTargetResolver();
       const buckets = new Map<string, ZoneBucketAcc>();
+      const lineStatuses: CountingLineStatus[] = [];
 
       for (const line of lines) {
         if (!line?.line_id || !line?.camera_name) continue;
         const target = targetResolver(line.camera_name);
+        const lineStatus: CountingLineStatus = {
+          lineId: line.line_id,
+          lineName: line.line_name?.trim() || null,
+          cameraName: line.camera_name,
+          zoneId: target?.zoneId ?? null,
+          zoneName: target?.zoneName ?? null,
+          mapped: !!target,
+          lastIn: null,
+          lastOut: null,
+          readError: false,
+        };
+        lineStatuses.push(lineStatus);
         if (!target) {
+          const warnKey = `${line.line_id}::${line.camera_name}`;
+          if (!this.warnedUnmapped.has(warnKey)) {
+            this.warnedUnmapped.add(warnKey);
+            this.logger.warn(
+              `Vạch đếm "${line.line_name ?? line.line_id}" trên camera "${line.camera_name}" chưa gắn khu vực — bỏ qua. Gán zone cho camera này (iot_devices.zone_id, khớp metadata_json.camera_name / device_code / device_name) để có số liệu.`,
+            );
+          }
           advance([line.line_id]);
           continue;
         }
 
         const lineFrom = lineFromSec(line.line_id);
         const counts = await this.fetchLineCounts(line, lineFrom, nowSec);
-        if (!counts) continue; // giữ mốc cũ ⇒ lượt sau lấy bù
+        if (!counts) {
+          lineStatus.readError = true;
+          continue; // giữ mốc cũ ⇒ lượt sau lấy bù
+        }
+        lineStatus.lastIn = counts.inCount;
+        lineStatus.lastOut = counts.outCount;
 
         const key = `${target.zoneId}::${target.deviceId ?? ''}`;
         let acc = buckets.get(key);
@@ -232,11 +303,21 @@ export class HgvisionCountingPollerService
         if (!liveIds.has(id)) this.lineWindowEndSec.delete(id);
       }
       this.lastWindowEndSec = nowSec;
+      this.status = {
+        ...this.status,
+        lastTickAt: new Date(nowMs).toISOString(),
+        lastError: null,
+        lines: lineStatuses,
+      };
       return { written, lines: lines.length };
     } catch (e) {
-      this.logger.warn(
-        `HGVision counting poll lỗi: ${e instanceof Error ? e.message : 'unknown'}`,
-      );
+      const message = e instanceof Error ? e.message : 'unknown';
+      this.status = {
+        ...this.status,
+        lastTickAt: new Date(nowMs).toISOString(),
+        lastError: message,
+      };
+      this.logger.warn(`HGVision counting poll lỗi: ${message}`);
       return { written: 0, lines: 0 };
     } finally {
       this.running = false;
@@ -300,18 +381,25 @@ export class HgvisionCountingPollerService
       string,
       { id: string; zoneId: string | null }
     >();
-    for (const d of devices) {
+    for (const d of Array.isArray(devices) ? devices : []) {
       const entry = {
         id: d.id,
         zoneId: d.zone_id && UUID_RE.test(d.zone_id) ? d.zone_id : null,
       };
+      // Tên camera HGVision có thể khác dấu / khoảng trắng với tên lưu ở SAVP ⇒ so theo
+      // khoá chuẩn hoá (cùng quy tắc pipeline nhận diện khuôn mặt).
       for (const candidate of [d.camera_name, d.device_code, d.device_name]) {
-        const key = candidate?.trim().toLowerCase();
+        const key = candidate ? cameraNameKey(candidate) : '';
         if (key && !deviceByKey.has(key)) deviceByKey.set(key, entry);
       }
     }
 
-    const cfgMap = new Map(configs.map((c) => [c.config_key, c.config_json]));
+    const cfgMap = new Map(
+      (Array.isArray(configs) ? configs : []).map((c) => [
+        c.config_key,
+        c.config_json,
+      ]),
+    );
     const camChannelMap = parseCameraChannelMap(
       cfgMap.get('hgvision.camera_channel_map'),
     );
@@ -320,19 +408,13 @@ export class HgvisionCountingPollerService
     );
     const gateZoneMap = parseStringMap(cfgMap.get('ivss.channel_zone_map'));
 
-    return (cameraName: string): ResolvedCameraTarget | null => {
-      const norm = cameraName.trim().toLowerCase();
-      const dev = deviceByKey.get(norm);
-      if (dev?.zoneId) {
-        return { zoneId: dev.zoneId, deviceId: dev.id };
-      }
+    const resolveZone = (
+      cameraName: string,
+    ): { zoneId: string; deviceId: string | null } | null => {
+      const dev = deviceByKey.get(cameraNameKey(cameraName));
+      if (dev?.zoneId) return { zoneId: dev.zoneId, deviceId: dev.id };
 
-      const channelId =
-        camChannelMap[cameraName] ??
-        camChannelMap[cameraName.trim()] ??
-        Object.entries(camChannelMap).find(
-          ([k]) => k.trim().toLowerCase() === norm,
-        )?.[1];
+      const channelId = resolveCameraChannel(cameraName, camChannelMap);
       if (channelId !== undefined) {
         const mappedZone =
           presenceZoneMap[String(channelId)] ?? gateZoneMap[String(channelId)];
@@ -340,8 +422,39 @@ export class HgvisionCountingPollerService
           return { zoneId: mappedZone, deviceId: dev?.id ?? null };
         }
       }
-
       return null;
+    };
+
+    const zoneIds = new Set<string>();
+    for (const d of deviceByKey.values()) if (d.zoneId) zoneIds.add(d.zoneId);
+    for (const z of [
+      ...Object.values(presenceZoneMap),
+      ...Object.values(gateZoneMap),
+    ]) {
+      if (UUID_RE.test(z)) zoneIds.add(z);
+    }
+    const zoneNameById = new Map<string, string>();
+    if (zoneIds.size > 0) {
+      let zones: Array<{ id: string; zone_name: string | null }> = [];
+      try {
+        zones = await this.dataSource.query(
+          `SELECT id::text AS id, zone_name FROM zones
+            WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+          [[...zoneIds]],
+        );
+      } catch {
+        // Thiếu tên khu vực chỉ ảnh hưởng hiển thị tình trạng, không chặn ghi số đếm.
+      }
+      for (const z of Array.isArray(zones) ? zones : []) {
+        if (z?.id && z.zone_name) zoneNameById.set(z.id, z.zone_name);
+      }
+    }
+
+    return (cameraName: string): ResolvedCameraTarget | null => {
+      const hit = resolveZone(cameraName);
+      return hit
+        ? { ...hit, zoneName: zoneNameById.get(hit.zoneId) ?? null }
+        : null;
     };
   }
 }

@@ -3,7 +3,7 @@ import type { VehicleEvent } from '../../common/ports/vehicle-event-hook.js';
 import { normalizePlate } from '../anpr/utils/normalize-plate.js';
 import type { HgvisionHistoryObject } from './hgvision.client.js';
 
-const cameraNameKey = (name: string): string => name
+export const cameraNameKey = (name: string): string => name
   .normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '')
   .replace(/[đĐ]/g, 'd')
