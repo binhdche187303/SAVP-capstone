@@ -132,7 +132,11 @@ describe('HgvisionPollerService', () => {
     service.onModuleInit();
     await service.tick();
 
-    expect(searchHistory).toHaveBeenCalledTimes(2);
+    // Chỉ đếm các trang của ĐOẠN đầu tiên (các đoạn sau của backlog không thuộc phạm vi test này).
+    const firstStart = searchHistory.mock.calls[0][0].startTime;
+    expect(
+      searchHistory.mock.calls.filter((c) => c[0].startTime === firstStart),
+    ).toHaveLength(2);
     expect(onFaceEvent).toHaveBeenCalledTimes(101);
   });
 
@@ -154,7 +158,11 @@ describe('HgvisionPollerService', () => {
     service.onModuleInit();
     await service.tick();
 
-    expect(searchHistory).toHaveBeenCalledTimes(2);
+    // Chỉ đếm các trang của ĐOẠN đầu tiên (các đoạn sau của backlog không thuộc phạm vi test này).
+    const firstStart = searchHistory.mock.calls[0][0].startTime;
+    expect(
+      searchHistory.mock.calls.filter((c) => c[0].startTime === firstStart),
+    ).toHaveLength(2);
     expect(onFaceEvent).toHaveBeenCalledTimes(3);
   });
 
@@ -230,6 +238,23 @@ describe('HgvisionPollerService', () => {
         remotePlateImagePath: 'LP_IMAGE/1/v2.jpg',
       }),
     );
+  });
+
+  it('backlog dài (khởi động lại, lookback 12h) → quét từng đoạn 5 phút từ CŨ tới MỚI, không nhảy cóc', async () => {
+    searchHistory.mockResolvedValue({ total: 0, page: 1, page_size: 100, data: [] });
+    service.onModuleInit();
+    const start = Math.floor(Date.now() / 1000) - 43200;
+
+    await service.tick();
+    const calls = searchHistory.mock.calls.map((c) => c[0]);
+    expect(calls[0]).toMatchObject({ startTime: start, endTime: start + 300 });
+    // Đoạn sau nối tiếp đoạn trước (chừa overlap 30s), KHÔNG nhảy tới "bây giờ".
+    expect(calls[1]).toMatchObject({ startTime: start + 270, endTime: start + 570 });
+    // Mỗi lượt tối đa 12 đoạn (1 giờ) để lượt sau còn chạy quét bù.
+    expect(calls).toHaveLength(12);
+
+    await service.tick();
+    expect(searchHistory.mock.calls[12][0].startTime).toBe(start + 12 * 270);
   });
 
   describe('quét bù định danh muộn (reconcile)', () => {

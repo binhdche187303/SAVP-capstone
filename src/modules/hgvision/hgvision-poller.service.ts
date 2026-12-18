@@ -42,6 +42,9 @@ const DEFAULT_RECONCILE_WINDOW_SEC = 900;
 const PAGE_SIZE = 100;
 /** Chặn vòng lặp phân trang khi backlog quá lớn (vd sau khi BE tắt lâu). */
 const MAX_PAGES_PER_TICK = 100;
+/** Độ dài 1 đoạn quét khi còn backlog (5 phút ≪ 10.000 object/đoạn). */
+const SLICE_SEC = 300;
+const MAX_SLICES_PER_TICK = 12;
 
 /**
  * HgvisionPollerService — HGVision không có webhook nên BE tự poll GET /api/history
@@ -137,17 +140,29 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Quét [cursor, now] theo từng đoạn SLICE_SEC, từ CŨ tới MỚI. HGVision trả bản ghi MỚI
+   * nhất trước và poller chỉ đọc tối đa MAX_PAGES_PER_TICK trang/lần; trước đây quét cả
+   * cửa sổ một lần rồi nhảy cursor tới "bây giờ" ⇒ backlog lớn (khởi động lại, lookback
+   * 12–24h) mất hết phần cũ. Mỗi lượt tối đa MAX_SLICES_PER_TICK đoạn.
+   */
   private async pollOnce(): Promise<void> {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const startTime = this.cursorSec;
-    const maxTs = await this.scanWindow(startTime, nowSec);
+    for (let i = 0; i < MAX_SLICES_PER_TICK; i++) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const startTime = this.cursorSec;
+      const endTime = Math.min(nowSec, startTime + SLICE_SEC);
+      const maxTs = await this.scanWindow(startTime, endTime);
+      const caughtUp = endTime >= nowSec;
 
-    // Tiến cursor nhưng luôn chừa overlap cho sự kiện ghi trễ.
-    this.cursorSec = Math.max(
-      startTime,
-      Math.min(maxTs, nowSec) - POLL_OVERLAP_SEC,
-    );
-    this.evictSeen();
+      // Còn backlog: nhảy tới cuối đoạn. Đã bắt kịp: theo timestamp lớn nhất như cũ.
+      // Luôn chừa overlap cho sự kiện ghi trễ.
+      this.cursorSec = Math.max(
+        startTime,
+        (caughtUp ? Math.min(maxTs, nowSec) : endTime) - POLL_OVERLAP_SEC,
+      );
+      this.evictSeen();
+      if (caughtUp) break;
+    }
   }
 
   /** Lấy mọi object trong [startTime, endTime] và xử lý object chưa thấy. Trả timestamp lớn nhất. */
