@@ -29,6 +29,7 @@ import { IvssZoneAccessLogService } from './services/ivss-zone-access-log.servic
 import { DeviceEventSnapshotService } from './services/device-event-snapshot.service.js';
 import { IvssOccupancyIngestService } from './services/ivss-occupancy-ingest.service.js';
 import { IvssPresenceConfigService } from './services/ivss-presence-config.service.js';
+import { MeetingAttendanceReconcileService } from './services/meeting-attendance-reconcile.service.js';
 
 /**
  * IvssModule (IVS-001 #36) — lớp tích hợp IVSS bridge: client (outbound) + webhook (inbound)
@@ -95,6 +96,8 @@ import { IvssPresenceConfigService } from './services/ivss-presence-config.servi
     // [FIX 2026-08-11, Phần B] ngưỡng similarity tối thiểu cho nhận diện khuôn mặt
     // — AuditLogsService inject trực tiếp (AdministrationModule @Global(), không cần import).
     IvssPresenceConfigService,
+    // Điểm danh cuộc họp truy xuất từ hành trình (cron 5 phút, đối soát cả cuộc họp đã kết thúc).
+    MeetingAttendanceReconcileService,
   ],
   // IVSS_EVENT_HANDLER export cho HgvisionModule (nguồn camera HGVision dùng chung pipeline).
   exports: [
