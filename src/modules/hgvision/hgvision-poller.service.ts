@@ -115,8 +115,9 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
       for (const obj of res.data ?? []) {
         const ts = obj.first_timestamp ?? obj.last_timestamp ?? 0;
         if (ts > maxTs) maxTs = ts;
-        if (this.seen.has(obj.object_id)) continue;
-        this.seen.set(obj.object_id, Date.now());
+        const seenKey = `${obj.object_id}:${obj.face_ident_text?.trim() ?? ''}:${obj.lp_text?.trim() ?? ''}`;
+        if (this.seen.has(seenKey)) continue;
+        this.seen.set(seenKey, Date.now());
 
         const faceEvt = toIvssFaceEvent(obj, cameraMap);
         if (faceEvt) {
