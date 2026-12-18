@@ -31,6 +31,8 @@ export interface UserJourneyEventDto {
   roomName: string | null;
   /** Chỉ type='meeting'. */
   meetingId: string | null;
+  /** Chỉ type='meeting': tiêu đề cuộc họp người này được điểm danh. */
+  meetingTitle?: string | null;
   /**
    * [FIX 2026-08-09] FK → iot_device_events.id, dùng để FE hiện ảnh (mirror
    * ThumbnailImage/EventSnapshotModal). Có ở `gate` (g.event_id) và `meeting`

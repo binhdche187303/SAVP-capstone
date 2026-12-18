@@ -968,7 +968,9 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
       wire();
       await service.onFaceEvent(evt({ utc: nowIso() }));
       const q = captured.find((c) => c.sql.includes('FROM meetings'))!;
-      expect(q.sql).toContain("status IN ('scheduled', 'in_progress')");
+      // Trạng thái truyền qua tham số $4: live = scheduled + in_progress (completed chỉ khi replay).
+      expect(q.sql).toContain('status = ANY($4::text[])');
+      expect(q.params[3]).toEqual(['scheduled', 'in_progress']);
       // Chặn hồi quy: KHÔNG quay lại lọc cứng 1 trạng thái.
       expect(q.sql).not.toMatch(/status\s*=\s*'in_progress'/);
     });

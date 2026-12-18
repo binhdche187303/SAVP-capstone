@@ -55,6 +55,13 @@ describe('UserJourneyService (UJN-001)', () => {
   });
 
   const sqlOf = (frag: string) => captured.find((c) => c.sql.includes(frag))!;
+  /** Câu đọc ngưỡng gộp phiên (bind key qua $1) — tách khỏi câu đọc cửa sổ vào sớm. */
+  const gapCfgSql = () =>
+    captured.find(
+      (c) =>
+        c.sql.includes('FROM system_configs') &&
+        c.sql.includes('config_key = $1'),
+    )!;
 
   beforeEach(async () => {
     dsMock = { manager: { query: jest.fn() } };
@@ -438,7 +445,7 @@ describe('UserJourneyService (UJN-001)', () => {
         ],
       });
       const r = await service.getUserJourney(USER_ID, '2026-07-29');
-      expect(sqlOf('FROM system_configs').params[0]).toBe(
+      expect(gapCfgSql().params[0]).toBe(
         'campus.journey.gap_threshold_seconds',
       );
       expect(r.meetingCount).toBe(2);
@@ -448,7 +455,7 @@ describe('UserJourneyService (UJN-001)', () => {
     it('journey KHÔNG đọc key của ivss (ivss.presence.* giữ nguyên 120s cho báo cáo họp)', async () => {
       wire();
       await service.getUserJourney(USER_ID, '2026-07-29');
-      const q = sqlOf('FROM system_configs');
+      const q = gapCfgSql();
       expect(q.sql).not.toContain('ivss.presence');
       expect(q.params).not.toContain('ivss.presence.gap_threshold_seconds');
       // Key phải bind tham số, không nhúng thẳng vào chuỗi SQL.
@@ -502,6 +509,45 @@ describe('UserJourneyService (UJN-001)', () => {
   //    DeviceEventSnapshotService.getSnapshot() đã xử lý đúng cho gate/meeting (xem
   //    device-event-snapshot.service.spec.ts:70, test happy-path chung, KHÔNG phân biệt
   //    nguồn — không cần test tích hợp riêng, service đó không đổi).
+  describe('V4 — phòng họp chỉ hiện khi ĐÃ ĐƯỢC ĐIỂM DANH', () => {
+    it('SQL chỉ lấy lượt thấy thuộc cuộc họp có attendance_records (không absent/invalidated)', async () => {
+      wire();
+      await service.getUserJourney(USER_ID, '2026-07-29');
+      const q = sqlOf('FROM iot_device_events');
+      expect(q.sql).toContain('JOIN attendance_records a');
+      expect(q.sql).toContain("NOT IN ('absent', 'invalidated')");
+      expect(q.sql).toMatch(/JOIN LATERAL/);
+    });
+
+    it('detail kèm tên cuộc họp + trạng thái điểm danh, trả meetingTitle', async () => {
+      wire({
+        meeting: [
+          {
+            ...face('2026-07-29T08:31:00.000Z'),
+            meeting_title: '[TEST] Họp A102',
+            attendance_status: 'late',
+          },
+        ],
+      });
+      const r = await service.getUserJourney(USER_ID, '2026-07-29');
+      expect(r.events[0].meetingTitle).toBe('[TEST] Họp A102');
+      expect(r.events[0].detail).toBe(
+        'Họp "[TEST] Họp A102" tại Phòng A102 — Đi trễ (0 giây)',
+      );
+    });
+
+    it('2 cuộc họp nối tiếp cùng phòng → 2 dòng riêng dù sát giờ', async () => {
+      wire({
+        meeting: [
+          { ...face('2026-07-29T08:40:00.000Z'), meeting_id: 'mt-1530' },
+          { ...face('2026-07-29T08:46:00.000Z'), meeting_id: 'mt-1545' },
+        ],
+      });
+      const r = await service.getUserJourney(USER_ID, '2026-07-29');
+      expect(r.events.map((e) => e.meetingId)).toEqual(['mt-1530', 'mt-1545']);
+    });
+  });
+
   describe('sourceEventId (FE dùng để hiện ảnh) — gate + meeting + zone', () => {
     it('gate: map source_event_id (cột g.event_id) vào sourceEventId', async () => {
       wire({

@@ -1,4 +1,9 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import {
   AuditLogEntity,
@@ -28,6 +33,9 @@ interface MeetingRow {
   room_key: string;
   room_name: string | null;
   meeting_id: string | null;
+  /** Tiêu đề cuộc họp người này ĐÃ ĐƯỢC ĐIỂM DANH (query chỉ trả event thuộc cuộc họp đó). */
+  meeting_title?: string | null;
+  attendance_status?: string | null;
 }
 
 interface ConfigRow {
@@ -75,6 +83,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *
  * ⚠ Đổi số ở đây KHÔNG ảnh hưởng ivss và ngược lại — đó là mục đích của việc tách key.
  */
+const DEFAULT_EARLY_CHECKIN_MINUTES = 15;
+const ATTENDANCE_LABELS: Record<string, string> = {
+  present: 'Có mặt',
+  late: 'Đi trễ',
+  left_early: 'Về sớm',
+};
 const JOURNEY_GAP_CONFIG_KEY = 'campus.journey.gap_threshold_seconds';
 const DEFAULT_GAP_SECONDS = 600;
 
@@ -136,7 +150,11 @@ export class UserJourneyService {
   constructor(private readonly dataSource: DataSource) {}
 
   /** Role được xem hành trình của MỌI người; role khác (MANAGER…) chỉ trong phạm vi phòng ban. */
-  private static readonly FULL_SCOPE_ROLES = ['SYSTEM_ADMIN', 'ADMIN', 'BUSINESS_ADMIN'];
+  private static readonly FULL_SCOPE_ROLES = [
+    'SYSTEM_ADMIN',
+    'ADMIN',
+    'BUSINESS_ADMIN',
+  ];
 
   /**
    * Quyền riêng tư khi xem hành trình người KHÁC (route admin):
@@ -144,14 +162,20 @@ export class UserJourneyService {
    * - Còn lại (MANAGER): chỉ người cùng phòng ban hoặc cấp dưới trực tiếp; ngoài phạm vi ⇒ 403.
    * Mọi lượt xem hộ người khác đều ghi audit_logs (best-effort, lỗi ghi không chặn đọc).
    */
-  async authorizeView(callerId: string, targetUserId: string, date?: string): Promise<void> {
+  async authorizeView(
+    callerId: string,
+    targetUserId: string,
+    date?: string,
+  ): Promise<void> {
     if (callerId !== targetUserId) {
       const roleRows = (await this.dataSource.query(
         `SELECT r.role_code FROM user_roles ur JOIN roles r ON r.id = ur.role_id
           WHERE ur.user_id = $1 AND ur.is_active = true AND r.is_active = true`,
         [callerId],
       )) as Array<{ role_code: string }>;
-      const fullScope = roleRows.some((r) => UserJourneyService.FULL_SCOPE_ROLES.includes(r.role_code));
+      const fullScope = roleRows.some((r) =>
+        UserJourneyService.FULL_SCOPE_ROLES.includes(r.role_code),
+      );
       if (!fullScope) {
         const scoped = (await this.dataSource.query(
           `SELECT 1 FROM users t JOIN users c ON c.id = $1
@@ -161,7 +185,9 @@ export class UserJourneyService {
           [callerId, targetUserId],
         )) as unknown[];
         if (scoped.length === 0) {
-          throw new ForbiddenException('Bạn chỉ được xem hành trình của nhân viên thuộc phòng ban mình.');
+          throw new ForbiddenException(
+            'Bạn chỉ được xem hành trình của nhân viên thuộc phòng ban mình.',
+          );
         }
       }
     }
@@ -176,7 +202,9 @@ export class UserJourneyService {
         metadataJson: { date: date ?? 'today' },
       });
     } catch (err) {
-      this.logger.warn(`Không ghi được audit user_journey.view: ${(err as Error).message}`);
+      this.logger.warn(
+        `Không ghi được audit user_journey.view: ${(err as Error).message}`,
+      );
     }
   }
 
@@ -225,6 +253,29 @@ export class UserJourneyService {
     return DEFAULT_GAP_SECONDS;
   }
 
+  /** Cửa sổ vào sớm của điểm danh họp — cùng key với job đối soát điểm danh. */
+  private async getEarlyCheckinMinutes(): Promise<number> {
+    try {
+      const rows: ConfigRow[] = await this.dataSource.manager.query(
+        `SELECT config_value FROM system_configs
+          WHERE config_key = 'attendance.early_checkin_minutes' AND is_active = true
+          LIMIT 1`,
+      );
+      const n = Number(rows[0]?.config_value);
+      if (
+        rows[0]?.config_value != null &&
+        Number.isFinite(n) &&
+        n >= 0 &&
+        n <= 120
+      ) {
+        return Math.floor(n);
+      }
+    } catch {
+      // mặc định
+    }
+    return DEFAULT_EARLY_CHECKIN_MINUTES;
+  }
+
   /**
    * V2 — GỘP PHIÊN CÓ MẶT cho nguồn 2 (face).
    *
@@ -246,6 +297,8 @@ export class UserJourneyService {
       roomKey: string;
       roomName: string | null;
       meetingId: string | null;
+      meetingTitle: string | null;
+      attendanceStatus: string | null;
       /** id của event ĐẦU TIÊN trong phiên — đại diện ảnh (mirror cách occurrences chọn entry, KHÔNG đổi khi gộp thêm event). */
       sourceEventId: string;
       deviceId: string | null;
@@ -260,13 +313,19 @@ export class UserJourneyService {
       if (!r.room_key) continue;
       const ms = new Date(r.event_time).getTime();
       const cur = sessions[sessions.length - 1];
-      if (cur && cur.roomKey === r.room_key && ms - cur.endMs <= gapMs) {
+      // Khoá phiên = phòng + cuộc họp: 2 cuộc họp nối tiếp cùng phòng là 2 dòng riêng.
+      if (
+        cur &&
+        cur.roomKey === r.room_key &&
+        cur.meetingId === (r.meeting_id ?? null) &&
+        ms - cur.endMs <= gapMs
+      ) {
         cur.endMs = ms;
         cur.count += 1;
         // Tên phòng / meeting có thể null ở event đầu (JOIN trượt, payload thiếu) —
         // lấy giá trị non-null ĐẦU TIÊN gặp được trong phiên.
         cur.roomName ??= r.room_name ?? null;
-        cur.meetingId ??= r.meeting_id ?? null;
+        cur.meetingTitle ??= r.meeting_title ?? null;
         // sourceEventId KHÔNG đổi — giữ nguyên id của event đầu phiên.
         continue;
       }
@@ -274,6 +333,8 @@ export class UserJourneyService {
         roomKey: r.room_key,
         roomName: r.room_name ?? null,
         meetingId: r.meeting_id ?? null,
+        meetingTitle: r.meeting_title ?? null,
+        attendanceStatus: r.attendance_status ?? null,
         sourceEventId: r.id,
         deviceId: r.device_id ?? null,
         startMs: ms,
@@ -285,17 +346,22 @@ export class UserJourneyService {
     return sessions.map((s) => {
       const durationMs = s.endMs - s.startMs;
       const room = s.roomName ?? 'phòng không rõ';
+      const status = ATTENDANCE_LABELS[s.attendanceStatus ?? ''] ?? null;
+      const detail = s.meetingTitle
+        ? `Họp "${s.meetingTitle}" tại ${room}${status ? ` — ${status}` : ''} (${durationHuman(durationMs)})`
+        : `Có mặt ${room} (${durationHuman(durationMs)})`;
       return {
         time: new Date(s.startMs).toISOString(),
         endTime: new Date(s.endMs).toISOString(),
         type: 'meeting' as const,
         // 'session' — KHÔNG phải enter/leave lẻ. FE dựa vào đây để render dạng khoảng.
         direction: 'session',
-        detail: `Có mặt ${room} (${durationHuman(durationMs)})`,
+        detail,
         zoneName: null,
         plateNumber: null,
         roomName: s.roomName,
         meetingId: s.meetingId,
+        meetingTitle: s.meetingTitle,
         sourceEventId: s.sourceEventId,
         deviceId: s.deviceId,
         durationMs,
@@ -337,6 +403,11 @@ export class UserJourneyService {
     // `direction='seen'` không kèm roomId ("vào phòng không rõ") — đó là nhiễu, bỏ hẳn.
     // Event CÓ roomId nhưng direction='seen' thì GIỮ: người vẫn đang trong phòng, nó là
     // bằng chứng kéo dài phiên.
+    //
+    // V4 (2026-12-18) — camera "phòng họp" thực tế đặt ở HÀNH LANG trước cửa: đi ngang không
+    // phải là họp. Chỉ giữ lượt thấy thuộc một cuộc họp mà người này ĐÃ ĐƯỢC ĐIỂM DANH
+    // (attendance_records ≠ absent/invalidated), cùng quy tắc gán cuộc họp của job
+    // MeetingAttendanceReconcileService: [start − vào sớm, end], ưu tiên cuộc họp đang diễn ra.
     const meetingRows: MeetingRow[] = await this.dataSource.manager.query(
       `SELECT e.id,
               e.event_time,
@@ -344,8 +415,22 @@ export class UserJourneyService {
               e.payload_json->>'direction' AS direction,
               COALESCE(e.room_id, NULLIF(e.payload_json->>'roomId','')::uuid)::text AS room_key,
               r.room_name,
-              COALESCE(e.meeting_id::text, e.payload_json->>'meetingId') AS meeting_id
+              mt.id::text AS meeting_id,
+              mt.title AS meeting_title,
+              mt.attendance_status
          FROM iot_device_events e
+         JOIN LATERAL (
+              SELECT m.id, m.title, a.attendance_status
+                FROM meetings m
+                JOIN attendance_records a
+                  ON a.meeting_id = m.id AND a.user_id::text = $1
+                 AND a.attendance_status NOT IN ('absent', 'invalidated')
+               WHERE m.room_id = COALESCE(e.room_id, NULLIF(e.payload_json->>'roomId','')::uuid)
+                 AND m.deleted_at IS NULL AND m.status <> 'cancelled'
+                 AND e.event_time BETWEEN m.start_time - ($4 * interval '1 minute')
+                                      AND COALESCE(m.actual_end_time, m.end_time)
+               ORDER BY CASE WHEN e.event_time >= m.start_time THEN 0 ELSE 1 END, m.start_time
+               LIMIT 1) mt ON true
          LEFT JOIN rooms r
                 ON r.id = COALESCE(e.room_id, NULLIF(e.payload_json->>'roomId','')::uuid)
                AND r.deleted_at IS NULL
@@ -353,7 +438,7 @@ export class UserJourneyService {
           AND e.payload_json->>'userId' = $1
           AND COALESCE(e.room_id, NULLIF(e.payload_json->>'roomId','')::uuid) IS NOT NULL${vnDayBounds('e.event_time')}
         ORDER BY e.event_time ASC`,
-      [...params, FACE_EVENT_TYPE],
+      [...params, FACE_EVENT_TYPE, await this.getEarlyCheckinMinutes()],
     );
 
     // ── Nguồn 3: hiện diện khu vực — MỌI zone của user (không lọc zone cụ thể) ──
@@ -440,7 +525,11 @@ export class UserJourneyService {
    * groupNames bằng MỘT query gộp cho cả ngày. Best-effort: lỗi tra cứu không làm hỏng hành trình.
    */
   private async attachCameraInfo(events: UserJourneyEventDto[]): Promise<void> {
-    const ids = [...new Set(events.map((e) => e.deviceId).filter((id): id is string => !!id))];
+    const ids = [
+      ...new Set(
+        events.map((e) => e.deviceId).filter((id): id is string => !!id),
+      ),
+    ];
     if (ids.length === 0) return;
     try {
       const rows = (await this.dataSource.manager.query(
@@ -450,7 +539,12 @@ export class UserJourneyService {
                   WHERE m.device_id = d.id) AS group_names
            FROM iot_devices d WHERE d.id = ANY($1::uuid[])`,
         [ids],
-      )) as Array<{ id: string; device_code: string | null; device_name: string | null; group_names: string[] | null }>;
+      )) as Array<{
+        id: string;
+        device_code: string | null;
+        device_name: string | null;
+        group_names: string[] | null;
+      }>;
       const byId = new Map(rows.map((r) => [r.id, r]));
       for (const e of events) {
         const d = e.deviceId ? byId.get(e.deviceId) : undefined;
@@ -460,7 +554,9 @@ export class UserJourneyService {
         e.groupNames = d.group_names ?? [];
       }
     } catch (err) {
-      this.logger.warn(`Không tra được thông tin camera cho hành trình: ${(err as Error).message}`);
+      this.logger.warn(
+        `Không tra được thông tin camera cho hành trình: ${(err as Error).message}`,
+      );
     }
   }
 
