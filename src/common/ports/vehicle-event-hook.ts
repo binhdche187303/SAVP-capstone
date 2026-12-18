@@ -37,6 +37,8 @@ export interface VehicleEvent {
   /** HGVision: lần đầu / lần cuối thấy đối tượng (ISO-8601). */
   firstSeenAt?: string;
   lastSeenAt?: string;
+  /** Replay lịch sử (HGVISION_REPLAY_HISTORY_ENABLED): giữ `utc` gốc dù lệch > 1h. */
+  allowHistorical?: boolean;
 }
 
 export interface VehicleEventHandlerPort {

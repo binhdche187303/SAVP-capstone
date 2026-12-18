@@ -199,14 +199,12 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
     if (this.seen.has(seenKey)) return;
     this.seen.set(seenKey, Date.now());
 
+    const replay =
+      this.config.get<string>('HGVISION_REPLAY_HISTORY_ENABLED', 'false') ===
+      'true';
     const faceEvt = toIvssFaceEvent(obj, cameraMap);
     if (faceEvt) {
-      if (
-        this.config.get<string>('HGVISION_REPLAY_HISTORY_ENABLED', 'false') ===
-        'true'
-      ) {
-        faceEvt.allowHistorical = true;
-      }
+      if (replay) faceEvt.allowHistorical = true;
       const captureStranger = this.config.get<boolean>(
         'STRANGER_CAPTURE_ENABLED',
         false,
@@ -226,6 +224,7 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
       // Mặc định chỉ lưu đường dẫn ảnh (xem qua BE proxy) — tránh đầy ổ đĩa.
       vehicleEvt.remoteImagePath = obj.object_image_path || undefined;
       vehicleEvt.remotePlateImagePath = obj.lp_image_path || undefined;
+      if (replay) vehicleEvt.allowHistorical = true;
       // Biển nằm trong control-list → tải ảnh về lưu làm bằng chứng (HGVision có thể xóa ảnh cũ).
       if (await this.isControlListed(vehicleEvt.plateNumber)) {
         vehicleEvt.imageBase64 = await this.loadVehicleImage(obj);

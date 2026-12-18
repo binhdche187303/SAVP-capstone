@@ -247,6 +247,14 @@ describe('VehicleResolveService (VRE-001 / UC5)', () => {
     expect(Math.abs(Date.now() - t.getTime())).toBeLessThan(60_000);
   });
 
+  it('allowHistorical (replay HGVision): utc cũ hơn 1h → GIỮ giờ gốc, không fallback now', async () => {
+    wire();
+    const old = new Date(Date.now() - 11 * 3600_000);
+    await service.onVehicleEvent({ ...evt({ utc: old.toISOString() }), allowHistorical: true });
+    expect((insert()!.params[1] as Date).getTime()).toBe(old.getTime());
+    expect(payloadOf().gateLogSkipped).not.toBe('bad_utc');
+  });
+
   it('NotThrow: INSERT ném lỗi → onVehicleEvent KHÔNG ném', async () => {
     wire({ insertThrows: true });
     await expect(service.onVehicleEvent(evt())).resolves.toBeUndefined();

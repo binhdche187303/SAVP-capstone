@@ -116,7 +116,10 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
       // evaluate() cần source_event_id lấy từ RETURNING id. Xem "ĐIỂM CHÈN 1 (dời)" bên dưới.
       const matchState = resolved ? 'matched' : 'unmatched';
       const processedStatus = resolved ? 'processed' : 'unmatched';
-      const { eventTime, utcFallback } = this.parseUtc(evt.utc);
+      const { eventTime, utcFallback } = this.parseUtc(
+        evt.utc,
+        evt.allowHistorical === true,
+      );
 
       // GAW-001 (UC-105): resolve zone (QĐ-2) + gate-direction (QĐ-3, channel_direction_map
       // TRƯỚC → eventAction). gateDirection CHỈ dùng cho gate log — KHÔNG đổi `direction` cũ
@@ -539,11 +542,15 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
   }
 
   /** ISO + |skew|≤1h → eventTime; sai/lệch → now (mirror face). */
-  private parseUtc(raw: string): { eventTime: Date; utcFallback: boolean } {
+  /** Event live giới hạn lệch 1h; replay lịch sử (allowHistorical) giữ giờ gốc — mirror luồng face. */
+  private parseUtc(
+    raw: string,
+    allowHistorical = false,
+  ): { eventTime: Date; utcFallback: boolean } {
     const t = new Date(raw);
     if (
       !Number.isNaN(t.getTime()) &&
-      Math.abs(Date.now() - t.getTime()) <= SKEW_MS
+      (allowHistorical || Math.abs(Date.now() - t.getTime()) <= SKEW_MS)
     ) {
       return { eventTime: t, utcFallback: false };
     }

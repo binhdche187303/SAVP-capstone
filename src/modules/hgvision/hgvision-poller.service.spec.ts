@@ -19,6 +19,7 @@ describe('HgvisionPollerService', () => {
   let onFaceEvent: jest.Mock;
   let onVehicleEvent: jest.Mock;
   let provider: string;
+  let replay: string;
   let service: HgvisionPollerService;
   let watchlist: {
     checkPersonWatchlist: jest.Mock;
@@ -33,13 +34,18 @@ describe('HgvisionPollerService', () => {
     onFaceEvent = jest.fn().mockResolvedValue(undefined);
     onVehicleEvent = jest.fn().mockResolvedValue(undefined);
     provider = 'hgvision';
+    replay = 'false';
     watchlist = {
       checkPersonWatchlist: jest.fn().mockResolvedValue(undefined),
       checkPersonControlEntry: jest.fn().mockResolvedValue(undefined),
     };
     const config = {
       get: jest.fn((key: string, def?: unknown) =>
-        key === 'CAMERA_PROVIDER' ? provider : def,
+        key === 'CAMERA_PROVIDER'
+          ? provider
+          : key === 'HGVISION_REPLAY_HISTORY_ENABLED'
+            ? replay
+            : def,
       ),
     } as unknown as ConfigService;
     const dataSource = {
@@ -210,6 +216,20 @@ describe('HgvisionPollerService', () => {
     );
     // Biển thường: chỉ lưu đường dẫn, KHÔNG tải ảnh.
     expect(fetchImageBase64).not.toHaveBeenCalled();
+  });
+
+  it('HGVISION_REPLAY_HISTORY_ENABLED=true → sự kiện xe cũng giữ giờ gốc (allowHistorical)', async () => {
+    replay = 'true';
+    searchHistory.mockResolvedValue({
+      total: 1, page: 1, page_size: 100,
+      data: [{ object_id: 'v-old', camera_id: 'Phong C401', lp_text: '77E122305',
+        first_timestamp: Math.floor(Date.now() / 1000) - 5 }],
+    });
+    service.onModuleInit();
+    await service.tick();
+    expect(onVehicleEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ allowHistorical: true }),
+    );
   });
 
   it('biển trong control-list → vẫn tải ảnh về làm bằng chứng', async () => {
