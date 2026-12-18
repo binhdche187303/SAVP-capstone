@@ -170,7 +170,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       );
       let effectiveRoomId = roomId;
       let meetingId = roomId
-        ? await this.resolveMeeting(roomId, eventTime)
+        ? await this.resolveMeeting(roomId, eventTime, evt.allowHistorical === true)
         : null;
 
       // Task B: direction ưu tiên channel-direction-map (camera nào thấy mặt) →
@@ -201,6 +201,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
           roomId,
           eventTime,
           userId,
+          evt.allowHistorical === true,
         );
         if (alt && (alt.isParticipant || !meetingId)) {
           effectiveRoomId = alt.roomId;
@@ -333,13 +334,14 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
              AND event_type = 'ivss_face_event'
              AND payload_json->>'channelId' = $2
              AND payload_json->>'szUid' IS NOT DISTINCT FROM $3
-             AND event_time >= $4
+             AND event_time BETWEEN $4 AND $5
            ORDER BY event_time DESC LIMIT 1`,
           [
             deviceId,
             String(evt.channelId),
             szUid ?? null,
             new Date(eventTime.getTime() - DEDUP_WINDOW_MS),
+            new Date(eventTime.getTime() + DEDUP_WINDOW_MS),
           ],
         );
         if (dupRows[0]) {
@@ -945,6 +947,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
     primaryRoomId: string,
     eventTime: Date,
     userId: string | null,
+    allowHistorical = false,
   ): Promise<{ roomId: string; meetingId: string; isParticipant: boolean } | null> {
     try {
       const devRows: Array<{ served_room_ids: unknown }> =
@@ -973,7 +976,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
 
       let fallback: { roomId: string; meetingId: string; isParticipant: boolean } | null = null;
       for (const extraRoomId of extraRoomIds) {
-        const mId = await this.resolveMeeting(extraRoomId, eventTime);
+        const mId = await this.resolveMeeting(extraRoomId, eventTime, allowHistorical);
         if (!mId) continue;
         let isPart = false;
         if (userId) {
@@ -1000,18 +1003,22 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
   private async resolveMeeting(
     roomId: string,
     eventTime: Date,
+    allowHistorical = false,
   ): Promise<string | null> {
     const earlyMin = await this.getEarlyCheckinMinutes();
+    const allowedStatuses = allowHistorical
+      ? ['scheduled', 'in_progress', 'completed']
+      : ['scheduled', 'in_progress'];
     const rows: IdRow[] = await this.dataSource.manager.query(
       `SELECT id FROM meetings
-       WHERE room_id = $1 AND status IN ('scheduled', 'in_progress')
+       WHERE room_id = $1 AND status = ANY($4::text[])
          AND $2 BETWEEN (start_time - ($3 * interval '1 minute')) AND end_time
          AND deleted_at IS NULL
        ORDER BY
          CASE WHEN $2 >= start_time THEN 0 ELSE 1 END ASC,
          start_time ASC
        LIMIT 1`,
-      [roomId, eventTime, earlyMin],
+      [roomId, eventTime, earlyMin, allowedStatuses],
     );
     return rows[0]?.id ?? null;
   }
