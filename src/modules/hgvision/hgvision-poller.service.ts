@@ -73,7 +73,12 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
       'HGVISION_POLL_INTERVAL_MS',
       5000,
     );
-    this.cursorSec = Math.floor(Date.now() / 1000) - 604800;
+    const lookbackSec = Number(
+      this.config.get<number>('HGVISION_POLL_LOOKBACK_SEC', 43200),
+    );
+    this.cursorSec =
+      Math.floor(Date.now() / 1000) -
+      (Number.isFinite(lookbackSec) && lookbackSec > 0 ? lookbackSec : 43200);
     this.timer = setInterval(() => void this.tick(), intervalMs);
     this.logger.log(`HGVision poller bật (mỗi ${intervalMs}ms).`);
   }
@@ -129,7 +134,12 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
           ) {
             faceEvt.allowHistorical = true;
           }
-          if (obj.face_image_path || obj.object_image_path) {
+          const captureStranger =
+            this.config.get<boolean>('STRANGER_CAPTURE_ENABLED', false);
+          if (
+            (faceEvt.personUid || captureStranger) &&
+            (obj.face_image_path || obj.object_image_path)
+          ) {
             faceEvt.imageBase64 = await this.loadFaceImage(obj);
           }
           await this.dispatch(obj, () => this.handler.onFaceEvent(faceEvt));
