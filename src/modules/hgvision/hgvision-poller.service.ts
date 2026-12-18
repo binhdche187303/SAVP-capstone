@@ -31,8 +31,14 @@ interface ConfigRow {
 
 /** Lùi cửa sổ poll để không lỡ sự kiện HGVision ghi trễ; trùng lặp lọc bằng object_id. */
 const POLL_OVERLAP_SEC = 30;
-/** Giữ object_id đã xử lý lâu hơn overlap một chút rồi mới quên. */
-const SEEN_TTL_MS = (POLL_OVERLAP_SEC + 60) * 1000;
+/**
+ * Quét bù: HGVision gắn face_ident_text / lp_text SAU khi đã ghi object (định danh muộn).
+ * Poll chính chỉ lùi 30s nên object đó không bao giờ được lấy lại kèm tên ⇒ mất khỏi
+ * hành trình. Mỗi RECONCILE_INTERVAL_MS quét lại RECONCILE_WINDOW_SEC gần nhất; seenKey
+ * chứa định danh nên chỉ object VỪA được định danh mới đi tiếp.
+ */
+const DEFAULT_RECONCILE_INTERVAL_MS = 60_000;
+const DEFAULT_RECONCILE_WINDOW_SEC = 900;
 const PAGE_SIZE = 100;
 /** Chặn vòng lặp phân trang khi backlog quá lớn (vd sau khi BE tắt lâu). */
 const MAX_PAGES_PER_TICK = 100;
@@ -54,6 +60,9 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
   private running = false;
   private cursorSec = 0;
   private readonly seen = new Map<string, number>();
+  private lastReconcileAt = 0;
+  private reconcileIntervalMs = DEFAULT_RECONCILE_INTERVAL_MS;
+  private reconcileWindowSec = DEFAULT_RECONCILE_WINDOW_SEC;
 
   constructor(
     @Inject(HGVISION_CLIENT) private readonly client: HgvisionClient,
@@ -79,6 +88,23 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
     this.cursorSec =
       Math.floor(Date.now() / 1000) -
       (Number.isFinite(lookbackSec) && lookbackSec > 0 ? lookbackSec : 43200);
+    const recInterval = Number(
+      this.config.get<number>(
+        'HGVISION_RECONCILE_INTERVAL_MS',
+        DEFAULT_RECONCILE_INTERVAL_MS,
+      ),
+    );
+    const recWindow = Number(
+      this.config.get<number>(
+        'HGVISION_RECONCILE_WINDOW_SEC',
+        DEFAULT_RECONCILE_WINDOW_SEC,
+      ),
+    );
+    // 0 = tắt quét bù.
+    this.reconcileIntervalMs = Number.isFinite(recInterval) ? recInterval : DEFAULT_RECONCILE_INTERVAL_MS;
+    this.reconcileWindowSec =
+      Number.isFinite(recWindow) && recWindow > 0 ? recWindow : DEFAULT_RECONCILE_WINDOW_SEC;
+    this.lastReconcileAt = Date.now();
     this.timer = setInterval(() => void this.tick(), intervalMs);
     this.logger.log(`HGVision poller bật (mỗi ${intervalMs}ms).`);
   }
@@ -94,6 +120,14 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
     this.running = true;
     try {
       await this.pollOnce();
+      if (
+        this.reconcileIntervalMs > 0 &&
+        Date.now() - this.lastReconcileAt >= this.reconcileIntervalMs
+      ) {
+        this.lastReconcileAt = Date.now();
+        const nowSec = Math.floor(Date.now() / 1000);
+        await this.scanWindow(nowSec - this.reconcileWindowSec, nowSec);
+      }
     } catch (e) {
       this.logger.warn(
         `HGVision poll lỗi: ${e instanceof Error ? e.message : 'unknown'}`,
@@ -106,65 +140,7 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
   private async pollOnce(): Promise<void> {
     const nowSec = Math.floor(Date.now() / 1000);
     const startTime = this.cursorSec;
-    const cameraMap = await this.getCameraChannelMap();
-    let maxTs = startTime;
-
-    for (let page = 1; page <= MAX_PAGES_PER_TICK; page++) {
-      const res = await this.client.searchHistory({
-        startTime,
-        endTime: nowSec,
-        page,
-        pageSize: PAGE_SIZE,
-      });
-
-      for (const obj of res.data ?? []) {
-        const ts = obj.first_timestamp ?? obj.last_timestamp ?? 0;
-        if (ts > maxTs) maxTs = ts;
-        const seenKey = `${obj.object_id}:${obj.face_ident_text?.trim() ?? ''}:${obj.lp_text?.trim() ?? ''}`;
-        if (this.seen.has(seenKey)) continue;
-        this.seen.set(seenKey, Date.now());
-
-        const faceEvt = toIvssFaceEvent(obj, cameraMap);
-        if (faceEvt) {
-          if (
-            this.config.get<string>(
-              'HGVISION_REPLAY_HISTORY_ENABLED',
-              'false',
-            ) === 'true'
-          ) {
-            faceEvt.allowHistorical = true;
-          }
-          const captureStranger =
-            this.config.get<boolean>('STRANGER_CAPTURE_ENABLED', false);
-          if (
-            (faceEvt.personUid || captureStranger) &&
-            (obj.face_image_path || obj.object_image_path)
-          ) {
-            faceEvt.imageBase64 = await this.loadFaceImage(obj);
-          }
-          await this.dispatch(obj, () => this.handler.onFaceEvent(faceEvt));
-          // Không có FaceGate: camera nhận ra người trong danh sách giám sát → cảnh báo.
-          void this.checkWatchlist(obj, faceEvt.channelId);
-        }
-        const vehicleEvt = toVehicleEvent(obj, cameraMap);
-        if (vehicleEvt) {
-          // Mặc định chỉ lưu đường dẫn ảnh (xem qua BE proxy) — tránh đầy ổ đĩa.
-          vehicleEvt.remoteImagePath = obj.object_image_path || undefined;
-          vehicleEvt.remotePlateImagePath = obj.lp_image_path || undefined;
-          // Biển nằm trong control-list → tải ảnh về lưu làm bằng chứng (HGVision có thể xóa ảnh cũ).
-          if (await this.isControlListed(vehicleEvt.plateNumber)) {
-            vehicleEvt.imageBase64 = await this.loadVehicleImage(obj);
-          }
-          await this.dispatch(obj, () =>
-            this.vehicleHandler.onVehicleEvent(vehicleEvt),
-          );
-        }
-      }
-
-      // Dùng page_size server THỰC trả về (server có thể tự giới hạn < PAGE_SIZE).
-      const served = res.page_size || PAGE_SIZE;
-      if (!res.data?.length || page * served >= (res.total ?? 0)) break;
-    }
+    const maxTs = await this.scanWindow(startTime, nowSec);
 
     // Tiến cursor nhưng luôn chừa overlap cho sự kiện ghi trễ.
     this.cursorSec = Math.max(
@@ -172,6 +148,77 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
       Math.min(maxTs, nowSec) - POLL_OVERLAP_SEC,
     );
     this.evictSeen();
+  }
+
+  /** Lấy mọi object trong [startTime, endTime] và xử lý object chưa thấy. Trả timestamp lớn nhất. */
+  private async scanWindow(startTime: number, endTime: number): Promise<number> {
+    const cameraMap = await this.getCameraChannelMap();
+    let maxTs = startTime;
+
+    for (let page = 1; page <= MAX_PAGES_PER_TICK; page++) {
+      const res = await this.client.searchHistory({
+        startTime,
+        endTime,
+        page,
+        pageSize: PAGE_SIZE,
+      });
+
+      for (const obj of res.data ?? []) {
+        const ts = obj.first_timestamp ?? obj.last_timestamp ?? 0;
+        if (ts > maxTs) maxTs = ts;
+        await this.processObject(obj, cameraMap);
+      }
+
+      // Dùng page_size server THỰC trả về (server có thể tự giới hạn < PAGE_SIZE).
+      const served = res.page_size || PAGE_SIZE;
+      if (!res.data?.length || page * served >= (res.total ?? 0)) break;
+    }
+    return maxTs;
+  }
+
+  private async processObject(
+    obj: HgvisionHistoryObject,
+    cameraMap: Record<string, number>,
+  ): Promise<void> {
+    const seenKey = `${obj.object_id}:${obj.face_ident_text?.trim() ?? ''}:${obj.lp_text?.trim() ?? ''}`;
+    if (this.seen.has(seenKey)) return;
+    this.seen.set(seenKey, Date.now());
+
+    const faceEvt = toIvssFaceEvent(obj, cameraMap);
+    if (faceEvt) {
+      if (
+        this.config.get<string>('HGVISION_REPLAY_HISTORY_ENABLED', 'false') ===
+        'true'
+      ) {
+        faceEvt.allowHistorical = true;
+      }
+      const captureStranger = this.config.get<boolean>(
+        'STRANGER_CAPTURE_ENABLED',
+        false,
+      );
+      if (
+        (faceEvt.personUid || captureStranger) &&
+        (obj.face_image_path || obj.object_image_path)
+      ) {
+        faceEvt.imageBase64 = await this.loadFaceImage(obj);
+      }
+      await this.dispatch(obj, () => this.handler.onFaceEvent(faceEvt));
+      // Không có FaceGate: camera nhận ra người trong danh sách giám sát → cảnh báo.
+      void this.checkWatchlist(obj, faceEvt.channelId);
+    }
+    const vehicleEvt = toVehicleEvent(obj, cameraMap);
+    if (vehicleEvt) {
+      // Mặc định chỉ lưu đường dẫn ảnh (xem qua BE proxy) — tránh đầy ổ đĩa.
+      vehicleEvt.remoteImagePath = obj.object_image_path || undefined;
+      vehicleEvt.remotePlateImagePath = obj.lp_image_path || undefined;
+      // Biển nằm trong control-list → tải ảnh về lưu làm bằng chứng (HGVision có thể xóa ảnh cũ).
+      if (await this.isControlListed(vehicleEvt.plateNumber)) {
+        vehicleEvt.imageBase64 = await this.loadVehicleImage(obj);
+      }
+      await this.dispatch(obj, () =>
+        this.vehicleHandler.onVehicleEvent(vehicleEvt),
+      );
+    }
   }
 
   /**
@@ -302,7 +349,10 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private evictSeen(): void {
-    const cutoff = Date.now() - SEEN_TTL_MS;
+    // Giữ đủ lâu để lượt quét bù không xử lý lại object đã thấy.
+    const ttlMs =
+      (Math.max(POLL_OVERLAP_SEC, this.reconcileWindowSec) + 120) * 1000;
+    const cutoff = Date.now() - ttlMs;
     for (const [id, at] of this.seen) {
       if (at < cutoff) this.seen.delete(id);
     }

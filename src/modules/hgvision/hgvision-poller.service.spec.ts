@@ -232,6 +232,80 @@ describe('HgvisionPollerService', () => {
     );
   });
 
+  describe('quét bù định danh muộn (reconcile)', () => {
+    const page = (data: HgvisionHistoryObject[]) => ({
+      total: data.length,
+      page: 1,
+      page_size: 100,
+      data,
+    });
+    const nowSec = () => Math.floor(Date.now() / 1000);
+
+    it('HGVision định danh mặt SAU khi cursor đã qua → lượt quét bù vẫn ghi nhận', async () => {
+      const firstTs = nowSec() - 120;
+      const anon: HgvisionHistoryObject = {
+        object_id: 'late',
+        camera_id: 'Phong C401',
+        object_type: 'pedestrian',
+        object_image_path: 'OBJECT_IMAGE/late.jpg',
+        first_timestamp: firstTs,
+      };
+      searchHistory.mockResolvedValueOnce(page([anon]));
+      service.onModuleInit();
+      await service.tick();
+      expect(onFaceEvent).toHaveBeenLastCalledWith(
+        expect.objectContaining({ personUid: undefined }),
+      );
+
+      // Poll chính chỉ lùi 30s nên không còn thấy object; quét bù (15 phút) thấy nó đã có tên.
+      jest.setSystemTime(Date.now() + 61_000);
+      searchHistory.mockImplementation((q: { startTime: number }) =>
+        Promise.resolve(
+          q.startTime <= firstTs
+            ? page([{ ...anon, face_ident_text: '14.229' }])
+            : page([]),
+        ),
+      );
+      await service.tick();
+
+      expect(onFaceEvent).toHaveBeenLastCalledWith(
+        expect.objectContaining({ personUid: '14.229' }),
+      );
+    });
+
+    it('biển số đọc muộn cũng được quét bù', async () => {
+      const firstTs = nowSec() - 300;
+      const moto: HgvisionHistoryObject = {
+        object_id: 'moto',
+        camera_id: 'Phong C401',
+        object_type: 'motorcycle',
+        first_timestamp: firstTs,
+      };
+      searchHistory.mockResolvedValueOnce(page([moto]));
+      service.onModuleInit();
+      await service.tick();
+      expect(onVehicleEvent).not.toHaveBeenCalled();
+
+      jest.setSystemTime(Date.now() + 61_000);
+      searchHistory.mockResolvedValue(page([{ ...moto, lp_text: '77E122305' }]));
+      await service.tick();
+      expect(onVehicleEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ plateNumber: '77E122305' }),
+      );
+    });
+
+    it('object đã xử lý (không đổi định danh) → quét bù KHÔNG gửi lại', async () => {
+      searchHistory.mockResolvedValue(page([face('a')]));
+      service.onModuleInit();
+      await service.tick();
+      jest.setSystemTime(Date.now() + 61_000);
+      await service.tick();
+      jest.setSystemTime(Date.now() + 61_000);
+      await service.tick();
+      expect(onFaceEvent).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('[2026-11-27] camera nhận ra mã NV/SV → kiểm tra danh sách giám sát theo user + tên camera', async () => {
     searchHistory.mockResolvedValue({
       total: 1,

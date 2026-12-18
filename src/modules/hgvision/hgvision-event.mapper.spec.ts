@@ -51,9 +51,25 @@ describe('hgvision-event.mapper', () => {
       channelId: 3,
       personUid: 'EMP001',
       name: 'EMP001',
-      similarity: 0.92,
       utc: '2025-10-10T09:53:20.000Z',
     });
+  });
+
+  it('confidence phát hiện người (vd 0.41) KHÔNG được dùng làm độ khớp khuôn mặt', () => {
+    const evt = toIvssFaceEvent(
+      {
+        object_id: 'o-low',
+        camera_id: 'Phong C401',
+        object_type: 'pedestrian',
+        face_ident_text: '14.229',
+        object_image_path: 'OBJECT_IMAGE/1/o-low.jpg',
+        first_timestamp: 1760090000,
+        confidence: 0.411,
+      },
+      map,
+    );
+    expect(evt?.personUid).toBe('14.229');
+    expect(evt?.similarity).toBeUndefined();
   });
 
   it('người lạ (không face_ident) → personUid undefined', () => {

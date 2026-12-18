@@ -59,12 +59,15 @@ export function toIvssFaceEvent(
   if (ts === undefined) return null;
 
   const personUid = obj.face_ident_text?.trim() || undefined;
+  // KHÔNG map obj.confidence → similarity: đó là độ tin cậy PHÁT HIỆN đối tượng
+  // ("Người đi bộ 41%"), không phải độ khớp khuôn mặt. face_ident_text đã là kết luận
+  // định danh của HGVision; áp ngưỡng ivss.min_similarity_threshold lên confidence
+  // từng làm mất ~40% lượt nhận diện trên hành trình cá nhân.
   return {
     type: 'face_recognized',
     channelId,
     personUid,
     name: personUid,
-    similarity: obj.confidence,
     utc: new Date(ts * 1000).toISOString(),
   };
 }
