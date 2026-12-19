@@ -1,3 +1,4 @@
+import { hashPii, normalizeIdNumber } from '../../../common/utils/pii-crypto.util.js';
 import { filterValues, type FilterSelection } from '../../../common/utils/filter-selection.js';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -76,7 +77,19 @@ export class VisitQueryService {
     if (q) {
       params.push(`%${escapeLike(q)}%`);
       const p = `$${params.length}`;
-      conds.push(`(unaccent(vis.full_name) ILIKE unaccent(${p}) OR vis.id_number ILIKE ${p} OR vis.phone_number ILIKE ${p}
+      // ISO F13: số CCCD đã mã hoá → tìm đúng nguyên số (so băm) hoặc theo 4 số cuối.
+      const n = normalizeIdNumber(q);
+      let idHash: string | null = null;
+      try {
+        idHash = n.length >= 6 ? hashPii(n) : null;
+      } catch {
+        idHash = null;
+      }
+      params.push(idHash, n.length === 4 ? n : null);
+      const ph = `$${params.length - 1}`;
+      const pl = `$${params.length}`;
+      conds.push(`(unaccent(vis.full_name) ILIKE unaccent(${p}) OR vis.id_number_hash = ${ph}::varchar
+                   OR vis.id_number_last4 = ${pl}::varchar OR vis.phone_number ILIKE ${p}
                    OR unaccent(COALESCE(vis.organization,'')) ILIKE unaccent(${p}) OR v.visit_code ILIKE ${p})`);
     }
     return conds.length ? ` AND ${conds.join(' AND ')}` : '';

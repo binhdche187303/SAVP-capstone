@@ -249,6 +249,11 @@ export const envValidationSchema = Joi.object({
   // Khóa mã hóa mật khẩu RTSP (AES-256-GCM, key=sha256(RTSP_CRED_KEY)).
   // ĐỔI key này = KHÔNG giải mã được các password đã lưu trước đó.
   RTSP_CRED_KEY: Joi.string().min(32).required(),
+  // ISO F13: khoá mã hoá số CCCD/hộ chiếu của khách (AES-256-GCM + HMAC tra cứu). Sao lưu khoá ngoài server.
+  PII_ENCRYPTION_KEY: Joi.string().min(32).optional(),
+  // ISO F15: bắt buộc xác thực 2 lớp (TOTP) cho SYSTEM_ADMIN / BUSINESS_ADMIN. false = tắt.
+  MFA_ADMIN_ENFORCED: Joi.boolean().default(true),
+  MFA_ISSUER: Joi.string().default('VISMA IVA'),
   // REC-002: ffmpeg + nơi lưu file recording.
   FFMPEG_PATH: Joi.string().default('ffmpeg'),
   RECORDING_STORAGE_PATH: Joi.string().default('./storage/recordings'),

@@ -1,3 +1,4 @@
+import { maskIdNumber } from '../../../common/utils/pii-crypto.util.js';
 import type { VisitStatus } from '../constants/visit-status.constant.js';
 import {
   availableActions,
@@ -13,7 +14,7 @@ export const VISIT_VIEW_SELECT = `
          v.plate_number, v.scheduled_from, v.scheduled_to, v.valid_from, v.valid_to, v.check_in_at, v.check_out_at,
          v.face_score, v.reject_reason, v.revoked_at, v.manual_exit, v.not_found, v.last_seen_at, v.last_seen_zone_id,
          v.photo_file_id, v.created_at, v.visitor_id,
-         vis.user_id AS visitor_user_id, vis.full_name AS visitor_name, vis.id_number, vis.phone_number, vis.email AS visitor_email,
+         vis.user_id AS visitor_user_id, vis.full_name AS visitor_name, vis.id_number_last4, vis.phone_number, vis.email AS visitor_email,
          vis.organization,
          host.full_name AS host_name, d.department_name, lz.zone_name AS last_seen_zone_name,
          COALESCE((SELECT json_agg(json_build_object('id', z.id, 'name', z.zone_name, 'routeOrder', vz.route_order) ORDER BY vz.route_order)
@@ -57,7 +58,7 @@ export interface VisitRow {
   visitor_id: string;
   visitor_user_id: string;
   visitor_name: string;
-  id_number: string | null;
+  id_number_last4: string | null;
   phone_number: string;
   visitor_email: string | null;
   organization: string | null;
@@ -157,7 +158,8 @@ export function toVisitView(
     visitor: {
       id: row.visitor_id,
       fullName: row.visitor_name,
-      idNumber: row.id_number,
+      // ISO F13: chỉ trả 4 số cuối.
+      idNumber: maskIdNumber(row.id_number_last4),
       phone: row.phone_number,
       email: row.visitor_email,
       organization: row.organization,

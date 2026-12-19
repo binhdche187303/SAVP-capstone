@@ -1,3 +1,4 @@
+import { maskIdNumber } from '../../../common/utils/pii-crypto.util.js';
 import { ConflictException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
@@ -68,7 +69,7 @@ export class VisitorVerificationService {
     }
     await this.redis.del(key);
     const rows = await this.dataSource.query(
-      `SELECT vis.id, vis.full_name, vis.id_number, vis.phone_number, vis.email, vis.organization,
+      `SELECT vis.id, vis.full_name, vis.id_number_last4, vis.phone_number, vis.email, vis.organization,
               (SELECT fp.primary_image_file_id FROM face_profiles fp
                WHERE fp.user_id = vis.user_id AND fp.deleted_at IS NULL AND fp.primary_image_file_id IS NOT NULL
                ORDER BY fp.last_updated_at DESC NULLS LAST, fp.enrolled_at DESC NULLS LAST LIMIT 1) AS face_media_id,
@@ -82,12 +83,12 @@ export class VisitorVerificationService {
     const visitor = rows[0];
     if (!visitor) throw new NotFoundException({ success: false, message: 'Thông tin khách không còn tồn tại', error: { code: 'VISITOR_NOT_FOUND', details: {} } });
     const photoPreview = visitor.face_media_id ? await this.faceProfiles.getMediaDataUrl(visitor.face_media_id) : null;
-    return { verified: true, verifiedAt: new Date().toISOString(), visitor: { fullName: visitor.full_name, idNumber: visitor.id_number || '', phone: visitor.phone_number, email: visitor.email || '', organization: visitor.organization || '', plateNumber: '', photo: null, photoPreview, hasFaceProfile: visitor.has_face_profile === true && Boolean(photoPreview) } };
+    return { verified: true, verifiedAt: new Date().toISOString(), visitor: { fullName: visitor.full_name, idNumber: '', idNumberMasked: maskIdNumber(visitor.id_number_last4),  phone: visitor.phone_number, email: visitor.email || '', organization: visitor.organization || '', plateNumber: '', photo: null, photoPreview, hasFaceProfile: visitor.has_face_profile === true && Boolean(photoPreview) } };
   }
 
   private async findVisitor(contact: string) {
     const rows = await this.dataSource.query(
-      `SELECT id, full_name, id_number, phone_number, email, organization FROM visitors
+      `SELECT id, full_name, id_number_last4, phone_number, email, organization FROM visitors
        WHERE deleted_at IS NULL AND (phone_number = $1 OR lower(email) = lower($2)) LIMIT 1`,
       [contact, contact],
     );
