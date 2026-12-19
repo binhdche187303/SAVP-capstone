@@ -2,8 +2,10 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
+  Ip,
   Post,
   UploadedFile,
   UploadedFiles,
@@ -29,6 +31,8 @@ import { RequirePermissions } from '../../auth/decorators/require-permissions.de
 import { CurrentUser } from '../../auth/decorators/current-user.decorator.js';
 
 import { BiometricStatusService } from '../services/biometric-status.service.js';
+import { BiometricConsentService } from '../services/biometric-consent.service.js';
+import { GrantBiometricConsentDto } from '../dto/grant-biometric-consent.dto.js';
 import {
   BiometricSubmissionService,
   UploadedBiometricFile,
@@ -55,7 +59,55 @@ export class BiometricSubmissionController {
   constructor(
     private readonly biometricStatusService: BiometricStatusService,
     private readonly biometricSubmissionService: BiometricSubmissionService,
+    private readonly biometricConsentService: BiometricConsentService,
   ) {}
+
+  // ── ISO F14: đồng ý / rút đồng ý sinh trắc do chính người dùng, xuất dữ liệu cá nhân ──
+
+  @Get('biometric-consent')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Trạng thái đồng ý xử lý dữ liệu khuôn mặt của tôi' })
+  async getBiometricConsent(@CurrentUser() u: { userId: string } | undefined) {
+    return { success: true, data: await this.biometricConsentService.getStatus(u!.userId) };
+  }
+
+  @Post('biometric-consent')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Tôi đồng ý điều khoản xử lý dữ liệu khuôn mặt (phiên bản hiện hành)' })
+  async grantBiometricConsent(
+    @CurrentUser() u: { userId: string } | undefined,
+    @Body() dto: GrantBiometricConsentDto,
+    @Ip() ipAddress: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    const data = await this.biometricConsentService.grant(u!.userId, dto?.termsVersion, { ipAddress, userAgent });
+    return { success: true, data };
+  }
+
+  @Post('biometric-consent/withdraw')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Rút lại đồng ý — xoá dữ liệu khuôn mặt của tôi' })
+  async withdrawBiometricConsent(
+    @CurrentUser() u: { userId: string } | undefined,
+    @Ip() ipAddress: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    const data = await this.biometricConsentService.withdraw(u!.userId, { ipAddress, userAgent });
+    return { success: true, data };
+  }
+
+  @Get('data-export')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Tải dữ liệu cá nhân của tôi (JSON)' })
+  async exportMyData(@CurrentUser() u: { userId: string } | undefined) {
+    return { success: true, data: await this.biometricConsentService.exportMyData(u!.userId) };
+  }
 
   // ACCT-BIOMETRIC-SUBMIT-001 (FR-005): xem trạng thái sinh trắc học của chính mình.
   @Get('biometric-status')

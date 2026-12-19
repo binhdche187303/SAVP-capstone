@@ -23,6 +23,9 @@ const ALLOWED_ROUTE_PREFIXES = [
   '/api/v1/me/biometric-submission',
   // [2026-11-23] Quét FaceID webcam 5 góc (tự duyệt).
   '/api/v1/me/biometric-scan',
+  // ISO F14: xác nhận / rút đồng ý và tải dữ liệu của tôi luôn được phép
+  '/api/v1/me/biometric-consent',
+  '/api/v1/me/data-export',
   '/api/v1/auth/refresh',
   '/api/v1/auth/logout',
   '/api/v1/auth/me',

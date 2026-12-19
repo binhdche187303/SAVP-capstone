@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { FaceEnrollmentHook } from './services/face-enrollment.hook.js';
+import { BiometricPurgeService } from './services/biometric-purge.service.js';
+import { BiometricConsentService } from './services/biometric-consent.service.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DepartmentEntity } from './entities/department.entity.js';
 import { UserEntity } from './entities/user.entity.js';
@@ -97,6 +99,8 @@ import { AnprModule } from '../anpr/anpr.module.js';
     BiometricStatusService,
     BiometricSubmissionService,
     AdminBiometricReviewService,
+    BiometricPurgeService,
+    BiometricConsentService,
     AvatarPhotoService,
     PermissionsService,
     RolePermissionsService,
