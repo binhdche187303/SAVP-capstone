@@ -99,6 +99,41 @@ export const SYSTEM_CONFIG_ALLOWLIST: readonly SystemConfigAllowlistEntry[] = [
     max: 120,
     defaultValue: '10',
   },
+  // ── ISO F09: thời hạn lưu dữ liệu cá nhân (job data-retention xoá mỗi đêm) ──
+  {
+    key: 'data_retention_enabled',
+    valueType: SystemConfigValueType.BOOLEAN,
+    configGroup: 'data_retention',
+    description: 'Bật/tắt tự động xoá dữ liệu cá nhân quá thời hạn lưu',
+    defaultValue: 'true',
+  },
+  {
+    key: 'snapshot_retention_days',
+    valueType: SystemConfigValueType.NUMBER,
+    configGroup: 'data_retention',
+    description: 'Số ngày lưu ảnh chụp sự kiện (người lạ, khuôn mặt, biển số, tụ tập)',
+    min: 7,
+    max: 3650,
+    defaultValue: '90',
+  },
+  {
+    key: 'access_log_retention_days',
+    valueType: SystemConfigValueType.NUMBER,
+    configGroup: 'data_retention',
+    description: 'Số ngày lưu nhật ký ra vào và lịch sử di chuyển',
+    min: 30,
+    max: 3650,
+    defaultValue: '365',
+  },
+  {
+    key: 'audit_log_retention_days',
+    valueType: SystemConfigValueType.NUMBER,
+    configGroup: 'data_retention',
+    description: 'Số ngày lưu nhật ký thao tác hệ thống (audit log)',
+    min: 90,
+    max: 3650,
+    defaultValue: '365',
+  },
 ] as const;
 
 export const SYSTEM_CONFIG_ALLOWED_KEYS: readonly string[] =

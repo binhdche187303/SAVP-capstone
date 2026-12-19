@@ -22,6 +22,7 @@ import { ChannelMapConfigController } from './controllers/channel-map-config.con
 import { ChannelMapConfigService } from './services/channel-map-config.service.js';
 import { UiAppearanceConfigController } from './controllers/ui-appearance-config.controller.js';
 import { UiAppearanceConfigService } from './services/ui-appearance-config.service.js';
+import { DataRetentionService } from './services/data-retention.service.js';
 import { AuthModule } from '../auth/auth.module.js';
 
 /**
@@ -90,6 +91,7 @@ import { AuthModule } from '../auth/auth.module.js';
     SystemConfigService,
     ChannelMapConfigService,
     UiAppearanceConfigService,
+    DataRetentionService,
   ],
   exports: [TypeOrmModule, BackgroundJobsService, AuditLogsService],
 })
