@@ -188,13 +188,16 @@ services:
       BACKUP_HOUR: ${BACKUP_HOUR:-2}
       BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
       BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+      # ISO F10: khoá CÔNG KHAI age (age1...) để mã hoá; khoá bí mật KHÔNG để trên server.
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
+      BACKUP_REQUIRE_ENCRYPTION: ${BACKUP_REQUIRE_ENCRYPTION:-false}
     volumes:
       - ./scripts/backup:/scripts:ro
       - ${BACKUP_DIR:-./backups}:/backups
       - backend-uploads:/data/uploads
       - backend-storage:/data/storage
       - minio-data:/data/minio
-    command: ["sh", "-c", "apk add -q --no-cache tzdata >/dev/null 2>&1; exec sh /scripts/loop.sh"]
+    command: ["sh", "-c", "apk add -q --no-cache tzdata age >/dev/null 2>&1; exec sh /scripts/loop.sh"]
     depends_on:
       postgres:
         condition: service_healthy

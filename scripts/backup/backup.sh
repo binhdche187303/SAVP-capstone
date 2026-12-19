@@ -7,7 +7,12 @@
 # - Mỗi bản có SHA256SUMS (kiểm tra toàn vẹn sau khi kéo về: sha256sum -c SHA256SUMS) và file DONE.
 # - LATEST ghi tên bản mới nhất; last_status ghi kết quả lượt gần nhất (ok/fail + giờ) để giám sát.
 # - Lượt lỗi bị xoá sạch, không tính vào số bản giữ lại (không đẩy bản tốt ra ngoài).
+#
+# ISO F10 — mã hoá: đặt BACKUP_AGE_RECIPIENT = khoá CÔNG KHAI age (age1...). DB và file được mã hoá NGAY khi ghi
+# (pg_dump | age, tar | age) ⇒ không lúc nào có bản rõ trên đĩa. Khoá BÍ MẬT để giải mã giữ ngoài server.
+# BACKUP_REQUIRE_ENCRYPTION=true ⇒ thiếu khoá công khai thì KHÔNG sao lưu (báo lỗi) thay vì ghi bản rõ.
 set -eu
+umask 077
 OUT=${BACKUP_ROOT:-/backups}
 SRC=${BACKUP_SRC:-/data}
 KEEP_D=${BACKUP_KEEP_DAILY:-7}
@@ -26,17 +31,38 @@ fail() {
 }
 trap 'fail' EXIT
 
+RECIPIENT=${BACKUP_AGE_RECIPIENT:-}
+if [ -n "$RECIPIENT" ]; then
+  command -v age >/dev/null 2>&1 || { echo "[backup] thiếu lệnh age (cài: apk add age / apt install age)"; exit 1; }
+  EXT=".age"
+  enc() { age -r "$RECIPIENT"; }
+else
+  if [ "${BACKUP_REQUIRE_ENCRYPTION:-false}" = "true" ]; then
+    echo "[backup] BACKUP_REQUIRE_ENCRYPTION=true nhưng chưa có BACKUP_AGE_RECIPIENT — không sao lưu bản rõ"; exit 1
+  fi
+  echo "[backup] CẢNH BÁO: chưa đặt BACKUP_AGE_RECIPIENT — bản sao lưu KHÔNG mã hoá"
+  EXT=""
+  enc() { cat; }
+fi
+
 export PGPASSWORD="${DB_PASSWORD:-123456}"
-echo "[backup] $TS bắt đầu"
-pg_dump -Fc -h "${DB_HOST:-postgres}" -p "${DB_PORT:-5432}" -U "${DB_USERNAME:-postgres}" "${DB_DATABASE:-capstone_db}" > "$TMP/db.dump"
-[ -s "$TMP/db.dump" ] || { echo "[backup] db.dump rỗng"; exit 1; }
+echo "[backup] $TS bắt đầu${EXT:+ (mã hoá age)}"
+# pipefail không có trong sh → kiểm tra pg_dump qua file trạng thái.
+( pg_dump -Fc -h "${DB_HOST:-postgres}" -p "${DB_PORT:-5432}" -U "${DB_USERNAME:-postgres}" "${DB_DATABASE:-capstone_db}" \
+    || echo fail > "$TMP/.dump_failed" ) | enc > "$TMP/db.dump$EXT"
+[ ! -f "$TMP/.dump_failed" ] || { echo "[backup] pg_dump lỗi"; exit 1; }
+[ -s "$TMP/db.dump$EXT" ] || { echo "[backup] db.dump rỗng"; exit 1; }
 PARTS=""
 for p in uploads storage minio; do
   if [ -d "$SRC/$p" ] && [ -n "$(ls -A "$SRC/$p" 2>/dev/null)" ]; then PARTS="$PARTS $p"; fi
 done
-if [ -n "$PARTS" ]; then tar czf "$TMP/files.tgz" -C "$SRC" $PARTS; fi
+if [ -n "$PARTS" ]; then
+  ( tar czf - -C "$SRC" $PARTS || echo fail > "$TMP/.tar_failed" ) | enc > "$TMP/files.tgz$EXT"
+  [ ! -f "$TMP/.tar_failed" ] || { echo "[backup] tar lỗi"; exit 1; }
+fi
 echo "$PARTS" > "$TMP/PARTS"
-(cd "$TMP" && sha256sum db.dump PARTS $( [ -f files.tgz ] && echo files.tgz ) > SHA256SUMS)
+echo "${EXT:-none}" > "$TMP/ENCRYPTION"
+(cd "$TMP" && sha256sum "db.dump$EXT" PARTS ENCRYPTION $( [ -f "files.tgz$EXT" ] && echo "files.tgz$EXT" ) > SHA256SUMS)
 date '+%Y-%m-%dT%H:%M:%S%z' > "$TMP/DONE"
 
 # Hoàn tất → công bố bản (đổi tên trong cùng ổ = nguyên tử).
