@@ -86,6 +86,12 @@ function build(overrides: Partial<UelSsoSettings> = {}) {
   const usersAuthRepository = { findById: jest.fn().mockResolvedValue(user) };
   const loginService = {
     assertAccountUsable: jest.fn(),
+    completeLogin: jest.fn().mockResolvedValue({
+      accessToken: 'jwt',
+      refreshToken: 'r',
+      expiresIn: 900,
+      user: {},
+    }),
     issueSession: jest.fn().mockResolvedValue({
       jti: 'j',
       result: {
@@ -150,8 +156,8 @@ describe('UelSsoService', () => {
     expect(ticket).toBeTruthy();
 
     const result = await service.redeem(ticket, { ipAddress: '1.1.1.1' });
-    expect(result.accessToken).toBe('jwt');
-    expect(loginService.issueSession).toHaveBeenCalledWith(
+    expect('accessToken' in result && result.accessToken).toBe('jwt');
+    expect(loginService.completeLogin).toHaveBeenCalledWith(
       user,
       { ipAddress: '1.1.1.1' },
       'uel_sso',

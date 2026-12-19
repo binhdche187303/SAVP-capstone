@@ -21,6 +21,7 @@ import {
   AuthenticatedUserRecord,
   AuthUserSummary,
   LoginMethod,
+  LoginResultData,
   LoginSuccessData,
   RequestContextInfo,
 } from '../types/login.types';
@@ -28,6 +29,7 @@ import { normalizeLoginEmail } from '../utils/login-normalization.util';
 import { AuthConfigService } from './auth-config.service';
 import { RateLimitService } from './rate-limit.service';
 import { TokenService } from './token.service';
+import { MfaService } from './mfa.service';
 
 @Injectable()
 export class LoginService {
@@ -41,12 +43,13 @@ export class LoginService {
     private readonly tokenService: TokenService,
     private readonly authConfigService: AuthConfigService,
     private readonly biometricStatusRawRepository: BiometricStatusRawRepository,
+    private readonly mfaService: MfaService,
   ) {}
 
   async login(
     loginDto: LoginDto,
     requestContext: RequestContextInfo,
-  ): Promise<LoginSuccessData> {
+  ): Promise<LoginResultData> {
     const normalizedEmail = normalizeLoginEmail(loginDto.email);
 
     try {
@@ -110,7 +113,35 @@ export class LoginService {
     await this.rateLimitService.recordSuccess(requestContext.ipAddress, normalizedEmail);
 
     this.assertAccountUsable(user);
-    const { result } = await this.issueSession(user, requestContext);
+    return this.completeLogin(user, requestContext, 'password');
+  }
+
+  /**
+   * Đã xác thực xong bước 1 (mật khẩu / SSO): tài khoản quản trị phải qua bước mã TOTP (ISO F15),
+   * còn lại cấp phiên ngay.
+   */
+  async completeLogin(
+    user: AuthenticatedUserRecord,
+    ctx: RequestContextInfo,
+    method: 'password' | 'uel_sso',
+  ): Promise<LoginResultData> {
+    const authz = await this.authzReadRepository.getEffectiveRolesAndPermissions(user.id);
+    if (this.mfaService.isRequiredFor(authz?.roles ?? [])) {
+      return this.mfaService.createChallenge({ id: user.id, email: user.email }, method);
+    }
+    const { result } = await this.issueSession(user, ctx, method);
+    return result;
+  }
+
+  /** Bước 2 (ISO F15): đúng mã TOTP → cấp phiên. */
+  async verifyMfa(mfaToken: string, code: string, ctx: RequestContextInfo): Promise<LoginSuccessData> {
+    const { userId, method } = await this.mfaService.consumeChallenge(mfaToken, code);
+    const user = await this.usersAuthRepository.findById(userId);
+    if (!user) {
+      throw new UnauthorizedException({ code: AUTH_ERROR_CODES.AUTH_INVALID_CREDENTIALS, message: 'Invalid credentials.' });
+    }
+    this.assertAccountUsable(user);
+    const { result } = await this.issueSession(user, ctx, method);
     return result;
   }
 

@@ -42,6 +42,12 @@ describe('LoginService', () => {
     getFaceProfileRows: jest.fn(),
   } as unknown as BiometricStatusRawRepository;
 
+  const mfaService = {
+    isRequiredFor: jest.fn(() => false),
+    createChallenge: jest.fn(),
+    consumeChallenge: jest.fn(),
+  };
+
   const service = new LoginService(
     usersAuthRepository,
     authzReadRepository,
@@ -50,6 +56,7 @@ describe('LoginService', () => {
     tokenService,
     authConfigService,
     biometricStatusRawRepository,
+    mfaService as never,
   );
 
   beforeEach(() => {

@@ -6,6 +6,8 @@ import {
   HttpCode,
   HttpStatus,
   Ip,
+  Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Req,
@@ -32,6 +34,10 @@ import { ChangePasswordDto } from '../dto/change-password.dto';
 import { RefreshTokenDto } from '../dto/refresh-token.dto';
 import { RefreshTokenResponseDto } from '../dto/refresh-token-response.dto';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { PermissionsGuard } from '../guards/permissions.guard';
+import { RequirePermissions } from '../decorators/require-permissions.decorator';
+import { VerifyMfaDto } from '../dto/verify-mfa.dto';
+import { MfaService } from '../services/mfa.service';
 import { LoginResponsePresenter } from '../presenters/login-response.presenter';
 import { LoginService } from '../services/login.service';
 import { LogoutService } from '../services/logout.service';
@@ -53,6 +59,7 @@ export class AuthController {
     private readonly changePasswordService: ChangePasswordService,
     private readonly getMeService: GetMeService,
     private readonly refreshTokenService: RefreshTokenService,
+    private readonly mfaService: MfaService,
   ) {}
 
   @Post('login')
@@ -95,6 +102,45 @@ export class AuthController {
     });
 
     return this.loginResponsePresenter.success(result);
+  }
+
+  /** ISO F15 — bước 2 đăng nhập quản trị: mã TOTP 6 số. Công khai như /login (chưa có access token). */
+  @Post('mfa/verify')
+  @HttpCode(HttpStatus.OK)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  @ApiOperation({ summary: 'Xác thực 2 lớp (TOTP) — đổi mfaToken + mã 6 số lấy access/refresh token' })
+  async verifyMfa(
+    @Body() dto: VerifyMfaDto,
+    @Ip() ipAddress: string,
+    @Headers('x-request-id') requestId?: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    const result = await this.loginService.verifyMfa(dto.mfaToken, dto.code.replace(/\s+/g, ''), {
+      ipAddress,
+      requestId,
+      userAgent,
+    });
+    return this.loginResponsePresenter.success(result);
+  }
+
+  /** ISO F15 — quản trị gỡ xác thực 2 lớp của 1 tài khoản (mất điện thoại); lần đăng nhập sau đăng ký lại. */
+  @Post('mfa/reset/:userId')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('accounts.user.manage')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Gỡ xác thực 2 lớp của một tài khoản' })
+  async resetMfa(
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @Req() request: Request,
+  ) {
+    const by = (request as unknown as { user: { userId: string } }).user.userId;
+    const reset = await this.mfaService.reset(userId, by);
+    return {
+      success: true,
+      message: reset ? 'Đã gỡ xác thực 2 lớp' : 'Tài khoản chưa bật xác thực 2 lớp',
+      data: { reset },
+    };
   }
 
   @Post('refresh')

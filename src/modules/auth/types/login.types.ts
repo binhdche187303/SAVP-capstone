@@ -53,3 +53,14 @@ export interface AuthSessionRecord {
 
 /** Cách user được xác thực — ghi vào audit_logs.metadata_json.method (bỏ qua khi 'password'). */
 export type LoginMethod = 'password' | 'uel_sso';
+
+/** ISO F15: tài khoản quản trị đúng mật khẩu/SSO → phải nhập mã TOTP trước khi được cấp phiên. */
+export interface MfaChallengeData {
+  mfaRequired: true;
+  mfaToken: string;
+  expiresIn: number;
+  /** Chỉ có khi chưa đăng ký: quét QR (otpauthUrl) hoặc nhập tay `secret` vào app Authenticator. */
+  setup?: { secret: string; otpauthUrl: string };
+}
+
+export type LoginResultData = LoginSuccessData | MfaChallengeData;

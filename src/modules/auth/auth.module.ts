@@ -15,6 +15,7 @@ import { ChangePasswordAuditRepository } from './repositories/change-password-au
 import { AuthConfigService } from './services/auth-config.service';
 import { RequestIdentityResolver } from './services/request-identity.resolver';
 import { LoginService } from './services/login.service';
+import { MfaService } from './services/mfa.service';
 import { LogoutService } from './services/logout.service';
 import { RateLimitService } from './services/rate-limit.service';
 import { TokenService } from './services/token.service';
@@ -54,6 +55,7 @@ import {
     RateLimitService,
     TokenService,
     LoginService,
+    MfaService,
     LogoutService,
     LoginResponsePresenter,
     UsersAuthRepository,

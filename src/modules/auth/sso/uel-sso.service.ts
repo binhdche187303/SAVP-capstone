@@ -8,7 +8,7 @@ import {
 import { createHash, randomBytes } from 'crypto';
 import { UsersAuthRepository } from '../repositories/users-auth.repository';
 import { LoginService } from '../services/login.service';
-import { LoginSuccessData, RequestContextInfo } from '../types/login.types';
+import { LoginResultData, RequestContextInfo } from '../types/login.types';
 import { UelSsoAccountRepository } from './uel-sso-account.repository';
 import { UelSsoClient, UelSsoError } from './uel-sso.client';
 import { KeycloakUserInfo, UelKeycloakClient } from './uel-sso-keycloak.client';
@@ -187,7 +187,7 @@ export class UelSsoService {
   async redeem(
     ticket: string,
     ctx: RequestContextInfo,
-  ): Promise<LoginSuccessData> {
+  ): Promise<LoginResultData> {
     const data = await this.stateStore.takeTicket(ticket);
     const user = data
       ? await this.usersAuthRepository.findById(data.userId)
@@ -200,12 +200,8 @@ export class UelSsoService {
     }
     // Trạng thái có thể đổi giữa callback và lúc đổi ticket.
     this.loginService.assertAccountUsable(user);
-    const { result } = await this.loginService.issueSession(
-      user,
-      ctx,
-      'uel_sso',
-    );
-    return result;
+    // ISO F15: tài khoản quản trị đăng nhập SSO cũng phải qua bước mã TOTP.
+    return this.loginService.completeLogin(user, ctx, 'uel_sso');
   }
 
   /**

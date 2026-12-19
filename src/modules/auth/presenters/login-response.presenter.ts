@@ -1,17 +1,20 @@
 import { Injectable } from '@nestjs/common';
-import { AuthUserSummary, LoginSuccessData } from '../types/login.types';
+import { AuthUserSummary, LoginResultData } from '../types/login.types';
 
 @Injectable()
 export class LoginResponsePresenter {
-  success(data: LoginSuccessData): {
+  success(data: LoginResultData): {
     success: true;
     message: string;
-    data: LoginSuccessData;
+    data: LoginResultData;
     meta: Record<string, never>;
   } {
     return {
       success: true,
-      message: 'Đăng nhập thành công',
+      message:
+        'mfaRequired' in data
+          ? 'Nhập mã xác thực 2 lớp để hoàn tất đăng nhập'
+          : 'Đăng nhập thành công',
       data,
       meta: {},
     };
