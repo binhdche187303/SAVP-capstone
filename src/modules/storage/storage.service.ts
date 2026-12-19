@@ -3,6 +3,13 @@ import * as crypto from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import * as fs from 'fs';
 import * as path from 'path';
+import { Readable } from 'stream';
+import {
+  decryptBlobIfNeeded,
+  encryptBlob,
+  hasPiiKey,
+  isEncryptedStorageKey,
+} from '../../common/utils/pii-crypto.util.js';
 import type { Client as MinioClient } from 'minio';
 
 export interface SaveFileOptions {
@@ -151,6 +158,21 @@ export class StorageService implements OnModuleInit {
     return folder ? `${folder}/${filename}` : filename;
   }
 
+  private warnedNoBioKey = false;
+
+  /** ISO F12: mã hoá nếu key nằm trong kho sinh trắc. Chưa có PII_ENCRYPTION_KEY → ghi rõ + cảnh báo (không chặn nghiệp vụ). */
+  private encryptIfNeeded(storageKey: string, buffer: Buffer): Buffer {
+    if (!isEncryptedStorageKey(storageKey)) return buffer;
+    if (!hasPiiKey()) {
+      if (!this.warnedNoBioKey) {
+        this.warnedNoBioKey = true;
+        this.logger.warn('PII_ENCRYPTION_KEY chưa cấu hình — ảnh sinh trắc đang được lưu KHÔNG mã hoá (ISO F12).');
+      }
+      return buffer;
+    }
+    return encryptBlob(buffer);
+  }
+
   /**
    * Lưu file vào storage.
    * Hiện tại: local filesystem.
@@ -159,6 +181,9 @@ export class StorageService implements OnModuleInit {
     const storageKey =
       options.storageKey ??
       this.getStorageKey(options.originalName, options.folder);
+    const originalSize = options.buffer.length;
+    // ISO F12: ảnh sinh trắc (face-profiles/) mã hoá trước khi ghi xuống đĩa/bucket.
+    options = { ...options, buffer: this.encryptIfNeeded(storageKey, options.buffer) };
 
     if (this.storageDriver === 's3') {
       if (!this.minioClient) {
@@ -173,7 +198,7 @@ export class StorageService implements OnModuleInit {
       return {
         storageKey,
         publicUrl: this.getPublicUrl(storageKey),
-        sizeBytes: options.buffer.length,
+        sizeBytes: originalSize,
       };
     }
 
@@ -189,7 +214,7 @@ export class StorageService implements OnModuleInit {
     return {
       storageKey,
       publicUrl: this.getPublicUrl(storageKey),
-      sizeBytes: options.buffer.length,
+      sizeBytes: originalSize,
     };
   }
 
@@ -239,7 +264,7 @@ export class StorageService implements OnModuleInit {
         error: { code: 'FILE_NOT_FOUND', details: {} },
       });
     }
-    return fs.readFileSync(resolved);
+    return decryptBlobIfNeeded(fs.readFileSync(resolved));
   }
 
   /**
@@ -254,7 +279,7 @@ export class StorageService implements OnModuleInit {
         this.s3Bucket,
         storageKey,
       );
-      return StorageService.streamToBuffer(stream);
+      return decryptBlobIfNeeded(await StorageService.streamToBuffer(stream));
     }
     return this.getFile(storageKey);
   }
@@ -264,6 +289,10 @@ export class StorageService implements OnModuleInit {
    * playback từ s3/MinIO, nơi không có fs.statSync().
    */
   async getObjectSize(storageKey: string): Promise<number> {
+    // File mã hoá: kích thước thật là sau khi giải mã (ảnh nhỏ, đọc cả file).
+    if (isEncryptedStorageKey(storageKey)) {
+      return (await this.downloadFile(storageKey)).length;
+    }
     if (this.storageDriver !== 's3') {
       const base = path.resolve(this.localPath);
       const resolved = path.resolve(this.localPath, storageKey);
@@ -290,6 +319,10 @@ export class StorageService implements OnModuleInit {
     start?: number,
     end?: number,
   ): Promise<NodeJS.ReadableStream> {
+    if (isEncryptedStorageKey(storageKey)) {
+      const plain = await this.downloadFile(storageKey);
+      return Readable.from(start === undefined ? [plain] : [plain.subarray(start, (end ?? plain.length - 1) + 1)]);
+    }
     if (this.storageDriver !== 's3') {
       const base = path.resolve(this.localPath);
       const resolved = path.resolve(this.localPath, storageKey);
