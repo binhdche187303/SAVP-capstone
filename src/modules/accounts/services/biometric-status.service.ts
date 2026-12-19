@@ -146,7 +146,8 @@ export class BiometricStatusService {
         return {
           mediaFileId: m.id,
           pose: poses.includes(prefix) ? prefix : (poses[i] ?? `img${i + 1}`),
-          url: m.file_url,
+          // ISO F01: không trả đường dẫn trực tiếp tới ảnh sinh trắc; xem ảnh qua link ký có hạn.
+          url: null as string | null,
         };
       })
       .sort((a, b) => rank(a.pose) - rank(b.pose));
@@ -158,7 +159,7 @@ export class BiometricStatusService {
           [chosen.primaryImageFileId],
         );
       for (const r of rows) {
-        images.push({ mediaFileId: r.id, pose: 'front', url: r.file_url });
+        images.push({ mediaFileId: r.id, pose: 'front', url: null });
       }
     }
 

@@ -225,7 +225,11 @@ export class UsersService {
       );
       let upload: { publicId: string; secureUrl: string };
       try {
-        upload = await this.cloudinaryService.uploadImage(avatarFile?.buffer!);
+        // ISO F01: ảnh này thành ảnh sinh trắc của đối tác → thư mục riêng, không công khai.
+        upload = await this.cloudinaryService.uploadImage(
+          avatarFile?.buffer!,
+          'face-profiles',
+        );
       } catch (error) {
         this.logger.error(
           `Cloudinary upload failed for partner account ${email}: ${(error as Error).message}`,

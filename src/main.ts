@@ -11,6 +11,8 @@ import { buildSwaggerConfig, SWAGGER_DOCS_PATH } from './config/swagger.config';
 import { deviceCallbackTimeout } from './config/device-callback-timeout.middleware';
 import { swaggerBasicAuth } from './config/swagger-basic-auth.middleware';
 import { auditRequestContextMiddleware } from './common/utils/audit-request-context';
+import { DataSource } from 'typeorm';
+import { biometricStaticGuard } from './config/biometric-static-guard.middleware';
 
 // Nest mac dinh dung body-parser cua express voi limit 100kb — qua nho cho
 // payload device callback kem anh base64 (vd /internal/ivss/events: JPEG
@@ -72,6 +74,7 @@ async function bootstrap() {
     const root = app
       .get(ConfigService)
       .get<string>('STORAGE_LOCAL_PATH', './uploads');
+    app.use('/uploads/avatars', biometricStaticGuard(app.get(DataSource)));
     app.useStaticAssets(join(process.cwd(), root, 'avatars'), {
       prefix: '/uploads/avatars',
     });
