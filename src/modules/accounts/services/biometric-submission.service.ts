@@ -9,6 +9,8 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { BIOMETRIC_TERMS_VERSION } from '../../../common/constants/biometric-consent.constants.js';
+import { evaluatePoseLiveness } from '../utils/pose-liveness.util.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, QueryFailedError, Repository } from 'typeorm';
@@ -254,7 +256,10 @@ export class BiometricSubmissionService {
     const uploads: Array<{ publicId: string; secureUrl: string }> = [];
     try {
       for (const f of valid) {
-        uploads.push(await this.cloudinaryService.uploadImage(f.buffer));
+        // ISO F01: ảnh sinh trắc vào thư mục riêng, KHÔNG nằm dưới avatars/ (thư mục đó phục vụ công khai).
+        uploads.push(
+          await this.cloudinaryService.uploadImage(f.buffer, 'face-profiles'),
+        );
       }
     } catch (error) {
       for (const u of uploads) await this.cleanupCloudinary(u.publicId);
@@ -274,10 +279,13 @@ export class BiometricSubmissionService {
     // Luôn tự duyệt: trùng người khác chỉ GẮN CỜ (metadata.flag + audit) để quản trị
     // hậu kiểm / gỡ — người dùng không phải chờ.
     const status = opts.initialStatus ?? FaceProfileStatus.ACTIVE;
+    // ISO F11: lưu bằng chứng người thật (thử thách quay đầu) để hậu kiểm — không chặn đăng ký.
+    const liveness = evaluatePoseLiveness(opts.source ?? 'webcam_scan', opts.clientMeta, valid.map((f) => f.buffer));
     const metadata: Record<string, unknown> = {
       source: opts.source ?? 'webcam_scan',
       poses: uploads.map((_, i) => poseOf(i)),
       serverCheck,
+      liveness,
       ...(opts.clientMeta ? { client: opts.clientMeta } : {}),
       ...(flagged
         ? {
@@ -367,7 +375,9 @@ export class BiometricSubmissionService {
           profileCode: generateFaceProfileCode(),
           status,
           primaryImageFileId: mediaIds[0],
-          consentAt: now,
+          // ISO F14: chỉ ghi thời điểm đồng ý khi CHÍNH người dùng tự tick; quản trị nhập hộ → null,
+          // người dùng sẽ được hỏi xác nhận ở lần đăng nhập kế tiếp.
+          consentAt: opts.skipConsent ? null : now,
           enrolledBy: actorId,
           enrolledAt: now,
           lastUpdatedAt: now,
@@ -375,6 +385,13 @@ export class BiometricSubmissionService {
           // jsonb: kiểu QueryDeepPartial của TypeORM không nhận Record<string, unknown>.
           metadataJson: metadata as never,
         });
+        if (!opts.skipConsent) {
+          await manager.query(
+            `INSERT INTO biometric_consents (user_id, action, terms_version, source)
+             VALUES ($1, 'granted', $2, 'self_submit')`,
+            [userId, BIOMETRIC_TERMS_VERSION],
+          );
+        }
         // Kho chân dung IVSS thường trực: hạ mapping về pending để đẩy lại ảnh mới
         // (cùng lý do như approve ở AdminBiometricReviewService).
         await manager.query(
@@ -398,6 +415,7 @@ export class BiometricSubmissionService {
             sampleCount: uploads.length,
             serverCheck,
             source: String(metadata.source),
+            liveness: liveness.result,
             ...(flagged ? { flagged: true, duplicates } : {}),
           },
         });

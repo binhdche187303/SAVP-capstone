@@ -27,6 +27,7 @@ import {
   NotificationPriority,
 } from '../../notifications/entities/notification.entity.js';
 import { FaceEnrollmentHook } from './face-enrollment.hook.js';
+import { BiometricPurgeService } from './biometric-purge.service.js';
 import { StorageService } from '../../storage/storage.service.js';
 import { ListBiometricSubmissionsQueryDto } from '../dto/list-biometric-submissions-query.dto.js';
 import { expandDepartmentIds } from '../../../common/utils/department-tree.util';
@@ -84,6 +85,7 @@ export class AdminBiometricReviewService {
     private readonly storageService: StorageService,
     private readonly configService: ConfigService,
     private readonly faceEnrollmentHook: FaceEnrollmentHook,
+    private readonly biometricPurgeService: BiometricPurgeService,
   ) {}
 
   // ── US1: List ────────────────────────────────────────────────────────
@@ -258,6 +260,7 @@ export class AdminBiometricReviewService {
       serverCheck?: string;
       flag?: { message?: string; matches?: unknown[] };
       review?: { rejectionReason?: string };
+      liveness?: { result?: string; reasons?: string[] };
     };
     return {
       sampleCount: fp.sampleCount ?? 1,
@@ -266,6 +269,9 @@ export class AdminBiometricReviewService {
       flagReason: meta.flag?.message ?? null,
       flagMatches: meta.flag?.matches ?? [],
       reviewReason: meta.review?.rejectionReason ?? null,
+      // ISO F11: kết quả thử thách quay đầu lúc quét (passed/failed/not_checked); hồ sơ cũ: null.
+      liveness: meta.liveness?.result ?? null,
+      livenessReasons: meta.liveness?.reasons ?? [],
     };
   }
 
@@ -874,6 +880,22 @@ export class AdminBiometricReviewService {
   // kế tiếp và tự gỡ mapping/person trên IVSS — xem ivss-portrait-sync.service.ts:366-390.
 
   async deleteBiometricSubmission(faceProfileId: string, adminUserId: string) {
+    const result = await this.softDeleteBiometricSubmission(faceProfileId, adminUserId);
+    // ISO F06: xoá thật ảnh gốc sau khi xoá hồ sơ (lỗi thì cron biometric-purge thử lại, không làm hỏng thao tác xoá).
+    let purge: { status: string; deletedFiles: number } = { status: 'pending', deletedFiles: 0 };
+    try {
+      purge = await this.biometricPurgeService.purgeFaceProfile(faceProfileId);
+    } catch (e) {
+      this.logger.warn(
+        `Xoá ảnh sinh trắc ${faceProfileId} lỗi, cron sẽ thử lại: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+    // Gỡ khuôn mặt trên kho định danh ngay (không chờ cron đối soát).
+    await this.faceEnrollmentHook.notifyChanged(result.userId);
+    return { ...result, purgeStatus: purge.status, deletedFiles: purge.deletedFiles };
+  }
+
+  private async softDeleteBiometricSubmission(faceProfileId: string, adminUserId: string) {
     try {
       return await this.dataSource.transaction(async (manager) => {
         const fpRows: FaceProfileEntity[] = await manager

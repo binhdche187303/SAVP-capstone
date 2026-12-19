@@ -1,4 +1,9 @@
 import { FaceEnrollmentHook } from './face-enrollment.hook.js';
+import { BiometricPurgeService } from './biometric-purge.service.js';
+
+const purgeMock = {
+  purgeFaceProfile: jest.fn().mockResolvedValue({ status: 'done', deletedFiles: 2 }),
+};
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -76,6 +81,10 @@ describe('AdminBiometricReviewService', () => {
         {
           provide: FaceEnrollmentHook,
           useValue: { notifyChanged: jest.fn().mockResolvedValue(undefined) },
+        },
+        {
+          provide: BiometricPurgeService,
+          useValue: purgeMock,
         },
       ],
     }).compile();
@@ -289,6 +298,8 @@ describe('AdminBiometricReviewService', () => {
         flagReason: null,
         flagMatches: [],
         reviewReason: null,
+        liveness: null,
+        livenessReasons: [],
         roleName: null,
         consentAt: undefined,
         faceProfileId: 'fp-1',
