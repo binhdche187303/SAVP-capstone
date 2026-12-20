@@ -57,7 +57,7 @@ describe('AttendancePenaltyReportService — phạm vi trưởng đơn vị', ()
 });
 
 describe('Meeting detail access history', () => {
-  const meeting = { id: 'm1', startTime: '2026-12-11T07:00:00Z' };
+  const meeting = { id: 'm1', startTime: '2026-12-11T07:00:00Z', effectiveEnd: '2026-12-11T09:00:00Z' };
   function setup(items: any[], events: any[]) {
     const query = jest.fn().mockResolvedValueOnce([meeting]).mockResolvedValueOnce(items).mockResolvedValueOnce(events);
     const service = new AttendancePenaltyReportService({ query } as any, {} as any);
@@ -71,7 +71,8 @@ describe('Meeting detail access history', () => {
     const { service, query } = setup([{ userId: 'u1', category: 'late', points: '-1', checkInTime: '2026-12-11T09:00:00Z', checkOutTime: '2026-12-11T09:30:00Z' }], events);
     const result = await service.getMeetingDetail('manager', 'm1');
     expect(result.items[0]).toMatchObject({ accessEvents: events, firstEntryTime: '2026-12-11T07:00:00.000Z', lastExitTime: '2026-12-11T10:00:00.000Z', category: 'late', points: -1 });
-    expect(query.mock.calls[2][1]).toEqual(['m1', ['u1'], ['u1']]);
+    expect(query.mock.calls[2][1]).toEqual(['m1', ['u1'], ['u1'], [],
+      new Date('2026-12-11T06:30:00Z'), new Date('2026-12-11T09:15:00Z')]);
     expect(query.mock.calls[2][0]).toContain('ae.user_id = ANY($2::uuid[])');
     expect(query.mock.calls[2][0]).toContain('LEFT JOIN iot_devices ad ON ad.id = ae.device_id');
     expect(query.mock.calls[2][0]).toContain('LEFT JOIN iot_devices d ON d.id = e.device_id');
@@ -92,11 +93,11 @@ describe('Meeting detail access history', () => {
 
 
 describe('Personal meeting history privacy', () => {
-  function setup(roles: string[], ownsMeeting = true) {
+  function setup(roles: string[], ownsMeeting = true, isOrganizer = false) {
     const query = jest.fn(async (sql: string, params?: any[]) => {
       if (sql.includes('SELECT id FROM departments')) return [{ id: 'managed-dept' }];
       if (sql.includes('WITH base')) return [{ userId: 'self', category: 'not_recorded', points: null }];
-      if (sql.includes('SELECT m.id')) return ownsMeeting ? [{ id: 'm1', startTime: '2026-12-01T07:00:00Z', attendanceEnabled: true }] : [];
+      if (sql.includes('SELECT m.id')) return ownsMeeting ? [{ id: 'm1', startTime: '2026-12-01T07:00:00Z', endTime: '2026-12-01T08:00:00Z', attendanceEnabled: true, isOrganizer }] : [];
       return [];
     });
     const authz = { getEffectiveRolesAndPermissions: jest.fn(async () => ({ roles, permissions: [] })) };
@@ -106,22 +107,34 @@ describe('Personal meeting history privacy', () => {
     const { service, query } = setup([role]);
     const result = await service.getPersonalMeetingHistory('self', 'm1');
     const rowsCall = query.mock.calls.find(([sql]) => sql.includes('WITH base'))!;
-    expect(rowsCall[1]?.slice(2)).toEqual(['m1', [], 'self']);
-    expect(rowsCall[0]).toContain('u.id = $5::uuid OR u.department_id IN');
+    expect(rowsCall[1]?.slice(2)).toEqual(['m1', false, 'self']);
+    expect(rowsCall[0]).toContain('u.id = $5::uuid OR ($4::boolean AND EXISTS');
+    expect(result.canViewAll).toBe(false);
+    expect(result.meeting).not.toHaveProperty('isOrganizer');
     const meetingCall = query.mock.calls.find(([sql]) => sql.includes('SELECT m.id'))!;
     expect(meetingCall[0]).toContain("member.invitation_status <> 'declined'");
     expect(meetingCall[1]).toEqual(['m1', 'self']);
     expect(result.items[0].points).toBeNull();
     const eventsCall = query.mock.calls.find(([sql]) => sql.includes('FROM attendance_events ae'))!;
-    expect(eventsCall[1]).toEqual(['m1', ['self'], ['self']]);
+    expect(eventsCall[1].slice(0, 4)).toEqual(['m1', ['self'], ['self'], []]);
   });
-  it('manager can see self and managed department, with no school-wide bypass', async () => {
+  it('manager/admin roles still see only self when not hosting the meeting', async () => {
     const { service, query } = setup(['MANAGER', 'SYSTEM_ADMIN']);
-    await service.getPersonalMeetingHistory('self', 'm1');
+    const result = await service.getPersonalMeetingHistory('self', 'm1');
     const rowsCall = query.mock.calls.find(([sql]) => sql.includes('WITH base'))!;
-    expect(rowsCall[1]?.slice(2)).toEqual(['m1', ['managed-dept'], 'self']);
-    expect(rowsCall[0]).toContain('member.meeting_id = $3::uuid');
+    expect(rowsCall[1]?.slice(2)).toEqual(['m1', false, 'self']);
     expect(rowsCall[0]).not.toContain('$4::uuid[] IS NULL');
+    expect(result.canViewAll).toBe(false);
+  });
+  it('host / organizer / secretary sees every participant', async () => {
+    const { service, query } = setup(['EMPLOYEE'], true, true);
+    const result = await service.getPersonalMeetingHistory('self', 'm1');
+    const rowsCall = query.mock.calls.find(([sql]) => sql.includes('WITH base'))!;
+    expect(rowsCall[1]?.slice(2)).toEqual(['m1', true, 'self']);
+    expect(rowsCall[0]).toContain('member.meeting_id = $3::uuid');
+    expect(result.canViewAll).toBe(true);
+    const meetingCall = query.mock.calls.find(([sql]) => sql.includes('SELECT m.id'))!;
+    expect(meetingCall[0]).toContain('m.secretary_id = $2');
   });
   it('rejects a meeting outside personal history before querying participants or snapshots', async () => {
     const { service, query } = setup(['EMPLOYEE'], false);

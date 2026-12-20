@@ -64,9 +64,11 @@ Bản ghi có `source` = `manual` (giai đoạn 1) / `camera` (sau này).
 Header: `X-API-Key: {VPDT_PUBLIC_API_KEY}` (SAVP cấp). Lỗi 401 thiếu/sai key, 404 EventId chưa đồng bộ, 400 tham số sai.
 
 ### 6.1 `GET /api/v1/public/vpdt/events/{eventId}/attendance`
+`eventId` là EventId VPĐT (số). Để thử với lịch tạo trực tiếp trên SAVP (chưa có EventId) có thể truyền mã cuộc họp SAVP (UUID) — khi đó `eventId` trả về `null`.
 ```json
 {
   "eventId": 19389,
+  "meetingId": "<uuid cuộc họp SAVP>",
   "title": "Tọa đàm ...",
   "location": "P. A107",
   "start": "2026-11-30T08:00:00+07:00",
@@ -79,15 +81,21 @@ Header: `X-API-Key: {VPDT_PUBLIC_API_KEY}` (SAVP cấp). Lỗi 401 thiếu/sai k
     "conclusion": "Tham dự 18/21 (86%). Trễ 2, về sớm 1, vắng 2, có lý do 1."
   },
   "groups": {
-    "present":   [ { "maCB": "16.087", "hoTen": "Nguyễn Hồng Nga", "donVi": "Khoa Kinh tế",
+    "present":   [ { "maCB": "16.087", "email": "ngann@uel.edu.vn", "hoTen": "Nguyễn Hồng Nga", "donVi": "Khoa Kinh tế",
                      "gioVao": "07:58", "gioRa": "11:55", "treP": null, "diemTru": 0,
-                     "ghiChu": null, "source": "manual" } ],
+                     "ghiChu": null, "lyDo": null, "source": "camera",
+                     "lichSuRaVao": [
+                       { "thoiGian": "2026-11-30T07:58:12+07:00", "huong": "vao", "camera": "CAM-A107-01", "nguon": "camera" },
+                       { "thoiGian": "2026-11-30T07:58:12+07:00", "huong": "vao", "camera": "CAM-A107-01", "nguon": "diem_danh" },
+                       { "thoiGian": "2026-11-30T11:55:40+07:00", "huong": "ghi_nhan", "camera": "T1-5", "nguon": "camera" }
+                     ] } ],
     "late": [], "leftEarly": [], "absent": [], "excused": [], "unmarked": []
   },
   "reportUrl": "https://<savp-fe>/meetings/<uuid>",
   "syncedAt": "2026-12-01T10:30:00+07:00"
 }
 ```
+- `lichSuRaVao`: các lượt ghi nhận quanh khu vực phòng họp, theo thời gian tăng dần. Gồm lượt camera nhận diện ở nhóm camera của phòng (camera trong phòng + camera hành lang gán cho phòng) từ 30 phút trước giờ bắt đầu đến 15 phút sau giờ kết thúc, và mốc check-in/check-out của bản ghi điểm danh (`nguon = diem_danh`). `huong`: `vao` / `ra` / `ghi_nhan` (camera thấy người nhưng không xác định hướng).
 - `unmarked`: cuộc họp **chưa kết thúc** và chưa có bản ghi (sau khi kết thúc → chuyển `absent`).
 - `status`: theo giờ hiện tại so với start/end; `CANCELLED` nếu lịch bị hủy.
 

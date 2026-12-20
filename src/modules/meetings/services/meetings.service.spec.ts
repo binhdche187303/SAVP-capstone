@@ -3491,6 +3491,25 @@ describe('MeetingsService', () => {
       expect(dataSource.query).toHaveBeenCalledWith(expect.stringContaining('mp.user_id = $1'), ['caller-uuid']);
       expect(result.rooms).toEqual([{ id: 'room-uuid', roomName: 'A.102' }]);
     });
+    it('attaches the caller own attendance status from attendance_records', async () => {
+      const qb = mockQueryBuilder();
+      for (const method of ['addSelect', 'leftJoin', 'orderBy', 'offset', 'limit']) qb[method] = jest.fn().mockReturnValue(qb);
+      qb.getCount.mockResolvedValue(3);
+      const row = (id: string) => ({ m_id: id, m_title: id, m_start_time: '2026-12-18T10:45:00Z', m_end_time: '2026-12-18T11:00:00Z', m_status: 'completed' });
+      qb.getRawMany.mockResolvedValue([row('m-present'), row('m-absent'), row('m-late')]);
+      mockRepo.createQueryBuilder.mockReturnValue(qb);
+      const base = { status: 'completed', attendance_enabled: true, ended: true, started: true, participant_id: 'mp', excuse_status: null };
+      dataSource.query.mockResolvedValueOnce([
+        { ...base, meeting_id: 'm-present', record_id: 'r1', attendance_status: 'present', check_in_time: '2026-12-18T10:40:00Z' },
+        { ...base, meeting_id: 'm-absent', record_id: null },
+        { ...base, meeting_id: 'm-late', record_id: 'r3', attendance_status: 'late', is_late: true, late_minutes: 7 },
+      ]);
+      const result = await service.getMyMeetingHistory('caller-uuid', { page: 1, limit: 10, status: ['completed'] });
+      expect(dataSource.query).toHaveBeenCalledWith(expect.stringContaining('FROM attendance_records a'), [['m-present', 'm-absent', 'm-late'], 'caller-uuid']);
+      expect(result.items.map((i) => i.myAttendance?.category)).toEqual(['present', 'absent', 'late']);
+      expect(result.items[0].myAttendance).toMatchObject({ checkInTime: '2026-12-18T10:40:00.000Z' });
+      expect(result.items[2].myAttendance).toMatchObject({ lateMinutes: 7 });
+    });
     it('uses the authenticated caller, excludes declined invitations and keeps overdue completed meetings', async () => {
       const qb = mockQueryBuilder();
       for (const method of ['addSelect', 'leftJoin', 'orderBy', 'offset', 'limit']) qb[method] = jest.fn().mockReturnValue(qb);

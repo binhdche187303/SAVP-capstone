@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { AuthzReadRepository } from '../../../modules/auth/repositories/authz-read.repository.js';
 import { SCHOOL_APPROVER_DEPT_KEY } from '../../meetings/services/calendar-roles.service.js';
 import { departmentSubtreeOfParam } from '../../../common/utils/department-tree.util';
+import { loadChannelsOfRoom } from '../../ivss/utils/room-channels.util.js';
 
 const SYSTEM_ADMIN = 'SYSTEM_ADMIN';
 const BUSINESS_ADMIN = 'BUSINESS_ADMIN';
@@ -12,6 +13,11 @@ const MANAGER = 'MANAGER';
 export type PenaltyScope = 'unit' | 'school';
 
 type Range = { from: Date; to: Date };
+
+/** Cửa sổ lấy lượt camera nhận diện quanh phòng họp (phút trước giờ bắt đầu / sau giờ kết thúc). */
+const SIGHTING_BEFORE_MIN = 30;
+const SIGHTING_AFTER_MIN = 15;
+const MAX_ACCESS_EVENTS = 2000;
 
 /**
  * Tổng hợp điểm trừ chuyên cần qua nhiều cuộc họp (3 mức: cá nhân / đơn vị / toàn trường).
@@ -250,21 +256,10 @@ export class AttendancePenaltyReportService {
 
   async getMeetingDetail(actorId: string, meetingId: string, departmentId?: FilterSelection<string>, personalHistory = false) {
     let access: { scope: PenaltyScope | null; departmentIds: string[] };
-    if (personalHistory) {
-      const { roles } = await this.authzRead.getEffectiveRolesAndPermissions(actorId);
-      let departmentIds: string[] = [];
-      if (roles.includes(MANAGER)) {
-        const managed: Array<{ id: string }> = await this.dataSource.query(
-          `SELECT id FROM departments WHERE manager_user_id = $1 AND deleted_at IS NULL`, [actorId]);
-        if (managed.length) departmentIds = managed.map(d => d.id);
-        else {
-          const [me] = await this.dataSource.query(`SELECT department_id FROM users WHERE id = $1`, [actorId]);
-          departmentIds = me?.department_id ? [me.department_id] : [];
-        }
-      }
-      // Luồng lịch sử cá nhân luôn giới hạn bản thân/đơn vị, kể cả tài khoản có quyền cấp trường.
-      access = { scope: 'unit', departmentIds };
-    } else access = await this.resolveScope(actorId);
+    // Luồng lịch sử cá nhân: chỉ thấy bản thân; chủ trì/người tổ chức/thư ký thấy mọi thành viên
+    // (xem cả đơn vị/toàn trường đi qua báo cáo điểm chuyên cần, không qua luồng này).
+    if (personalHistory) access = { scope: 'unit', departmentIds: [] };
+    else access = await this.resolveScope(actorId);
     const { scope, departmentIds: unitDepts } = access;
     if (!scope) {
       throw new ForbiddenException({
@@ -275,7 +270,9 @@ export class AttendancePenaltyReportService {
     const deptFilter = this.deptFilterOf(scope, unitDepts, departmentId);
     const [meeting] = await this.dataSource.query(
       `SELECT m.id, m.meeting_code AS "meetingCode", m.title, m.start_time AS "startTime", m.end_time AS "endTime",
-              m.status, m.attendance_enabled AS "attendanceEnabled", rm.room_name AS "roomName", h.full_name AS "hostName", s.full_name AS "secretaryName"
+              m.status, m.attendance_enabled AS "attendanceEnabled", rm.room_name AS "roomName", h.full_name AS "hostName", s.full_name AS "secretaryName",
+              m.room_id AS "roomId", COALESCE(m.actual_end_time, m.end_time) AS "effectiveEnd",
+              ${personalHistory ? '(m.organizer_id = $2 OR m.host_id = $2 OR m.secretary_id = $2)' : 'false'} AS "isOrganizer"
          FROM meetings m
          LEFT JOIN rooms rm ON rm.id = m.room_id
          LEFT JOIN users h ON h.id = m.host_id
@@ -296,6 +293,7 @@ export class AttendancePenaltyReportService {
     }
     // CTE lọc theo giờ bắt đầu: lấy khoảng ±1s quanh giờ họp
     const start = new Date(meeting.startTime).getTime();
+    const canViewAll = !personalHistory || meeting.isOrganizer === true;
     const items = await this.dataSource.query(
       `${this.baseCte()}
        SELECT u.id AS "userId", u.full_name AS "fullName", u.email, u.employee_code AS "employeeCode",
@@ -307,13 +305,13 @@ export class AttendancePenaltyReportService {
               r.meeting_phase AS phase
          ${personalHistory ? `FROM users u LEFT JOIN rows r ON r.user_id = u.id AND r.meeting_id = $3::uuid` : 'FROM rows r JOIN users u ON u.id = r.user_id'}
          LEFT JOIN departments d ON d.id = u.department_id
-        WHERE ${personalHistory ? `(u.id = $5::uuid OR EXISTS (
+        WHERE ${personalHistory ? `(u.id = $5::uuid OR ($4::boolean AND EXISTS (
           SELECT 1 FROM meeting_participants member WHERE member.meeting_id = $3::uuid
-            AND member.user_id = u.id AND member.invitation_status <> 'declined'))
-          AND (u.id = $5::uuid OR u.department_id IN (${departmentSubtreeOfParam('$4')}))` : `r.meeting_id = $3::uuid
+            AND member.user_id = u.id AND member.invitation_status <> 'declined')))` : `r.meeting_id = $3::uuid
           AND ($4::uuid[] IS NULL OR u.department_id IN (${departmentSubtreeOfParam('$4')}))`}
         ORDER BY r.points ASC, u.full_name`,
-      [new Date(start - 1000), new Date(start + 1000), meetingId, deptFilter, ...(personalHistory ? [actorId] : [])],
+      [new Date(start - 1000), new Date(start + 1000), meetingId, personalHistory ? canViewAll : deptFilter,
+        ...(personalHistory ? [actorId] : [])],
     );
     // Chỉ lấy nhật ký của những người đã vượt qua bộ lọc phạm vi ở trên.
     // Sự kiện HGVision đều ghi dưới thiết bị gom IVSS-BRIDGE ⇒ tìm camera thật qua channelId
@@ -338,6 +336,7 @@ export class AttendancePenaltyReportService {
     const hasImage = (e: string) => `(${e}.snapshot_file_id IS NOT NULL
                      OR NULLIF(${e}.payload_json->>'remoteImagePath', '') IS NOT NULL
                      OR NULLIF(${e}.payload_json->>'remotePlateImagePath', '') IS NOT NULL)`;
+    const roomChannels = items.length ? await loadChannelsOfRoom(this.dataSource.manager, meeting.roomId) : [];
     const events = items.length ? await this.dataSource.query(
       `SELECT ae.id::text AS id, ae.user_id::text AS "userId", ae.event_time AS "eventTime",
               CASE WHEN ae.event_type = 'check_out' THEN 'leave' ELSE 'enter' END AS direction,
@@ -367,7 +366,8 @@ export class AttendancePenaltyReportService {
           AND ae.event_type IN ('check_in', 'check_out')
         UNION ALL
        SELECT e.id::text, e.payload_json->>'userId', e.event_time,
-              e.payload_json->>'direction', 'camera',
+              CASE WHEN e.payload_json->>'direction' IN ('enter', 'leave')
+                   THEN e.payload_json->>'direction' ELSE 'seen' END, 'camera',
               CASE WHEN ${hasImage('e')} THEN e.id::text ELSE NULL END,
               COALESCE(ec.id, e.device_id)::text,
               CASE WHEN ec.id IS NOT NULL THEN ec.device_code WHEN ecn.camera_name IS NOT NULL THEN NULL
@@ -378,11 +378,17 @@ export class AttendancePenaltyReportService {
          FROM iot_device_events e
          LEFT JOIN iot_devices d ON d.id = e.device_id
          ${cameraOf('ec', "e.payload_json->>'channelId'")}
-        WHERE e.meeting_id = $1 AND e.event_type = 'ivss_face_event'
+        WHERE e.event_type = 'ivss_face_event'
           AND e.payload_json->>'userId' = ANY($3::text[])
-          AND e.payload_json->>'direction' IN ('enter', 'leave')
-        ORDER BY "eventTime" ASC, id ASC`,
-      [meetingId, items.map((i: any) => i.userId), items.map((i: any) => i.userId)],
+          AND ((e.meeting_id = $1 AND e.payload_json->>'direction' IN ('enter', 'leave'))
+            -- Nhóm camera liên quan phòng họp (trong phòng + hành lang gán phòng) quanh giờ họp.
+            OR (e.payload_json->>'channelId' = ANY($4::text[])
+                AND e.event_time BETWEEN $5::timestamptz AND $6::timestamptz))
+        ORDER BY "eventTime" ASC, id ASC
+        LIMIT ${MAX_ACCESS_EVENTS}`,
+      [meetingId, items.map((i: any) => i.userId), items.map((i: any) => i.userId), roomChannels,
+        new Date(start - SIGHTING_BEFORE_MIN * 60000),
+        new Date(new Date(meeting.effectiveEnd ?? meeting.endTime).getTime() + SIGHTING_AFTER_MIN * 60000)],
     ) : [];
     const byUser = new Map<string, any[]>();
     for (const event of events) {
@@ -393,15 +399,16 @@ export class AttendancePenaltyReportService {
     const list = items.map((i: any) => {
       const accessEvents = byUser.get(i.userId) ?? [];
       // Các mốc tổng hợp không được dùng để suy ra thời gian hiện diện liên tục.
-      const enters = [i.checkInTime, ...accessEvents.filter(e => e.direction === 'enter').map(e => e.eventTime)]
+      const enters = [i.checkInTime, ...accessEvents.filter(e => e.direction === 'enter' || e.direction === 'seen').map(e => e.eventTime)]
         .filter(Boolean).map(t => new Date(t).getTime()).filter(Number.isFinite);
-      const leaves = [i.checkOutTime, ...accessEvents.filter(e => e.direction === 'leave').map(e => e.eventTime)]
+      const leaves = [i.checkOutTime, ...accessEvents.filter(e => e.direction === 'leave' || e.direction === 'seen').map(e => e.eventTime)]
         .filter(Boolean).map(t => new Date(t).getTime()).filter(Number.isFinite);
       return { ...i, points: i.points == null ? null : Number(i.points), accessEvents,
         firstEntryTime: enters.length ? new Date(Math.min(...enters)).toISOString() : null,
         lastExitTime: leaves.length ? new Date(Math.max(...leaves)).toISOString() : null };
     });
-    return { meeting, summary: this.summarize(list), items: list };
+    const { isOrganizer: _o, roomId: _r, effectiveEnd: _e, ...meetingOut } = meeting;
+    return { meeting: meetingOut, canViewAll, summary: this.summarize(list), items: list };
   }
 
   private async listDepartments(scope: PenaltyScope, unitDepts: string[]) {

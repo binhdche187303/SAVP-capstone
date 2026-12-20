@@ -145,7 +145,7 @@ import { ScheduleRoomDto } from '../dto/schedule-room.dto.js';
 import { ScheduleRangeDto } from '../dto/schedule-range.dto.js';
 import { MeetingHistoryQueryDto } from '../dto/meeting-history-query.dto.js';
 import { MeetingHistoryResponseDto } from '../dto/meeting-history-response.dto.js';
-import { MeetingHistoryItemDto } from '../dto/meeting-history-item.dto.js';
+import { MeetingHistoryItemDto, type MyMeetingAttendanceDto } from '../dto/meeting-history-item.dto.js';
 import {
   MyScheduleDetailDto,
   DetailMeetingDto,
@@ -4600,6 +4600,59 @@ export class MeetingsService {
     });
   }
 
+  /**
+   * Tình trạng điểm danh của 1 người trong nhiều cuộc họp — đọc attendance_records (nguồn chung
+   * với báo cáo điểm chuyên cần và job đối soát camera phòng họp), không tính lại từ IVSS presence.
+   */
+  private async loadMyAttendance(
+    userId: string,
+    meetingIds: string[],
+  ): Promise<Map<string, MyMeetingAttendanceDto>> {
+    const result = new Map<string, MyMeetingAttendanceDto>();
+    if (!meetingIds.length) return result;
+    const rows: Array<Record<string, any>> = await this.dataSource.query(
+      `SELECT m.id AS meeting_id, m.status, COALESCE(m.attendance_enabled, true) AS attendance_enabled,
+              (m.end_time < NOW() OR m.status = 'completed') AS ended,
+              (m.start_time <= NOW()) AS started,
+              mp.id AS participant_id, mp.excuse_status,
+              ar.id AS record_id, ar.attendance_status, ar.is_late, ar.left_early, ar.late_minutes,
+              ar.violation_rule_code, ar.check_in_time, ar.check_out_time
+         FROM meetings m
+         LEFT JOIN meeting_participants mp
+           ON mp.meeting_id = m.id AND mp.user_id = $2 AND mp.invitation_status <> 'declined'
+         LEFT JOIN LATERAL (
+           SELECT a.* FROM attendance_records a
+            WHERE a.meeting_id = m.id AND a.user_id = $2 AND a.attendance_status <> 'invalidated'
+            ORDER BY a.updated_at DESC, a.created_at DESC LIMIT 1
+         ) ar ON TRUE
+        WHERE m.id = ANY($1::uuid[])`,
+      [meetingIds, userId],
+    );
+    for (const r of rows) {
+      const noRecord = !r.record_id || r.attendance_status === 'absent';
+      let category: string;
+      if (r.status === 'cancelled') category = 'cancelled';
+      else if (!r.attendance_enabled) category = 'not_tracked';
+      else if (!r.participant_id && !r.record_id) category = 'not_participant';
+      else if (r.excuse_status === 'approved' || r.violation_rule_code === 'EXCUSED') category = 'excused';
+      else if (!r.ended && !r.started && noRecord) category = 'upcoming';
+      else if (!r.ended && noRecord) category = 'not_arrived';
+      else if (!r.record_id) category = 'absent';
+      else if (r.attendance_status === 'left_early' || r.left_early) category = 'left_early';
+      else if (r.attendance_status === 'late' || r.is_late) category = 'late';
+      else if (r.attendance_status === 'absent') category = 'absent';
+      else category = 'present';
+      const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+      result.set(r.meeting_id, {
+        category,
+        checkInTime: iso(r.check_in_time),
+        checkOutTime: iso(r.check_out_time),
+        lateMinutes: r.late_minutes == null ? null : Number(r.late_minutes),
+      });
+    }
+    return result;
+  }
+
   async getMyMeetingHistory(
     userId: string,
     query: MeetingHistoryQueryDto,
@@ -4741,6 +4794,12 @@ export class MeetingsService {
         calendarType: row.m_calendar_type ?? 'UNIT',
       });
     });
+
+    const myAttendance = await this.loadMyAttendance(
+      userId,
+      items.map((i) => i.meetingId),
+    );
+    for (const item of items) item.myAttendance = myAttendance.get(item.meetingId) ?? null;
 
     const rooms = query.includeRooms ? await this.dataSource.query(
       `SELECT DISTINCT r.id, r.room_name AS "roomName"

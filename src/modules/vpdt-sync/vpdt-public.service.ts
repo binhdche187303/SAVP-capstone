@@ -2,12 +2,25 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { VPDT_MAX_RANGE_DAYS, VPDT_SOURCE } from './vpdt-sync.service.js';
+import { loadChannelsOfRoom } from '../ivss/utils/room-channels.util.js';
 
 export type VpdtCategory = 'present' | 'late' | 'leftEarly' | 'absent' | 'excused' | 'unmarked';
 export type VpdtEventStatus = 'PENDING' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED';
 
+/** 1 lượt ghi nhận vào/ra quanh khu vực phòng họp. */
+export interface VpdtAccessLog {
+  /** ISO +07:00 */
+  thoiGian: string;
+  /** vao | ra | ghi_nhan (camera thấy người, không xác định hướng) */
+  huong: 'vao' | 'ra' | 'ghi_nhan';
+  camera: string | null;
+  /** camera | diem_danh (mốc check-in/out của bản ghi điểm danh) */
+  nguon: 'camera' | 'diem_danh';
+}
+
 export interface VpdtAttendeeItem {
   maCB: string | null;
+  email: string | null;
   hoTen: string;
   donVi: string | null;
   gioVao: string | null;
@@ -17,6 +30,7 @@ export interface VpdtAttendeeItem {
   ghiChu: string | null;
   lyDo: string | null;
   source: string | null;
+  lichSuRaVao: VpdtAccessLog[];
 }
 
 export interface VpdtSummary {
@@ -30,6 +44,11 @@ export interface VpdtSummary {
   totalPenalty: number;
   conclusion: string;
 }
+
+/** Cửa sổ lấy lượt camera quanh phòng họp: trước giờ bắt đầu / sau giờ kết thúc (phút). */
+const ACCESS_BEFORE_MIN = 30;
+const ACCESS_AFTER_MIN = 15;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const CATEGORIES: VpdtCategory[] = ['present', 'late', 'leftEarly', 'absent', 'excused', 'unmarked'];
 
@@ -93,15 +112,19 @@ export class VpdtPublicService {
   }
 
   async eventAttendance(eventIdRaw: string) {
-    if (!/^\d{1,18}$/.test(eventIdRaw)) {
-      throw new BadRequestException({ message: 'eventId phải là số', error: 'INVALID_EVENT_ID' });
+    // EventId VPĐT (số). Chấp nhận thêm mã cuộc họp SAVP (UUID) để thử với lịch tạo trực tiếp trên SAVP.
+    const byMeetingId = UUID_RE.test(eventIdRaw);
+    if (!byMeetingId && !/^\d{1,18}$/.test(eventIdRaw)) {
+      throw new BadRequestException({ message: 'eventId phải là số (hoặc mã cuộc họp SAVP)', error: 'INVALID_EVENT_ID' });
     }
     const [m] = await this.dataSource.query(
       `SELECT m.id, m.external_event_id::text AS event_id, m.title, m.start_time, m.end_time, m.status,
-              m.attendee_scope, m.external_synced_at, m.calendar_type,
+              m.attendee_scope, m.external_synced_at, m.calendar_type, m.room_id,
+              COALESCE(m.actual_end_time, m.end_time) AS effective_end,
               COALESCE(rm.room_name, m.external_location) AS location
          FROM meetings m LEFT JOIN rooms rm ON rm.id = m.room_id
-        WHERE m.external_source = $1 AND m.external_event_id = $2 AND m.deleted_at IS NULL`,
+        WHERE ${byMeetingId ? 'm.id = $2::uuid AND $1::text IS NOT NULL' : 'm.external_source = $1 AND m.external_event_id = $2'}
+          AND m.deleted_at IS NULL`,
       [VPDT_SOURCE, eventIdRaw],
     );
     if (!m) {
@@ -109,13 +132,15 @@ export class VpdtPublicService {
     }
     const status = statusOf(m);
     const rows = await this.rows([m.id]);
+    const logs = await this.accessLogs(m, rows.map((r) => r.user_id));
     const groups = Object.fromEntries(CATEGORIES.map((c) => [c, [] as VpdtAttendeeItem[]])) as Record<
       VpdtCategory,
       VpdtAttendeeItem[]
     >;
-    for (const r of rows) groups[r.category as VpdtCategory].push(this.item(r));
+    for (const r of rows) groups[r.category as VpdtCategory].push({ ...this.item(r), lichSuRaVao: logs.get(r.user_id) ?? [] });
     return {
       ...this.header(m, status),
+      meetingId: m.id,
       summary: this.summary(rows, status),
       groups,
       reportUrl: this.reportUrl(m.id),
@@ -164,7 +189,7 @@ export class VpdtPublicService {
 
   private header(m: any, status: VpdtEventStatus) {
     return {
-      eventId: Number(m.event_id),
+      eventId: m.event_id == null ? null : Number(m.event_id),
       title: m.title,
       calendarType: m.calendar_type,
       location: m.location ?? null,
@@ -191,9 +216,10 @@ export class VpdtPublicService {
     return { ...s, conclusion: conclusionOf(s, status) };
   }
 
-  private item(r: any): VpdtAttendeeItem {
+  private item(r: any): Omit<VpdtAttendeeItem, 'lichSuRaVao'> {
     return {
       maCB: r.employee_code,
+      email: r.email ?? null,
       hoTen: r.full_name,
       donVi: r.department_name,
       gioVao: hhmm(r.check_in_time),
@@ -204,6 +230,58 @@ export class VpdtPublicService {
       lyDo: r.excuse_reason,
       source: r.source,
     };
+  }
+
+  /**
+   * Lượt vào/ra của từng thành viên quanh khu vực phòng họp: mốc check-in/out của điểm danh +
+   * lượt camera nhận diện (camera gắn cuộc họp, hoặc nhóm camera của phòng trong cửa sổ giờ họp).
+   */
+  private async accessLogs(m: any, userIds: string[]): Promise<Map<string, VpdtAccessLog[]>> {
+    const out = new Map<string, VpdtAccessLog[]>();
+    if (!userIds.length) return out;
+    const channels = await loadChannelsOfRoom(this.dataSource.manager, m.room_id);
+    const from = new Date(new Date(m.start_time).getTime() - ACCESS_BEFORE_MIN * 60000);
+    const to = new Date(new Date(m.effective_end).getTime() + ACCESS_AFTER_MIN * 60000);
+    const rows: Array<{ user_id: string; at: Date; dir: string; camera: string | null; src: string }> =
+      await this.dataSource.query(
+        `SELECT ae.user_id::text AS user_id, ae.event_time AS at,
+                CASE WHEN ae.event_type = 'check_out' THEN 'ra' ELSE 'vao' END AS dir,
+                COALESCE(NULLIF(d.device_name, ''), NULLIF(ae.metadata_json->>'cameraName', '')) AS camera,
+                'diem_danh' AS src
+           FROM attendance_events ae
+           LEFT JOIN iot_devices d ON d.id = ae.device_id
+          WHERE ae.meeting_id = $1 AND ae.user_id = ANY($2::uuid[])
+            AND ae.event_type IN ('check_in', 'check_out')
+         UNION ALL
+         SELECT e.payload_json->>'userId', e.event_time,
+                CASE e.payload_json->>'direction' WHEN 'enter' THEN 'vao' WHEN 'leave' THEN 'ra' ELSE 'ghi_nhan' END,
+                COALESCE(cm.camera_name, NULLIF(d.device_name, ''), e.payload_json->>'channelId'),
+                'camera'
+           FROM iot_device_events e
+           LEFT JOIN iot_devices d ON d.id = e.device_id
+           LEFT JOIN LATERAL (
+             SELECT kv.key AS camera_name
+               FROM system_configs sc
+              CROSS JOIN LATERAL jsonb_each_text(CASE WHEN jsonb_typeof(sc.config_json) = 'object'
+                                                      THEN sc.config_json ELSE '{}'::jsonb END) kv
+              WHERE sc.config_key = 'hgvision.camera_channel_map' AND sc.is_active = true
+                AND kv.value = e.payload_json->>'channelId'
+              LIMIT 1) cm ON true
+          WHERE e.event_type = 'ivss_face_event'
+            AND e.payload_json->>'userId' = ANY($3::text[])
+            AND (e.meeting_id = $1
+              OR (e.payload_json->>'channelId' = ANY($4::text[])
+                  AND e.event_time BETWEEN $5::timestamptz AND $6::timestamptz))
+          ORDER BY at ASC
+          LIMIT 5000`,
+        [m.id, userIds, userIds, channels, from, to],
+      );
+    for (const r of rows) {
+      const list = out.get(r.user_id) ?? [];
+      list.push({ thoiGian: vnIso(r.at), huong: r.dir as VpdtAccessLog['huong'], camera: r.camera, nguon: r.src as VpdtAccessLog['nguon'] });
+      out.set(r.user_id, list);
+    }
+    return out;
   }
 
   /** 1 dòng / (cuộc họp, thành viên) — category + điểm. */
@@ -235,7 +313,7 @@ export class VpdtPublicService {
            ) ar ON TRUE
           WHERE m.id = ANY($1::uuid[])
        )
-       SELECT b.meeting_id, b.category, b.late_minutes, b.check_in_time, b.check_out_time, b.note, b.source,
+       SELECT b.meeting_id, b.user_id::text AS user_id, b.category, u.email, b.late_minutes, b.check_in_time, b.check_out_time, b.note, b.source,
               b.excuse_reason, u.employee_code, u.full_name, d.department_name,
               CASE WHEN b.category IN ('excused', 'unmarked') OR b.attendee_scope = 'ALL' THEN 0
                    ELSE COALESCE(b.record_points, vr.penalty_points, 0) END AS points

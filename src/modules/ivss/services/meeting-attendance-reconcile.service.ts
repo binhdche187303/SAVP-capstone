@@ -2,10 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
+import { loadRoomChannels } from '../utils/room-channels.util.js';
 import { getAttendanceLateGraceMinutes } from '../../attendance/utils/get-late-grace-minutes.util.js';
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_LOOKBACK_HOURS = 48;
 const DEFAULT_EARLY_MINUTES = 15;
 
@@ -87,7 +86,7 @@ export class MeetingAttendanceReconcileService {
     ) || DEFAULT_LOOKBACK_HOURS,
   ): Promise<{ meetings: number; created: number }> {
     const m = this.dataSource.manager;
-    const roomChannels = await this.getRoomChannels();
+    const roomChannels = await loadRoomChannels(this.dataSource.manager);
     if (roomChannels.size === 0) return { meetings: 0, created: 0 };
 
     const earlyMin = await this.getEarlyCheckinMinutes();
@@ -212,48 +211,6 @@ export class MeetingAttendanceReconcileService {
       );
     }
     return created;
-  }
-
-  /** roomId → danh sách channelId (chuỗi) của camera gắn phòng đó (kể cả phòng phụ). */
-  private async getRoomChannels(): Promise<Map<string, string[]>> {
-    const m = this.dataSource.manager;
-    const rows: Array<{ config_json: unknown }> = await m.query(
-      `SELECT config_json FROM system_configs
-        WHERE config_key = 'ivss.channel_room_map' AND is_active = true LIMIT 1`,
-    );
-    const map = new Map<string, Set<string>>();
-    const add = (roomId: string, ch: string) => {
-      if (!map.has(roomId)) map.set(roomId, new Set());
-      map.get(roomId)!.add(ch);
-    };
-    const raw = rows[0]?.config_json;
-    if (raw && typeof raw === 'object') {
-      for (const [ch, roomId] of Object.entries(
-        raw as Record<string, unknown>,
-      )) {
-        if (typeof roomId === 'string' && UUID_RE.test(roomId)) add(roomId, ch);
-      }
-    }
-
-    // Camera kiêm phòng phụ: kênh của phòng chính cũng phục vụ các phòng trong served_room_ids.
-    const served: Array<{ room_id: string; served_room_ids: unknown }> =
-      await m.query(
-        `SELECT room_id::text AS room_id, metadata_json->'served_room_ids' AS served_room_ids
-         FROM iot_devices
-        WHERE room_id IS NOT NULL
-          AND jsonb_typeof(metadata_json->'served_room_ids') = 'array'`,
-      );
-    for (const d of served) {
-      const chs = map.get(d.room_id);
-      if (!chs || !Array.isArray(d.served_room_ids)) continue;
-      for (const extra of d.served_room_ids) {
-        if (typeof extra === 'string' && UUID_RE.test(extra)) {
-          for (const ch of chs) add(extra, ch);
-        }
-      }
-    }
-
-    return new Map([...map].map(([k, v]) => [k, [...v]]));
   }
 
   private async getEarlyCheckinMinutes(): Promise<number> {
