@@ -366,7 +366,10 @@ export class AttendancePenaltyReportService {
           AND ae.event_type IN ('check_in', 'check_out')
         UNION ALL
        SELECT e.id::text, e.payload_json->>'userId', e.event_time,
-              CASE WHEN e.payload_json->>'direction' IN ('enter', 'leave')
+              -- Lượt camera của nhóm camera phòng (gồm camera hành lang): hướng cấu hình là luồng đi
+              -- trong tòa nhà ⇒ chỉ "ghi nhận"; lượt gắn sẵn cuộc họp giữ hướng vào/ra như cũ.
+              CASE WHEN e.meeting_id = $1 AND e.payload_json->>'direction' IN ('enter', 'leave')
+                     AND NOT (e.payload_json->>'channelId' = ANY($4::text[]))
                    THEN e.payload_json->>'direction' ELSE 'seen' END, 'camera',
               CASE WHEN ${hasImage('e')} THEN e.id::text ELSE NULL END,
               COALESCE(ec.id, e.device_id)::text,

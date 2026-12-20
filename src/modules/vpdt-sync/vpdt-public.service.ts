@@ -11,7 +11,7 @@ export type VpdtEventStatus = 'PENDING' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED';
 export interface VpdtAccessLog {
   /** ISO +07:00 */
   thoiGian: string;
-  /** vao | ra | ghi_nhan (camera thấy người, không xác định hướng) */
+  /** vao | ra: mốc check-in/out điểm danh; ghi_nhan: lượt camera nhận diện (không suy hướng vào/ra phòng) */
   huong: 'vao' | 'ra' | 'ghi_nhan';
   camera: string | null;
   /** camera | diem_danh (mốc check-in/out của bản ghi điểm danh) */
@@ -244,29 +244,41 @@ export class VpdtPublicService {
     const to = new Date(new Date(m.effective_end).getTime() + ACCESS_AFTER_MIN * 60000);
     const rows: Array<{ user_id: string; at: Date; dir: string; camera: string | null; src: string }> =
       await this.dataSource.query(
-        `SELECT ae.user_id::text AS user_id, ae.event_time AS at,
+        `WITH cam_map AS (
+           SELECT kv.key AS camera_name, kv.value AS channel_id
+             FROM system_configs sc
+            CROSS JOIN LATERAL jsonb_each_text(CASE WHEN jsonb_typeof(sc.config_json) = 'object'
+                                                    THEN sc.config_json ELSE '{}'::jsonb END) kv
+            WHERE sc.config_key = 'hgvision.camera_channel_map' AND sc.is_active = true)
+         SELECT ae.user_id::text AS user_id, ae.event_time AS at,
                 CASE WHEN ae.event_type = 'check_out' THEN 'ra' ELSE 'vao' END AS dir,
-                COALESCE(NULLIF(d.device_name, ''), NULLIF(ae.metadata_json->>'cameraName', '')) AS camera,
+                -- Điểm danh bằng camera: thiết bị ghi là cầu nối HGVision ⇒ lấy camera thật từ lượt nhận diện gần nhất.
+                COALESCE((SELECT cm.camera_name FROM cam_map cm WHERE cm.channel_id = fe.channel_id LIMIT 1),
+                         NULLIF(d.device_name, ''), NULLIF(ae.metadata_json->>'cameraName', '')) AS camera,
                 'diem_danh' AS src
            FROM attendance_events ae
            LEFT JOIN iot_devices d ON d.id = ae.device_id
+           LEFT JOIN LATERAL (
+             SELECT src.payload_json->>'channelId' AS channel_id
+               FROM iot_device_events src
+              WHERE ae.source_type = 'camera'
+                AND src.event_type = 'ivss_face_event'
+                AND src.payload_json->>'userId' = ae.user_id::text
+                AND src.event_time BETWEEN ae.event_time - interval '2 minutes' AND ae.event_time + interval '2 minutes'
+              ORDER BY abs(extract(epoch FROM src.event_time - ae.event_time))
+              LIMIT 1) fe ON true
           WHERE ae.meeting_id = $1 AND ae.user_id = ANY($2::uuid[])
             AND ae.event_type IN ('check_in', 'check_out')
          UNION ALL
          SELECT e.payload_json->>'userId', e.event_time,
-                CASE e.payload_json->>'direction' WHEN 'enter' THEN 'vao' WHEN 'leave' THEN 'ra' ELSE 'ghi_nhan' END,
-                COALESCE(cm.camera_name, NULLIF(d.device_name, ''), e.payload_json->>'channelId'),
+                -- Hướng của camera (channel_direction_map) là luồng đi trong tòa nhà, không phải vào/ra
+                -- phòng họp ⇒ lượt camera chỉ là "ghi nhận"; vào/ra phòng lấy từ mốc điểm danh.
+                'ghi_nhan',
+                COALESCE((SELECT cm.camera_name FROM cam_map cm WHERE cm.channel_id = e.payload_json->>'channelId' LIMIT 1),
+                         NULLIF(d.device_name, ''), e.payload_json->>'channelId'),
                 'camera'
            FROM iot_device_events e
            LEFT JOIN iot_devices d ON d.id = e.device_id
-           LEFT JOIN LATERAL (
-             SELECT kv.key AS camera_name
-               FROM system_configs sc
-              CROSS JOIN LATERAL jsonb_each_text(CASE WHEN jsonb_typeof(sc.config_json) = 'object'
-                                                      THEN sc.config_json ELSE '{}'::jsonb END) kv
-              WHERE sc.config_key = 'hgvision.camera_channel_map' AND sc.is_active = true
-                AND kv.value = e.payload_json->>'channelId'
-              LIMIT 1) cm ON true
           WHERE e.event_type = 'ivss_face_event'
             AND e.payload_json->>'userId' = ANY($3::text[])
             AND (e.meeting_id = $1

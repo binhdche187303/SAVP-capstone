@@ -36,6 +36,15 @@ describe('VpdtPublicService.eventAttendance', () => {
     expect(res.meetingId).toBe(meeting.id);
   });
 
+  it('names the real camera for camera check-ins and does not infer room direction from corridor cameras', async () => {
+    const { svc, query } = setup();
+    await svc.eventAttendance('123');
+    const sql = query.mock.calls.find(([q]) => q.includes('FROM attendance_events ae'))![0];
+    expect(sql).toContain("config_key = 'hgvision.camera_channel_map'");
+    expect(sql).toContain("ae.event_time - interval '2 minutes'");
+    expect(sql).not.toContain("WHEN 'leave' THEN 'ra'");
+  });
+
   it('accepts a SAVP meeting id (UUID) for meetings not synced from VPĐT', async () => {
     const { svc, query } = setup();
     await svc.eventAttendance(meeting.id);
