@@ -57,8 +57,14 @@ for p in uploads storage minio; do
   if [ -d "$SRC/$p" ] && [ -n "$(ls -A "$SRC/$p" 2>/dev/null)" ]; then PARTS="$PARTS $p"; fi
 done
 if [ -n "$PARTS" ]; then
-  ( tar czf - -C "$SRC" $PARTS || echo fail > "$TMP/.tar_failed" ) | enc > "$TMP/files.tgz$EXT"
+  # GNU tar trả mã 1 khi có file đổi trong lúc đọc (camera ghi snapshot liên tục): bản vẫn dùng được, chỉ cảnh báo.
+  # Mã >= 2 là lỗi thật. BusyBox tar (Alpine) trả 1 cho mọi lỗi nên vẫn coi là lỗi.
+  GNU_TAR=0; tar --version 2>/dev/null | grep -q 'GNU tar' && GNU_TAR=1
+  ( rc=0; tar czf - -C "$SRC" $PARTS || rc=$?
+    if [ "$rc" -eq 1 ] && [ "$GNU_TAR" = 1 ]; then echo warn > "$TMP/.tar_changed"
+    elif [ "$rc" -ne 0 ]; then echo fail > "$TMP/.tar_failed"; fi ) | enc > "$TMP/files.tgz$EXT"
   [ ! -f "$TMP/.tar_failed" ] || { echo "[backup] tar lỗi"; exit 1; }
+  if [ -f "$TMP/.tar_changed" ]; then rm -f "$TMP/.tar_changed"; echo "[backup] cảnh báo: vài file thay đổi trong lúc nén (bỏ qua)"; fi
 fi
 echo "$PARTS" > "$TMP/PARTS"
 echo "${EXT:-none}" > "$TMP/ENCRYPTION"
