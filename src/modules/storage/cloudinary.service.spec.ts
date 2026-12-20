@@ -36,10 +36,12 @@ const makeFakeUploadStream = (
   return sink;
 };
 
-const makeConfigService = () =>
+const makeConfigService = (extra: Record<string, unknown> = {}) =>
   ({
     get: jest.fn((key: string, def?: unknown) => {
       const map: Record<string, unknown> = {
+        AVATAR_STORAGE_DRIVER: 'cloudinary',
+        ...extra,
         CLOUDINARY_CLOUD_NAME: 'demo',
         CLOUDINARY_API_KEY: 'key',
         CLOUDINARY_API_SECRET: 'secret',
@@ -106,5 +108,49 @@ describe('CloudinaryService', () => {
     expect(destroyMock).toHaveBeenCalledWith('avatars/abc123', {
       resource_type: 'image',
     });
+  });
+});
+
+describe('CloudinaryService — chọn driver (ISO: dữ liệu sinh trắc không ra cloud ngoài)', () => {
+  const storage = { saveFile: jest.fn() } as never;
+  const make = (env: Record<string, unknown>) =>
+    new CloudinaryService(
+      {
+        get: jest.fn((k: string, d?: unknown) => (k in env ? env[k] : d)),
+      } as never,
+      storage,
+    );
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('thiếu AVATAR_STORAGE_DRIVER → mặc định local, không gọi Cloudinary', () => {
+    const svc = make({});
+    svc.onModuleInit();
+    expect(configMock).not.toHaveBeenCalled();
+  });
+
+  it('giá trị lạ (gõ sai) → báo lỗi khi khởi động', () => {
+    expect(() => make({ AVATAR_STORAGE_DRIVER: 'lcoal' })).toThrow(
+      /AVATAR_STORAGE_DRIVER/,
+    );
+  });
+
+  it('production + cloudinary mà không bật ALLOW_CLOUD_MEDIA_STORAGE → báo lỗi', () => {
+    const svc = make({
+      NODE_ENV: 'production',
+      AVATAR_STORAGE_DRIVER: 'cloudinary',
+    });
+    expect(() => svc.onModuleInit()).toThrow(/ALLOW_CLOUD_MEDIA_STORAGE/);
+    expect(configMock).not.toHaveBeenCalled();
+  });
+
+  it('production + cloudinary + ALLOW_CLOUD_MEDIA_STORAGE=true → cho phép', () => {
+    const svc = make({
+      NODE_ENV: 'production',
+      AVATAR_STORAGE_DRIVER: 'cloudinary',
+      ALLOW_CLOUD_MEDIA_STORAGE: 'true',
+    });
+    svc.onModuleInit();
+    expect(configMock).toHaveBeenCalled();
   });
 });

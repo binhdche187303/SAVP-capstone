@@ -31,7 +31,8 @@ const IMAGE_EXTENSION_BY_MIME: Record<string, string> = {
  * (avatar-photo.service.ts, biometric-submission.service.ts...).
  *
  * Config qua env: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET,
- * AVATAR_STORAGE_DRIVER (cloudinary|local, mặc định cloudinary).
+ * AVATAR_STORAGE_DRIVER (local|cloudinary, mặc định local). Production chặn cloudinary
+ * trừ khi ALLOW_CLOUD_MEDIA_STORAGE=true.
  */
 @Injectable()
 export class CloudinaryService implements OnModuleInit {
@@ -42,13 +43,29 @@ export class CloudinaryService implements OnModuleInit {
     private readonly configService: ConfigService,
     private readonly storageService: StorageService,
   ) {
+    // ISO: mặc định local — thiếu biến không được âm thầm đẩy ảnh (kể cả sinh trắc) ra cloud ngoài.
     this.driver = this.configService.get<string>(
       'AVATAR_STORAGE_DRIVER',
-      'cloudinary',
+      'local',
     );
+    if (this.driver !== 'local' && this.driver !== 'cloudinary') {
+      throw new Error(
+        `AVATAR_STORAGE_DRIVER không hợp lệ: "${this.driver}" (chỉ nhận local | cloudinary)`,
+      );
+    }
   }
 
   onModuleInit(): void {
+    if (
+      this.driver === 'cloudinary' &&
+      this.configService.get<string>('NODE_ENV') === 'production' &&
+      this.configService.get<string>('ALLOW_CLOUD_MEDIA_STORAGE') !== 'true'
+    ) {
+      throw new Error(
+        'AVATAR_STORAGE_DRIVER=cloudinary bị chặn ở production (ảnh sinh trắc sẽ ra cloud ngoài). ' +
+          'Dùng AVATAR_STORAGE_DRIVER=local, hoặc đặt ALLOW_CLOUD_MEDIA_STORAGE=true nếu đã được duyệt.',
+      );
+    }
     if (this.driver === 'local') {
       this.logger.log(
         'CloudinaryService initialized — driver: local (MinIO via StorageService)',
