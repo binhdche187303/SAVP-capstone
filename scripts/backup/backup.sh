@@ -31,6 +31,16 @@ fail() {
 }
 trap 'fail' EXIT
 
+# Chống đầy ổ: cần trống >= kích thước bản gần nhất + BACKUP_MIN_FREE_GB (mặc định 100) — thiếu thì bỏ lượt, ghi fail.
+MIN_FREE_KB=$(( ${BACKUP_MIN_FREE_GB:-100} * 1024 * 1024 ))
+LAST_KB=0
+LAST=$(ls -1 "$OUT/daily" 2>/dev/null | grep -v '^\.' | sort | tail -1 || true)
+[ -z "$LAST" ] || LAST_KB=$(du -sk "$OUT/daily/$LAST" | cut -f1)
+FREE_KB=$(df -Pk "$OUT" | awk 'NR==2 {print $4}')
+if [ "$FREE_KB" -lt $(( LAST_KB + MIN_FREE_KB )) ]; then
+  echo "[backup] ổ còn $(( FREE_KB / 1048576 )) GB, cần $(( (LAST_KB + MIN_FREE_KB) / 1048576 )) GB — bỏ lượt này"; exit 1
+fi
+
 RECIPIENT=${BACKUP_AGE_RECIPIENT:-}
 if [ -n "$RECIPIENT" ]; then
   command -v age >/dev/null 2>&1 || { echo "[backup] thiếu lệnh age (cài: apk add age / apt install age)"; exit 1; }
@@ -78,7 +88,9 @@ trap - EXIT
 # Chủ nhật → giữ thêm bản tuần
 if [ "$(date +%u)" = "7" ]; then
   rm -rf "$OUT/weekly/.tmp-$TS"
-  cp -r "$DIR" "$OUT/weekly/.tmp-$TS" && mv "$OUT/weekly/.tmp-$TS" "$OUT/weekly/$TS"
+  # Hard link: bản tuần dùng chung dữ liệu với bản ngày (file sao lưu không bao giờ bị sửa), không tốn thêm dung lượng.
+  cp -al "$DIR" "$OUT/weekly/.tmp-$TS" 2>/dev/null || { rm -rf "$OUT/weekly/.tmp-$TS"; cp -r "$DIR" "$OUT/weekly/.tmp-$TS"; }
+  mv "$OUT/weekly/.tmp-$TS" "$OUT/weekly/$TS"
 fi
 echo "daily/$TS" > "$OUT/LATEST"
 printf 'ok %s %s\n' "$TS" "$(date '+%Y-%m-%dT%H:%M:%S%z')" > "$OUT/last_status"
