@@ -327,7 +327,7 @@ export class VpdtPublicService {
        )
        SELECT b.meeting_id, b.user_id::text AS user_id, b.category, u.email, b.late_minutes, b.check_in_time, b.check_out_time, b.note, b.source,
               b.excuse_reason, u.employee_code, u.full_name, d.department_name,
-              CASE WHEN b.category IN ('excused', 'unmarked') OR b.attendee_scope = 'ALL' THEN 0
+              CASE WHEN b.category IN ('excused', 'unmarked') OR b.attendee_scope = 'ALL' OR u.leadership_title = 'HIEU_TRUONG' THEN 0
                    ELSE COALESCE(b.record_points, vr.penalty_points, 0) END AS points
          FROM base b
          JOIN users u ON u.id = b.user_id

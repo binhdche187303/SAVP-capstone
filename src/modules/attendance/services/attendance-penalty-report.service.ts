@@ -475,9 +475,10 @@ export class AttendancePenaltyReportService {
            AND m.start_time >= $1 AND m.start_time < $2
       ),
       rows AS (
-        -- Điểm: đã duyệt lý do / lịch toàn thể VPĐT (attendee_scope='ALL') ⇒ 0; bản ghi đã chốt ⇒ giữ; còn lại theo quy định.
+        -- Điểm: đã duyệt lý do / lịch toàn thể VPĐT (attendee_scope='ALL') / hiệu trưởng ⇒ 0; bản ghi đã chốt ⇒ giữ; còn lại theo quy định.
         SELECT b.*,
-               CASE WHEN b.category = 'excused' OR b.attendee_scope = 'ALL' OR b.meeting_phase <> 'ended' THEN 0
+               CASE WHEN b.category = 'excused' OR b.attendee_scope = 'ALL' OR b.meeting_phase <> 'ended'
+                         OR EXISTS (SELECT 1 FROM users pu WHERE pu.id = b.user_id AND pu.leadership_title = 'HIEU_TRUONG') THEN 0
                     ELSE COALESCE(b.record_points, vr.penalty_points, 0)
                END AS points
           FROM base b

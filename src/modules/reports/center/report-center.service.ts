@@ -84,12 +84,12 @@ export class ReportCenterService {
       [nonStaff, deptFilter],
     );
     const staff = await this.dataSource.query(
-      `SELECT u.id, u.full_name || ' (' || u.employee_code || ')' AS name FROM users u
+      `SELECT u.id, u.full_name || ' (' || u.employee_code || ')' AS name, u.department_id AS "departmentId", u.email FROM users u
         WHERE u.deleted_at IS NULL AND u.account_status = 'active'
           AND NOT (u.department_id = ANY($1::uuid[]))
           AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND ur.is_active = true AND r.role_code = 'STUDENT')
           AND ($2::uuid[] IS NULL OR u.department_id = ANY($2::uuid[]))
-        ORDER BY u.full_name LIMIT 1000`,
+        ORDER BY u.full_name LIMIT 5000`,
       [nonStaff, deptFilter],
     );
     const zones = await this.dataSource.query(`SELECT id, zone_name AS name FROM zones WHERE deleted_at IS NULL AND status = 'active' ORDER BY zone_name`);

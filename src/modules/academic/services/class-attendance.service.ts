@@ -691,7 +691,16 @@ export class ClassAttendanceService {
         classId,
         body.administrativeClass,
       );
-      status = this.isLate(now, settings) ? 'late' : 'on_time';
+      // Không đặt giờ riêng cho lớp → lấy giờ bắt đầu buổi học hôm nay trên thời khóa biểu.
+      const sessionStart = settings.startTimeOverridden
+        ? null
+        : await this.todaySessionStartTime(classId, now);
+      status = this.isLate(now, {
+        ...settings,
+        classStartTime: sessionStart ?? settings.classStartTime,
+      })
+        ? 'late'
+        : 'on_time';
     } else {
       status = 'left';
     }
@@ -2706,6 +2715,8 @@ export class ClassAttendanceService {
       autoScanIntervalValue ?? DEFAULT_AUTO_SCAN_INTERVAL_SECONDS,
     );
     return {
+      // true = lớp có giờ vào học đặt riêng (ghi đè thời khóa biểu).
+      startTimeOverridden: !!classId && byKey.has(scopedKeys[0]),
       classStartTime: /^\d{2}:\d{2}$/.test(classStartTime)
         ? classStartTime
         : DEFAULT_CLASS_START_TIME,
@@ -2770,6 +2781,25 @@ export class ClassAttendanceService {
       return 'Số phút cho phép sau giờ vào học trước khi đánh dấu đi muộn';
     }
     return 'Chu kỳ cập nhật danh sách điểm danh lớp học';
+  }
+
+  /** Giờ bắt đầu (HH:mm, giờ VN) của buổi học hôm nay gần thời điểm điểm danh nhất; không có → null. */
+  private async todaySessionStartTime(
+    classId: string,
+    at: Date,
+  ): Promise<string | null> {
+    const rows = (await this.dataSource.manager.query(
+      `SELECT to_char(se.start_time AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI') AS start_hm
+         FROM class_sessions se
+        WHERE se.class_section_id = $1
+          AND se.session_date = ($2::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+          AND se.start_time IS NOT NULL
+          AND se.status <> 'cancelled'
+        ORDER BY ABS(EXTRACT(EPOCH FROM (se.start_time - $2::timestamptz)))
+        LIMIT 1`,
+      [classId, at.toISOString()],
+    )) as Array<{ start_hm: string | null }>;
+    return rows[0]?.start_hm ?? null;
   }
 
   private isLate(

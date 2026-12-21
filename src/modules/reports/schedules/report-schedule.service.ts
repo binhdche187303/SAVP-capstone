@@ -6,8 +6,9 @@ import { REPORT_DEFINITIONS, isReportType } from '../center/report-definition.re
 import { REPORT_FORMATS } from '../center/report-file.service.js';
 import { computeNextRun, type ScheduleFrequency } from './schedule-next-run.js';
 
-const PERIODS = ['yesterday', 'last_week', 'last_month'];
-const FREQUENCIES = ['daily', 'weekly', 'monthly'];
+const PERIODS = ['yesterday', 'last_week', 'last_month', 'month_to_date', 'last_quarter', 'last_semester', 'semester_to_date', 'last_school_year', 'school_year_to_date'];
+const FREQUENCIES = ['daily', 'weekly', 'monthly', 'quarterly', 'semiannual', 'yearly'];
+const DAY_OF_MONTH_FREQUENCIES = ['monthly', 'quarterly', 'semiannual', 'yearly'];
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 // Không nhận khoảng trắng, dấu nháy, ngoặc nhọn (chống `<b>x</b>@a.com`) — những địa chỉ này nhà cung cấp mail đằng nào cũng từ chối.
 const EMAIL_PATTERN = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
@@ -21,16 +22,16 @@ export const MAX_MESSAGE_LENGTH = 5000;
 export interface ScheduleRecipient { type: 'user' | 'email'; value: string; label: string }
 export interface SchedulePayload {
   name?: unknown; reportType?: unknown; filters?: unknown; period?: unknown; frequency?: unknown; time?: unknown;
-  dayOfWeek?: unknown; dayOfMonth?: unknown; formats?: unknown; recipients?: unknown; subject?: unknown; message?: unknown; enabled?: unknown;
+  dayOfWeek?: unknown; dayOfMonth?: unknown; monthOfYear?: unknown; formats?: unknown; recipients?: unknown; subject?: unknown; message?: unknown; enabled?: unknown;
 }
 
 interface ScheduleRow {
   id: string; name: string; report_type: string; filters_json: Record<string, string>; period: string; frequency: string; time: string;
-  day_of_week: number | null; day_of_month: number | null; last_day_of_month: boolean; formats: string[]; recipients_json: ScheduleRecipient[];
+  day_of_week: number | null; day_of_month: number | null; last_day_of_month: boolean; month_of_year: number | null; formats: string[]; recipients_json: ScheduleRecipient[];
   subject: string | null; message: string | null; enabled: boolean; next_run_at: Date | null; last_run_at: Date | null; created_at: Date; owner_user_id: string;
 }
 
-const SELECT = `SELECT id, name, report_type, filters_json, period, frequency, to_char(send_time, 'HH24:MI') AS time, day_of_week, day_of_month, last_day_of_month,
+const SELECT = `SELECT id, name, report_type, filters_json, period, frequency, to_char(send_time, 'HH24:MI') AS time, day_of_week, day_of_month, last_day_of_month, month_of_year,
                        formats, recipients_json, subject, message, enabled, next_run_at, last_run_at, created_at, owner_user_id
                   FROM report_schedules`;
 
@@ -55,9 +56,10 @@ export class ReportScheduleService {
     if (!FREQUENCIES.includes(p.frequency as string)) bad('Tần suất không hợp lệ');
     if (!TIME_PATTERN.test(String(p.time ?? ''))) bad('Giờ gửi không hợp lệ');
     if (p.frequency === 'weekly' && !(Number.isInteger(p.dayOfWeek) && (p.dayOfWeek as number) >= 0 && (p.dayOfWeek as number) <= 6)) bad('Vui lòng chọn thứ trong tuần');
-    if (p.frequency === 'monthly' && p.dayOfMonth !== 'last' && !(Number.isInteger(p.dayOfMonth) && (p.dayOfMonth as number) >= 1 && (p.dayOfMonth as number) <= 28)) {
+    if (DAY_OF_MONTH_FREQUENCIES.includes(p.frequency as string) && p.dayOfMonth !== 'last' && !(Number.isInteger(p.dayOfMonth) && (p.dayOfMonth as number) >= 1 && (p.dayOfMonth as number) <= 28)) {
       bad('Ngày trong tháng phải từ 1 đến 28 hoặc ngày cuối tháng');
     }
+    if (p.frequency === 'yearly' && !(Number.isInteger(p.monthOfYear) && (p.monthOfYear as number) >= 1 && (p.monthOfYear as number) <= 12)) bad('Vui lòng chọn tháng gửi');
     if (!Array.isArray(p.formats) || p.formats.length === 0 || p.formats.some((f) => !(REPORT_FORMATS as string[]).includes(f))) bad('Vui lòng chọn ít nhất một định dạng');
     const recipients = Array.isArray(p.recipients) ? (p.recipients as Array<{ type?: string; value?: string }>) : [];
     if (recipients.length === 0) bad('Cần ít nhất 1 người nhận');
@@ -92,22 +94,24 @@ export class ReportScheduleService {
       id: r.id, name: r.name, reportType: r.report_type, reportTitle: isReportType(r.report_type) ? REPORT_DEFINITIONS[r.report_type].title : r.report_type,
       filters: r.filters_json ?? {}, period: r.period, frequency: r.frequency, time: r.time,
       dayOfWeek: r.frequency === 'weekly' ? r.day_of_week : null,
-      dayOfMonth: r.frequency === 'monthly' ? (r.last_day_of_month ? 'last' : r.day_of_month) : null,
+      dayOfMonth: DAY_OF_MONTH_FREQUENCIES.includes(r.frequency) ? (r.last_day_of_month ? 'last' : r.day_of_month) : null,
+      monthOfYear: r.frequency === 'yearly' ? r.month_of_year : null,
       formats: r.formats, recipients: r.recipients_json, subject: r.subject ?? '', message: r.message ?? '',
       enabled: r.enabled, nextRunAt: r.next_run_at ? new Date(r.next_run_at).toISOString() : null,
       lastRunAt: r.last_run_at ? new Date(r.last_run_at).toISOString() : null, createdAt: new Date(r.created_at).toISOString(),
     };
   }
 
-  private nextRun(p: { enabled: boolean; frequency: string; time: string; dayOfWeek: number | null; dayOfMonth: number | 'last' | null }, now: Date): Date | null {
-    return computeNextRun({ enabled: p.enabled, frequency: p.frequency as ScheduleFrequency, time: p.time, dayOfWeek: p.dayOfWeek, dayOfMonth: p.dayOfMonth }, now);
+  private nextRun(p: { enabled: boolean; frequency: string; time: string; dayOfWeek: number | null; dayOfMonth: number | 'last' | null; monthOfYear?: number | null }, now: Date): Date | null {
+    return computeNextRun({ enabled: p.enabled, frequency: p.frequency as ScheduleFrequency, time: p.time, dayOfWeek: p.dayOfWeek, dayOfMonth: p.dayOfMonth, monthOfYear: p.monthOfYear }, now);
   }
 
   private columns(p: SchedulePayload, now: Date) {
     const frequency = p.frequency as string;
     const enabled = p.enabled !== false;
     const dayOfWeek = frequency === 'weekly' ? (p.dayOfWeek as number) : null;
-    const dayOfMonth = frequency === 'monthly' ? (p.dayOfMonth as number | 'last') : null;
+    const dayOfMonth = DAY_OF_MONTH_FREQUENCIES.includes(frequency) ? (p.dayOfMonth as number | 'last') : null;
+    const monthOfYear = frequency === 'yearly' ? (p.monthOfYear as number) : null;
     const filters = Object.fromEntries(Object.entries((p.filters ?? {}) as Record<string, unknown>).filter(([, v]) => v !== '' && v !== null && v !== undefined));
     // Một người chỉ nhận một bản: loại trùng (email so sánh không phân biệt hoa/thường) để khỏi gửi hai thư giống hệt.
     const seen = new Set<string>();
@@ -121,9 +125,9 @@ export class ReportScheduleService {
       });
     return {
       name: String(p.name).trim(), reportType: p.reportType as string, filters, period: p.period as string, frequency, time: p.time as string,
-      dayOfWeek, dayOfMonth: dayOfMonth === 'last' ? null : dayOfMonth, lastDay: dayOfMonth === 'last', formats: [...(p.formats as string[])], recipients,
+      dayOfWeek, dayOfMonth: dayOfMonth === 'last' ? null : dayOfMonth, lastDay: dayOfMonth === 'last', monthOfYear, formats: [...(p.formats as string[])], recipients,
       subject: String(p.subject ?? '').trim() || null, message: String(p.message ?? '').trim() || null, enabled,
-      nextRunAt: this.nextRun({ enabled, frequency, time: p.time as string, dayOfWeek, dayOfMonth }, now),
+      nextRunAt: this.nextRun({ enabled, frequency, time: p.time as string, dayOfWeek, dayOfMonth, monthOfYear }, now),
     };
   }
 
@@ -151,10 +155,10 @@ export class ReportScheduleService {
     await this.assertUserRecipientsExist(c.recipients);
     const rows: ScheduleRow[] = await this.dataSource.query(
       `INSERT INTO report_schedules (name, report_type, filters_json, period, frequency, send_time, day_of_week, day_of_month, last_day_of_month,
-                                     formats, recipients_json, subject, message, enabled, next_run_at, owner_user_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11,$12,$13,$14,$15,$16)
+                                     formats, recipients_json, subject, message, enabled, next_run_at, owner_user_id, month_of_year)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11,$12,$13,$14,$15,$16,$17)
        RETURNING id`,
-      [c.name, c.reportType, JSON.stringify(c.filters), c.period, c.frequency, c.time, c.dayOfWeek, c.dayOfMonth, c.lastDay, c.formats, JSON.stringify(c.recipients), c.subject, c.message, c.enabled, c.nextRunAt, userId],
+      [c.name, c.reportType, JSON.stringify(c.filters), c.period, c.frequency, c.time, c.dayOfWeek, c.dayOfMonth, c.lastDay, c.formats, JSON.stringify(c.recipients), c.subject, c.message, c.enabled, c.nextRunAt, userId, c.monthOfYear],
     );
     const view = await this.get((rows[0] as unknown as { id: string }).id);
     this.record(userId, 'report_schedule_create', view.id, view);
@@ -168,9 +172,9 @@ export class ReportScheduleService {
     await this.assertUserRecipientsExist(c.recipients);
     await this.dataSource.query(
       `UPDATE report_schedules SET name=$2, report_type=$3, filters_json=$4, period=$5, frequency=$6, send_time=$7, day_of_week=$8, day_of_month=$9,
-              last_day_of_month=$10, formats=$11::text[], recipients_json=$12, subject=$13, message=$14, enabled=$15, next_run_at=$16, updated_at=now()
+              last_day_of_month=$10, formats=$11::text[], recipients_json=$12, subject=$13, message=$14, enabled=$15, next_run_at=$16, month_of_year=$17, updated_at=now()
         WHERE id=$1 AND deleted_at IS NULL`,
-      [id, c.name, c.reportType, JSON.stringify(c.filters), c.period, c.frequency, c.time, c.dayOfWeek, c.dayOfMonth, c.lastDay, c.formats, JSON.stringify(c.recipients), c.subject, c.message, c.enabled, c.nextRunAt],
+      [id, c.name, c.reportType, JSON.stringify(c.filters), c.period, c.frequency, c.time, c.dayOfWeek, c.dayOfMonth, c.lastDay, c.formats, JSON.stringify(c.recipients), c.subject, c.message, c.enabled, c.nextRunAt, c.monthOfYear],
     );
     const view = await this.get(id);
     this.record(userId, 'report_schedule_update', id, view);
@@ -179,7 +183,7 @@ export class ReportScheduleService {
 
   async toggle(id: string, enabled: boolean, userId: string, now = new Date()) {
     const row = await this.find(id);
-    const next = this.nextRun({ enabled, frequency: row.frequency, time: row.time, dayOfWeek: row.day_of_week, dayOfMonth: row.last_day_of_month ? 'last' : row.day_of_month }, now);
+    const next = this.nextRun({ enabled, frequency: row.frequency, time: row.time, dayOfWeek: row.day_of_week, dayOfMonth: row.last_day_of_month ? 'last' : row.day_of_month, monthOfYear: row.month_of_year }, now);
     await this.dataSource.query(`UPDATE report_schedules SET enabled=$2, next_run_at=$3, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, [id, enabled, next]);
     const view = await this.get(id);
     this.record(userId, enabled ? 'report_schedule_enable' : 'report_schedule_disable', id, view);
@@ -190,9 +194,9 @@ export class ReportScheduleService {
     const src = await this.find(id);
     const rows: Array<{ id: string }> = await this.dataSource.query(
       `INSERT INTO report_schedules (name, report_type, filters_json, period, frequency, send_time, day_of_week, day_of_month, last_day_of_month,
-                                     formats, recipients_json, subject, message, enabled, next_run_at, owner_user_id)
+                                     formats, recipients_json, subject, message, enabled, next_run_at, owner_user_id, month_of_year)
        SELECT left(name, 139) || ' (bản sao)', report_type, filters_json, period, frequency, send_time, day_of_week, day_of_month, last_day_of_month,
-              formats, recipients_json, subject, message, false, NULL, $2
+              formats, recipients_json, subject, message, false, NULL, $2, month_of_year
          FROM report_schedules WHERE id = $1 RETURNING id`,
       [src.id, userId],
     );

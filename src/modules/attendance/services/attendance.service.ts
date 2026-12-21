@@ -54,6 +54,8 @@ interface ParticipantWithUser {
   avatarUrl: string | null;
   departmentName: string | null;
   positionTitle: string | null;
+  /** Hiệu trưởng không bị trừ điểm chuyên cần. */
+  isPrincipal?: boolean;
   participantRole: string;
   email: string | null;
   employeeCode: string | null;
@@ -291,6 +293,7 @@ export class AttendanceService {
         avatarUrl: p.user.avatarUrl,
         departmentName: p.user.department?.departmentName ?? null,
         positionTitle: p.user.positionTitle,
+        isPrincipal: p.user.leadershipTitle === 'HIEU_TRUONG',
         participantRole: p.participantRole,
         email: p.user.email,
         employeeCode: p.user.employeeCode,
@@ -575,7 +578,7 @@ export class AttendanceService {
           checkInMethod: p.attendanceRecord?.checkInMethod ?? null,
           isLate: derived.isLate,
           lateMinutes: derived.lateMinutes,
-          penaltyPoints: excused ? 0 :
+          penaltyPoints: excused || p.isPrincipal ? 0 :
             p.attendanceRecord?.penaltyPoints ??
             (derived.attendanceStatus === 'absent'
               ? (ruleByCode.get('ABSENT')?.penalty_points ?? null)

@@ -8,7 +8,7 @@ import { REPORT_FORMATS } from '../center/report-file.service.js';
 import { StorageService } from '../../storage/storage.service.js';
 import { ReportScheduleDispatchService } from './report-schedule-dispatch.service.js';
 import { ReportScheduleService } from './report-schedule.service.js';
-import { resolvePeriod } from './schedule-next-run.js';
+import { resolvePeriodWithCalendar } from './schedule-next-run.js';
 
 interface RunRow {
   id: string; schedule_id: string; schedule_name: string; report_type: string; trigger: string; status: string; error_message: string | null;
@@ -42,7 +42,7 @@ export class ReportScheduleRunService {
   /** BR-S5: gửi thử không đổi `next_run_at`. */
   async runNow(scheduleId: string, now = new Date()) {
     const schedule = await this.schedules.find(scheduleId);
-    const { from, to } = resolvePeriod(schedule.period, now);
+    const { from, to } = await resolvePeriodWithCalendar((sql, params) => this.dataSource.query(sql, params), schedule.period, now);
     const rows: Array<{ id: string }> = await this.dataSource.query(
       `INSERT INTO report_schedule_runs (schedule_id, schedule_name, report_type, trigger, status, period_from, period_to, formats, recipient_count)
        VALUES ($1,$2,$3,'manual','queued',$4,$5,$6::text[],$7) RETURNING id`,
