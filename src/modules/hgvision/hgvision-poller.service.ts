@@ -413,6 +413,12 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
         );
       const dev = devices[0];
       if (!dev) {
+        if (!this.unmappedCameras.has(camName)) {
+          // Chỉ báo lần đầu: camera có trên HGVision nhưng SAVP chưa khai báo ⇒ sự kiện bị bỏ.
+          this.logger.warn(
+            `HGVision: camera "${camName}" chưa có kênh và không khớp thiết bị nào trên SAVP — bỏ sự kiện. Khai báo thiết bị với tên camera HGVision này để nhận dữ liệu.`,
+          );
+        }
         this.unmappedCameras.set(camName, Date.now() + 10 * 60_000);
         return;
       }
