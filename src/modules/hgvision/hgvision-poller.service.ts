@@ -401,12 +401,15 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
         await this.dataSource.manager.query(
           `SELECT d.room_id, d.zone_id FROM iot_devices d
             WHERE d.device_type NOT IN ('ivss_bridge', 'hgvision_bridge')
-              AND lower(trim($1)) IN (lower(trim(d.metadata_json->>'camera_name')),
-                                      lower(trim(d.device_code)), lower(trim(d.device_name)))
-            ORDER BY (lower(trim(d.metadata_json->>'camera_name')) = lower(trim($1))) DESC NULLS LAST,
+              AND (lower(trim($1)) IN (lower(trim(d.metadata_json->>'camera_name')),
+                                       lower(trim(d.device_code)), lower(trim(d.device_name)))
+                OR lower(trim($2)) IN (lower(trim(d.metadata_json->>'camera_name')),
+                                       lower(trim(d.device_code)), lower(trim(d.device_name))))
+            ORDER BY (lower(trim(d.metadata_json->>'camera_name')) IN (lower(trim($1)), lower(trim($2)))) DESC NULLS LAST,
                      d.created_at
             LIMIT 1`,
-          [camName],
+          // Tên tiếng Việt có thể lưu dạng Unicode dựng sẵn (NFC) hoặc tổ hợp (NFD) — thử cả hai.
+          [camName.normalize('NFC'), camName.normalize('NFD')],
         );
       const dev = devices[0];
       if (!dev) {
@@ -416,7 +419,17 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
       const fresh = await this.getCameraChannelMap();
       let channel = resolveCameraChannel(camName, fresh);
       if (channel === undefined) {
-        const used = Object.values(fresh).filter((n) => Number.isFinite(n));
+        // Kênh mới không được trùng kênh đang dùng ở bất kỳ map kênh nào (IVSS cũng cấp kênh số).
+        const keyRows: Array<{ ch: string }> = await this.dataSource.manager.query(
+          `SELECT e.key AS ch FROM system_configs s, jsonb_each(s.config_json) e
+            WHERE s.config_key IN ('ivss.channel_room_map', 'ivss.channel_presence_zone_map',
+                                   'ivss.channel_zone_map', 'ivss.channel_direction_map')
+              AND jsonb_typeof(s.config_json) = 'object'`,
+        );
+        const used = [
+          ...Object.values(fresh),
+          ...keyRows.map((r) => Number(r.ch)),
+        ].filter((n) => Number.isFinite(n));
         channel = Math.max(100, ...used) + 1;
         fresh[camName] = channel;
         await this.writeConfig('hgvision.camera_channel_map', fresh, 'hgvision');
