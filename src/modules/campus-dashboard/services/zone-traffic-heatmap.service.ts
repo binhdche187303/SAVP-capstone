@@ -105,6 +105,7 @@ export class ZoneTrafficHeatmapService {
         hourBucket: new Date(row.hour_bucket).toISOString(),
         avgOccupancy: samples > 0 ? Number(row.occupancy_sum) / samples : 0,
         peakOccupancy: Number(row.peak_occupancy),
+        totalCount: Number(row.occupancy_sum) || 0,
       };
     });
 
@@ -123,6 +124,7 @@ export class ZoneTrafficHeatmapService {
         floor: zone?.floor ?? null,
         avgOccupancy: row.avgOccupancy ?? 0,
         peakOccupancy,
+        totalCount: row.totalCount,
         peakAt: row.peakAt ? row.peakAt.toISOString() : null,
         relativeDensity: maxPeak === 0 ? 0 : peakOccupancy / maxPeak,
         coordinates: toZoneCoordinates(zone),

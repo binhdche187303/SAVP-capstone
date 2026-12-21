@@ -13,6 +13,7 @@ export interface ZoneHeatmapAggregate {
   avgOccupancy: number | null;
   peakOccupancy: number | null;
   peakAt: Date | null;
+  totalCount: number;
 }
 
 /** true nếu b "thắng" a theo quy tắc: occupancy DESC NULLS LAST, rồi peak_at DESC. */
@@ -61,5 +62,6 @@ export function mergeZoneHeatmapParts(
       avgOccupancy: v.samples > 0 ? v.sum / v.samples : null,
       peakOccupancy: v.best.peakOccupancy,
       peakAt: v.best.peakAt,
+      totalCount: v.sum,
     }));
 }

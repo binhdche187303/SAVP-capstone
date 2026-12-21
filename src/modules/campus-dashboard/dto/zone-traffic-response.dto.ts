@@ -3,6 +3,8 @@ export interface TrafficSeriesPointDto {
   hourBucket: string;
   avgOccupancy: number;
   peakOccupancy: number;
+  /** Tổng lượt qua vạch đếm (vào + ra) trong mốc thời gian này. */
+  totalCount: number;
 }
 
 export interface ZoneHeatmapDto {
@@ -12,6 +14,8 @@ export interface ZoneHeatmapDto {
   floor: string | null;
   avgOccupancy: number;
   peakOccupancy: number;
+  /** Tổng lượt qua vạch đếm (vào + ra) của khu trong cả khoảng thời gian. */
+  totalCount: number;
   peakAt: string | null;
   relativeDensity: number;
   /** Toạ độ GPS từ `zones.latitude/longitude`; `null` khi zone chưa được đặt vị trí. */

@@ -170,12 +170,14 @@ describe('ZoneTrafficHeatmapService (ZTH-001 / UC-120 + KPI-001)', () => {
         hourBucket: '2026-07-01T08:00:00.000Z',
         avgOccupancy: 12.5,
         peakOccupancy: 20,
+        totalCount: 25,
       },
       {
         zoneId: 'z1',
         hourBucket: '2026-07-01T09:00:00.000Z',
         avgOccupancy: 0,
         peakOccupancy: 0,
+        totalCount: 0,
       },
     ]);
   });
