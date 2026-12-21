@@ -675,11 +675,15 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
     // rỗng — không có gì để resolve, tránh round-trip DB vô ích.
     if (!szUid) return null;
     const rows: UserRow[] = await this.dataSource.manager.query(
-      `SELECT user_id FROM device_user_mappings
-       WHERE device_person_id = $1
-         AND metadata_json->>'source' IN ('ivss', 'portrait', 'hgvision')
-         AND deleted_at IS NULL
-       ORDER BY last_synced_at DESC NULLS LAST, created_at DESC
+      // Mã định danh HGVision = mã NV/SV ⇒ nếu cùng một mã có nhiều mapping (mapping cũ của người khác
+      // chưa dọn, mã bị đổi...), ưu tiên người đang giữ ĐÚNG mã đó, bỏ tài khoản đã xoá.
+      `SELECT m.user_id FROM device_user_mappings m
+         JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL
+       WHERE m.device_person_id = $1
+         AND m.metadata_json->>'source' IN ('ivss', 'portrait', 'hgvision')
+         AND m.deleted_at IS NULL
+       ORDER BY (lower(trim(u.employee_code)) = lower(trim($1))) DESC NULLS LAST,
+                m.last_synced_at DESC NULLS LAST, m.created_at DESC
        LIMIT 1`,
       [szUid],
     );

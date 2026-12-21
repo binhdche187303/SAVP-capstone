@@ -1032,7 +1032,9 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
         "metadata_json->>'source' IN ('ivss', 'portrait', 'hgvision')",
       );
       // Xác định thứ tự khi 1 user có cả 2 nguồn (không phụ thuộc thứ tự vật lý).
-      expect(q.sql).toContain('ORDER BY last_synced_at DESC NULLS LAST');
+      expect(q.sql).toContain('m.last_synced_at DESC NULLS LAST');
+      // Cùng mã có nhiều mapping ⇒ ưu tiên người đang giữ đúng mã NV/SV đó.
+      expect(q.sql).toContain('lower(trim(u.employee_code)) = lower(trim($1))');
     });
   });
 
