@@ -19,6 +19,8 @@ export const SECURITY_ALERT_UPDATED_EVENT = 'security.alert.updated';
 
 /** Quyền "người vận hành Trung tâm cảnh báo" — UC-122 §1 câu 2: MANAGER + BA + SA. */
 const RECIPIENT_PERMISSION = 'security_alert.read';
+/** Camera mất kết nối / có tín hiệu lại: việc vận hành ⇒ chỉ Bảo vệ và Quản trị hệ thống nhận. */
+const DEVICE_ALERT_ROLES = ['GUARD', 'SYSTEM_ADMIN'];
 
 /**
  * Các loại đã TỰ gửi in-app ở service gọi (nội dung riêng, có từ trước) — notifier chỉ
@@ -74,6 +76,8 @@ const RECIPIENT_CACHE_MS = 60_000;
 interface Recipient {
   id: string;
   email: string | null;
+  /** Vai trò (đang hoạt động) cấp quyền nhận cảnh báo — để lọc theo loại cảnh báo. */
+  roles?: string[] | null;
 }
 
 /**
@@ -100,7 +104,7 @@ export class SecurityAlertNotifierService {
   async notifyUpdatedAlert(alert: SecurityAlertEntity): Promise<void> {
     try {
       const [recipients, zoneName] = await Promise.all([
-        this.resolveRecipients(),
+        this.resolveRecipients(alert.alertType),
         this.resolveZoneName(alert.zoneId),
       ]);
       const payload = {
@@ -130,7 +134,7 @@ export class SecurityAlertNotifierService {
     try {
       const [channels, recipients, zoneName] = await Promise.all([
         this.resolveChannels(alert.ruleId),
-        this.resolveRecipients(),
+        this.resolveRecipients(alert.alertType),
         this.resolveZoneName(alert.zoneId),
       ]);
       if (recipients.length === 0) {
@@ -227,7 +231,7 @@ export class SecurityAlertNotifierService {
     content: string,
   ): Promise<void> {
     try {
-      const recipients = await this.resolveRecipients();
+      const recipients = await this.resolveRecipients(alert.alertType);
       if (recipients.length === 0) return;
       const payload = {
         alertId: alert.id,
@@ -301,25 +305,29 @@ export class SecurityAlertNotifierService {
    * Người nhận ít thay đổi → cache RECIPIENT_CACHE_MS (tránh JOIN 4 bảng mỗi thông báo khi
    * nhiều cảnh báo dồn dập, VD nhiều khu vực rớt camera cùng lúc).
    */
-  private async resolveRecipients(): Promise<Recipient[]> {
+  private async resolveRecipients(alertType?: string): Promise<Recipient[]> {
     const now = Date.now();
-    if (this.recipientCache && this.recipientCache.expiresAt > now) {
-      return this.recipientCache.value;
+    if (!this.recipientCache || this.recipientCache.expiresAt <= now) {
+      this.recipientCache = { value: await this.queryRecipients(), expiresAt: now + RECIPIENT_CACHE_MS };
     }
-    const value = await this.queryRecipients();
-    this.recipientCache = { value, expiresAt: now + RECIPIENT_CACHE_MS };
-    return value;
+    const all = this.recipientCache.value;
+    return alertType === 'device_error'
+      ? all.filter((r) => r.roles?.some((role) => DEVICE_ALERT_ROLES.includes(role)))
+      : all;
   }
 
   private async queryRecipients(): Promise<Recipient[]> {
     return this.dataSource.manager.query(
-      `SELECT DISTINCT u.id, u.email
+      `SELECT u.id, u.email,
+              array_agg(DISTINCT r.role_code) FILTER (WHERE r.role_code IS NOT NULL) AS roles
          FROM users u
          JOIN user_roles ur ON ur.user_id = u.id AND ur.is_active = true
          JOIN role_permissions rp ON rp.role_id = ur.role_id
          JOIN permissions p ON p.id = rp.permission_id
+         LEFT JOIN roles r ON r.id = ur.role_id AND r.is_active = true
         WHERE p.permission_code = $1
-          AND u.deleted_at IS NULL`,
+          AND u.deleted_at IS NULL
+        GROUP BY u.id, u.email`,
       [RECIPIENT_PERMISSION],
     );
   }

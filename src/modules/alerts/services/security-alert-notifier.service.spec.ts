@@ -20,8 +20,9 @@ describe('SecurityAlertNotifierService', () => {
   let query: jest.Mock;
 
   const recipients = [
-    { id: 'sa1', email: 'sa@x.vn' },
-    { id: 'mgr1', email: null },
+    { id: 'sa1', email: 'sa@x.vn', roles: ['SYSTEM_ADMIN'] },
+    { id: 'mgr1', email: null, roles: ['BUSINESS_ADMIN'] },
+    { id: 'g1', email: null, roles: ['GUARD'] },
   ];
 
   const crowdAlert = (over: Record<string, unknown> = {}): any => ({
@@ -60,7 +61,7 @@ describe('SecurityAlertNotifierService', () => {
   it('crowd mới, rule in_app+email, high → WS mọi người nhận + in_app + email', async () => {
     await service.notifyNewAlert(crowdAlert());
 
-    expect(ws.emitToUser).toHaveBeenCalledTimes(2);
+    expect(ws.emitToUser).toHaveBeenCalledTimes(3);
     expect(ws.emitToUser).toHaveBeenCalledWith(
       'sa1',
       SECURITY_ALERT_NEW_EVENT,
@@ -75,7 +76,7 @@ describe('SecurityAlertNotifierService', () => {
     expect(dto.subject).toBe(
       'Cảnh báo tụ tập đông người – Bãi đỗ xe (10/3 người)',
     );
-    expect(dto.recipientUserIds).toEqual(['sa1', 'mgr1']);
+    expect(dto.recipientUserIds).toEqual(['sa1', 'mgr1', 'g1']);
     expect(dto.relatedEntityId).toBe('a1');
 
     expect(notif.enqueueEmailNotification).toHaveBeenCalledTimes(1);
@@ -147,6 +148,14 @@ describe('SecurityAlertNotifierService', () => {
     expect(dto.content).toBe('Camera Cam cổng (CAM-1) không còn phản hồi.');
   });
 
+  it('device_error → chỉ Bảo vệ và Quản trị hệ thống nhận', async () => {
+    await service.notifyNewAlert(
+      crowdAlert({ alertType: 'device_error', severity: 'low', payloadJson: { deviceName: 'Cam cổng' } }),
+    );
+    expect(notif.createNotification.mock.calls[0][0].recipientUserIds).toEqual(['sa1', 'g1']);
+    expect(ws.emitToUser.mock.calls.map((c) => c[0])).toEqual(['sa1', 'g1']);
+  });
+
   it('loại không có mẫu riêng (khách phải rời) → tên tiếng Việt, KHÔNG lộ mã kỹ thuật', async () => {
     await service.notifyNewAlert(
       crowdAlert({ alertType: 'visitor_must_leave', severity: 'high' }),
@@ -182,7 +191,7 @@ describe('SecurityAlertNotifierService', () => {
     expect(notif.createNotification).toHaveBeenCalledTimes(1);
     const dto = notif.createNotification.mock.calls[0][0];
     expect(dto.notificationType).toBe(NotificationType.UNKNOWN_FACE_ALERT);
-    expect(dto.recipientUserIds).toEqual(['sa1', 'mgr1']);
+    expect(dto.recipientUserIds).toEqual(['sa1', 'mgr1', 'g1']);
     expect(dto.subject).toBe('Cảnh báo khuôn mặt lạ');
     expect(dto.content).toBe(
       'Phát hiện khuôn mặt lạ tại thiết bị FACE-1 (phòng Phòng A).',
