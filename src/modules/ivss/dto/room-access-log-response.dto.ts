@@ -33,6 +33,8 @@ export interface RoomAccessLogEventDto {
   matchState: string | null;
   similarity: number | null;
   meetingId: string | null;
+  /** Tên cuộc họp (để hiện thay cho mã). */
+  meetingTitle?: string | null;
   /** Nguồn camera (họp 20/10: mọi log camera phải xác định được camera, khu vực, nhóm). */
   deviceId: string | null;
   deviceCode: string | null;

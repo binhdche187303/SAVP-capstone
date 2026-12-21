@@ -20,6 +20,7 @@ interface AccessLogRow {
   match_state: string | null;
   similarity: string | null;
   meeting_id: string | null;
+  meeting_title: string | null;
   device_id: string | null;
   device_code: string | null;
   device_name: string | null;
@@ -208,6 +209,7 @@ export class IvssRoomAccessLogService {
               e.payload_json->>'matchState' AS match_state,
               e.payload_json->>'similarity' AS similarity,
               e.meeting_id                  AS meeting_id,
+              (SELECT mt.title FROM meetings mt WHERE mt.id = e.meeting_id) AS meeting_title,
               ${realCameraSelect('rc', 'dv')},
               zn.zone_name                  AS zone_name,
               (SELECT array_agg(cg.group_name ORDER BY cg.group_name)
@@ -240,6 +242,7 @@ export class IvssRoomAccessLogService {
         matchState: r.match_state ?? null,
         similarity: Number.isFinite(similarity) ? similarity : null,
         meetingId: r.meeting_id ?? null,
+        meetingTitle: r.meeting_title ?? null,
         deviceId: r.device_id ?? null,
         deviceCode: r.device_code ?? null,
         deviceName: r.device_name ?? null,
