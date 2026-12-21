@@ -56,7 +56,9 @@ describe('HgvisionPollerService', () => {
               ? controlListRows
               : sql.includes('device_user_mappings')
                 ? [{ user_id: 'u-emp' }]
-                : [{ config_json: { 'Phong C401': 3 } }],
+                : sql.includes('FROM iot_devices')
+                  ? [] // camera chưa ánh xạ không khớp thiết bị nào → vẫn bỏ
+                  : [{ config_json: { 'Phong C401': 3 } }],
           ),
         ),
       },
@@ -106,6 +108,48 @@ describe('HgvisionPollerService', () => {
       }),
     );
     expect(fetchImageBase64).toHaveBeenCalledWith('FACE_IMAGE/x.jpg');
+  });
+
+  it('camera chưa ánh xạ nhưng khớp thiết bị đã khai báo → tự cấp kênh và gắn khu vực', async () => {
+    const writes: Array<[string, unknown]> = [];
+    const ds = {
+      manager: {
+        query: jest.fn((sql: string, params?: unknown[]) => {
+          if (sql.includes('FROM iot_devices')) {
+            return Promise.resolve([{ room_id: null, zone_id: 'zone-elevator' }]);
+          }
+          if (sql.startsWith('UPDATE system_configs')) {
+            writes.push([params![0] as string, JSON.parse(params![1] as string)]);
+            return Promise.resolve([{ config_key: params![0] }]);
+          }
+          if (sql.includes('device_user_mappings')) return Promise.resolve([{ user_id: 'u-emp' }]);
+          if (sql.includes('config_key = $1')) return Promise.resolve([{ config_json: {} }]);
+          return Promise.resolve([{ config_json: { 'Phong C401': 3 } }]);
+        }),
+      },
+    } as unknown as DataSource;
+    const svc = new HgvisionPollerService(
+      { searchHistory, fetchImageBase64 } as unknown as HgvisionClient,
+      { onFaceEvent },
+      { onVehicleEvent },
+      ds,
+      { get: (k: string, d?: unknown) => (k === 'CAMERA_PROVIDER' ? 'hgvision' : d) } as unknown as ConfigService,
+      watchlist as any,
+    );
+    searchHistory.mockResolvedValue({
+      total: 1, page: 1, page_size: 100,
+      data: [face('tm', 'Camera thang máy giữa tòa A - 1')],
+    });
+    await svc.tick();
+    svc.onModuleDestroy();
+
+    expect(onFaceEvent).toHaveBeenCalledWith(expect.objectContaining({ channelId: 101 }));
+    expect(writes).toEqual(
+      expect.arrayContaining([
+        ['hgvision.camera_channel_map', { 'Phong C401': 3, 'Camera thang máy giữa tòa A - 1': 101 }],
+        ['ivss.channel_presence_zone_map', { '101': 'zone-elevator' }],
+      ]),
+    );
   });
 
   it('không xử lý lại object_id đã thấy ở lượt poll trước (cửa sổ overlap)', async () => {

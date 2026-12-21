@@ -21,6 +21,7 @@ import { FACE_MAPPING_SOURCE } from './hgvision-face-sync.service.js';
 import { STRANGER_IDENT_PREFIX } from './hgvision-person-blacklist-sync.service.js';
 import {
   parseCameraChannelMap,
+  resolveCameraChannel,
   toIvssFaceEvent,
   toVehicleEvent,
 } from './hgvision-event.mapper.js';
@@ -66,6 +67,9 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
   private lastReconcileAt = 0;
   private reconcileIntervalMs = DEFAULT_RECONCILE_INTERVAL_MS;
   private reconcileWindowSec = DEFAULT_RECONCILE_WINDOW_SEC;
+
+  /** Tên camera không khớp thiết bị nào → thời điểm được thử lại (ms). */
+  private readonly unmappedCameras = new Map<string, number>();
 
   constructor(
     @Inject(HGVISION_CLIENT) private readonly client: HgvisionClient,
@@ -202,6 +206,7 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
     const replay =
       this.config.get<string>('HGVISION_REPLAY_HISTORY_ENABLED', 'false') ===
       'true';
+    await this.ensureCameraChannel(obj.camera_id, cameraMap);
     const faceEvt = toIvssFaceEvent(obj, cameraMap);
     if (faceEvt) {
       if (replay) faceEvt.allowHistorical = true;
@@ -373,6 +378,93 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
     const cutoff = Date.now() - ttlMs;
     for (const [id, at] of this.seen) {
       if (at < cutoff) this.seen.delete(id);
+    }
+  }
+
+  /**
+   * Camera HGVision chưa có kênh trong hgvision.camera_channel_map thì mọi sự kiện của nó bị bỏ
+   * (camera tạo bằng migration/nhập tay không qua luồng đăng ký). Nếu tên camera khớp một thiết bị
+   * đã khai báo (metadata camera_name / mã / tên thiết bị) ⇒ cấp kênh mới và gắn kênh vào phòng
+   * (channel_room_map) hoặc khu vực (channel_presence_zone_map) của thiết bị. Không khớp ⇒ nhớ
+   * 10 phút để không truy vấn lại mỗi sự kiện.
+   */
+  private async ensureCameraChannel(
+    name: string | undefined,
+    cameraMap: Record<string, number>,
+  ): Promise<void> {
+    const camName = name?.trim();
+    if (!camName || resolveCameraChannel(camName, cameraMap) !== undefined) return;
+    const missUntil = this.unmappedCameras.get(camName);
+    if (missUntil && missUntil > Date.now()) return;
+    try {
+      const devices: Array<{ room_id: string | null; zone_id: string | null }> =
+        await this.dataSource.manager.query(
+          `SELECT d.room_id, d.zone_id FROM iot_devices d
+            WHERE d.device_type NOT IN ('ivss_bridge', 'hgvision_bridge')
+              AND lower(trim($1)) IN (lower(trim(d.metadata_json->>'camera_name')),
+                                      lower(trim(d.device_code)), lower(trim(d.device_name)))
+            ORDER BY (lower(trim(d.metadata_json->>'camera_name')) = lower(trim($1))) DESC NULLS LAST,
+                     d.created_at
+            LIMIT 1`,
+          [camName],
+        );
+      const dev = devices[0];
+      if (!dev) {
+        this.unmappedCameras.set(camName, Date.now() + 10 * 60_000);
+        return;
+      }
+      const fresh = await this.getCameraChannelMap();
+      let channel = resolveCameraChannel(camName, fresh);
+      if (channel === undefined) {
+        const used = Object.values(fresh).filter((n) => Number.isFinite(n));
+        channel = Math.max(100, ...used) + 1;
+        fresh[camName] = channel;
+        await this.writeConfig('hgvision.camera_channel_map', fresh, 'hgvision');
+        const target = dev.room_id
+          ? { key: 'ivss.channel_room_map', id: dev.room_id }
+          : dev.zone_id
+            ? { key: 'ivss.channel_presence_zone_map', id: dev.zone_id }
+            : null;
+        if (target) {
+          const rows: ConfigRow[] = await this.dataSource.manager.query(
+            `SELECT config_json FROM system_configs WHERE config_key = $1 AND is_active = true LIMIT 1`,
+            [target.key],
+          );
+          const cur = rows[0]?.config_json;
+          const json =
+            cur && typeof cur === 'object' && !Array.isArray(cur)
+              ? { ...(cur as Record<string, unknown>) }
+              : {};
+          if (!(String(channel) in json)) {
+            json[String(channel)] = target.id;
+            await this.writeConfig(target.key, json, 'ivss');
+          }
+        }
+        this.logger.log(
+          `HGVision: cấp kênh ${channel} cho camera "${camName}"${target ? ` (${target.key})` : ''}.`,
+        );
+      }
+      cameraMap[camName] = channel;
+    } catch (e) {
+      this.unmappedCameras.set(camName, Date.now() + 60_000);
+      this.logger.warn(
+        `HGVision: cấp kênh camera "${camName}" lỗi: ${e instanceof Error ? e.message : 'unknown'}`,
+      );
+    }
+  }
+
+  private async writeConfig(key: string, json: Record<string, unknown>, group: string): Promise<void> {
+    const updated: unknown[] = await this.dataSource.manager.query(
+      `UPDATE system_configs SET config_json = $2::jsonb, is_active = true, updated_at = NOW()
+        WHERE config_key = $1 RETURNING config_key`,
+      [key, JSON.stringify(json)],
+    );
+    if (!updated.length) {
+      await this.dataSource.manager.query(
+        `INSERT INTO system_configs (config_key, config_group, config_json, is_active)
+         VALUES ($1, $3, $2::jsonb, true)`,
+        [key, JSON.stringify(json), group],
+      );
     }
   }
 

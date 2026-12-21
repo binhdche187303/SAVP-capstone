@@ -497,7 +497,8 @@ export class IotDevicesService {
         );
         if (!updated.length) {
           await this.dataSource.query(
-            `INSERT INTO system_configs (config_key, config_json, is_active) VALUES ($1, $2::jsonb, true)`,
+            `INSERT INTO system_configs (config_key, config_group, config_json, is_active)
+             VALUES ($1, split_part($1, '.', 1), $2::jsonb, true)`,
             [key, JSON.stringify(json)],
           );
         }
@@ -513,7 +514,7 @@ export class IotDevicesService {
       let dirtyZ = false;
       for (const d of devices) {
         const camName = String((d.metadataJson ?? {})['camera_name'] ?? '').trim() || d.deviceCode;
-        const hit = Object.entries(camCh).find(([k]) => norm(k) === norm(camName) || norm(k) === norm(d.deviceCode));
+        const hit = Object.entries(camCh).find(([k]) => norm(k) === norm(camName) || norm(k) === norm(d.deviceCode) || norm(k) === norm(d.deviceName ?? ''));
         if (!hit) continue;
         const ch = String(hit[1]);
         if (ch in zoneMap) {
@@ -1252,14 +1253,15 @@ export class IotDevicesService {
         );
         if (!updated.length) {
           await this.dataSource.query(
-            `INSERT INTO system_configs (config_key, config_json, is_active) VALUES ($1, $2::jsonb, true)`,
+            `INSERT INTO system_configs (config_key, config_group, config_json, is_active)
+             VALUES ($1, split_part($1, '.', 1), $2::jsonb, true)`,
             [key, JSON.stringify(json)],
           );
         }
       };
 
       const camCh = await read('hgvision.camera_channel_map');
-      const hit = Object.entries(camCh).find(([k]) => norm(k) === norm(camName) || norm(k) === norm(device.deviceCode));
+      const hit = Object.entries(camCh).find(([k]) => norm(k) === norm(camName) || norm(k) === norm(device.deviceCode) || norm(k) === norm(device.deviceName ?? ''));
       let ch = hit ? String(hit[1]) : null;
       if (!ch) {
         if (meta['source'] !== 'hgvision') return; // camera không đi qua HGVision: kênh do IVSS cấp, không tự đặt
