@@ -1,3 +1,5 @@
+import { GateAccessLogService } from '../../zones/services/gate-access-log.service.js';
+import { GateLogPairingService } from '../../zones/services/gate-log-pairing.service.js';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
@@ -71,6 +73,8 @@ const SKEW_MS = 7 * 24 * 60 * 60 * 1000; // 1h
 // [FIX 2026-08-17] Dedupe spam: camera bắn nhiều frame liên tục cho CÙNG 1 lần
 // xuất hiện (không phải regression — thiếu sót thiết kế từ đầu, event log
 // KHÔNG có time-window nào trước đây). 8s nằm giữa khoảng đề xuất 5-10s.
+/** Một người qua cổng sinh nhiều sự kiện khuôn mặt ⇒ gộp thành 1 lượt trong khoảng này. */
+const FACE_GATE_DEDUP_SECONDS = 120;
 const DEDUP_WINDOW_MS = 8000;
 // eventAction biết → direction. VERIFY-LIVE owed: tập giá trị thực bridge gửi.
 const ENTER_ACTIONS = new Set(['enter', 'in', '1']);
@@ -109,6 +113,8 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
     private readonly ivssPresenceConfigService: IvssPresenceConfigService,
     // VIS-BE-001: phân hệ Khách (tùy chọn — không có thì bỏ qua). Hook KHÔNG ném lỗi, không chặn webhook.
     @Optional() @Inject(VISITOR_FACE_EVENT_HOOK) private readonly visitorHook?: VisitorFaceEventHook,
+    @Optional() private readonly gateAccessLogService?: GateAccessLogService,
+    @Optional() private readonly gateLogPairingService?: GateLogPairingService,
   ) {
     this.realtimeEnabled = this.configService.get<boolean>(
       'IVSS_REALTIME_ENABLED',
@@ -391,6 +397,13 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         return;
       }
       const sourceEventId = insertResult.sourceEventId;
+
+      // Camera ở cổng (ivss.channel_zone_map → khu vực loại gate): người được nhận diện ⇒ ghi lượt
+      // vào/ra cổng như ANPR, để trang Hiện diện khuôn viên và báo cáo cổng có dữ liệu theo người.
+      if (userId && matchState === 'matched') {
+        void this.writeFaceGateLog(evt.channelId, userId, eventTime, deviceId, sourceEventId)
+          .catch((e: unknown) => this.logger.warn(`face gate log lỗi (channel=${evt.channelId}): ${e instanceof Error ? e.message : 'unknown'}`));
+      }
 
       // VIS-BE-001: khách đến làm việc — check-in/out, nhật ký cổng, cảnh báo. Fire-and-forget như nhánh restricted-zone.
       if (userId && this.visitorHook) {
@@ -688,6 +701,53 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       [szUid],
     );
     return rows[0]?.user_id ?? null;
+  }
+
+  /**
+   * Lượt qua cổng từ nhận diện khuôn mặt: kênh phải gắn khu vực cổng (ivss.channel_zone_map) và có
+   * hướng enter/leave (ivss.channel_direction_map, 'seen' bỏ qua). Một người đi qua sinh nhiều sự
+   * kiện ⇒ bỏ qua nếu cùng người/cổng/hướng đã có lượt trong FACE_GATE_DEDUP_SECONDS.
+   */
+  private async writeFaceGateLog(
+    channelId: number,
+    userId: string,
+    eventTime: Date,
+    deviceId: string,
+    sourceEventId: string | null,
+  ): Promise<void> {
+    if (!this.gateAccessLogService) return;
+    const rows: Array<{ zone_id: string | null; direction: string | null }> =
+      await this.dataSource.manager.query(
+        `SELECT (SELECT config_json->>$1 FROM system_configs
+                  WHERE config_key = 'ivss.channel_zone_map' AND is_active = true LIMIT 1) AS zone_id,
+                (SELECT config_json->>$1 FROM system_configs
+                  WHERE config_key = 'ivss.channel_direction_map' AND is_active = true LIMIT 1) AS direction`,
+        [String(channelId)],
+      );
+    const zoneId = rows[0]?.zone_id;
+    const dir = rows[0]?.direction;
+    if (!zoneId || !/^[0-9a-f-]{36}$/i.test(zoneId) || (dir !== 'enter' && dir !== 'leave')) return;
+    const dup: unknown[] = await this.dataSource.manager.query(
+      `SELECT 1 FROM gate_access_logs
+        WHERE user_id = $1 AND zone_id = $2 AND direction = $3
+          AND access_time BETWEEN $4::timestamptz - make_interval(secs => $5)
+                              AND $4::timestamptz + make_interval(secs => $5)
+        LIMIT 1`,
+      [userId, zoneId, dir, eventTime, FACE_GATE_DEDUP_SECONDS],
+    );
+    if (dup.length) return;
+    const res = await this.gateAccessLogService.writeGateLog({
+      zoneId,
+      direction: dir,
+      accessTime: eventTime,
+      deviceId,
+      eventId: sourceEventId,
+      userId,
+      metadata: { source: 'face', channelId },
+    });
+    if (res.written && dir === 'leave' && this.gateLogPairingService) {
+      await this.gateLogPairingService.pairForLeaveLog(res.logId).catch(() => undefined);
+    }
   }
 
   private async resolveRoom(channelId: number): Promise<string | null> {
