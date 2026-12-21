@@ -16,6 +16,7 @@ import { AlertsService } from '../../alerts/services/alerts.service.js';
 interface StrangerRow {
   device_id: string;
   device_code: string | null;
+  device_name: string | null;
   stranger_id: string | null;
   first_seen: Date | string;
   last_seen: Date | string;
@@ -248,6 +249,8 @@ export class StrangerAlertService implements StrangerAlertHook {
     const rows: StrangerRow[] = await this.dataSource.manager.query(
       `SELECT g.*,
                 COALESCE(cam.camera_name, d.device_code) AS device_code,
+                COALESCE(NULLIF(rcd.device_name, ''), cam.camera_name,
+                         CASE WHEN d.device_type IN ('ivss_bridge', 'hgvision_bridge') THEN NULL ELSE d.device_name END) AS device_name,
                 r.room_name,
                 z.zone_name,
                 du.full_name AS dismissed_by_name
@@ -297,8 +300,19 @@ export class StrangerAlertService implements StrangerAlertHook {
              AND x.mapped_channel = g.channel_id
            LIMIT 1
          ) cam ON true
+         LEFT JOIN LATERAL (
+           SELECT rd.device_name, rd.zone_id
+             FROM iot_devices rd
+            WHERE cam.camera_name IS NOT NULL
+              AND rd.device_type NOT IN ('ivss_bridge', 'hgvision_bridge')
+              AND lower(trim(cam.camera_name)) IN (lower(trim(rd.metadata_json->>'camera_name')),
+                                                   lower(trim(rd.device_code)), lower(trim(rd.device_name)))
+            ORDER BY (lower(trim(rd.metadata_json->>'camera_name')) = lower(trim(cam.camera_name))) DESC NULLS LAST,
+                     rd.created_at
+            LIMIT 1
+         ) rcd ON true
          LEFT JOIN rooms r ON r.id = g.room_id
-         LEFT JOIN zones z ON z.id = d.zone_id
+         LEFT JOIN zones z ON z.id = COALESCE(rcd.zone_id, d.zone_id)
          LEFT JOIN users du ON du.id::text = g.dismissed_by
         ORDER BY g.last_seen DESC
         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
@@ -327,6 +341,7 @@ export class StrangerAlertService implements StrangerAlertHook {
       data: rows.map((r) => ({
         deviceId: r.device_id,
         deviceCode: r.device_code ?? null,
+        deviceName: r.device_name ?? null,
         strangerId: r.stranger_id,
         roomId: r.room_id,
         roomName: r.room_name ?? null,

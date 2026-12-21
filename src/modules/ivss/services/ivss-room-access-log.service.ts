@@ -1,3 +1,4 @@
+import { realCameraJoin, realCameraSelect } from '../utils/real-camera.sql.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import type {
@@ -207,14 +208,12 @@ export class IvssRoomAccessLogService {
               e.payload_json->>'matchState' AS match_state,
               e.payload_json->>'similarity' AS similarity,
               e.meeting_id                  AS meeting_id,
-              e.device_id                   AS device_id,
-              dv.device_code                AS device_code,
-              dv.device_name                AS device_name,
+              ${realCameraSelect('rc', 'dv')},
               zn.zone_name                  AS zone_name,
               (SELECT array_agg(cg.group_name ORDER BY cg.group_name)
                  FROM camera_group_members cgm JOIN camera_groups cg ON cg.id = cgm.group_id
-                WHERE cgm.device_id = e.device_id) AS group_names
-         ${fromSql}
+                WHERE cgm.device_id = COALESCE(rc.id, e.device_id)) AS group_names
+         ${fromSql}${realCameraJoin('rc', 'e.payload_json', 'dv')}
          ${whereSql}
         ORDER BY e.event_time DESC
         LIMIT $${filterParams.length + 1} OFFSET $${filterParams.length + 2}`,

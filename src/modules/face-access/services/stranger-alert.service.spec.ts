@@ -203,6 +203,7 @@ describe('StrangerAlertService (SAL-001)', () => {
       {
         deviceId: 'dev1',
         deviceCode: 'CAM-1',
+        deviceName: null,
         strangerId: 's1',
         roomId: 'room1',
         roomName: 'Phòng 1',

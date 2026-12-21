@@ -1,3 +1,4 @@
+import { realCameraJoin, realCameraSelect } from '../utils/real-camera.sql.js';
 import {
   BadRequestException,
   Injectable,
@@ -237,9 +238,7 @@ export class IvssZoneAccessLogService {
               e.payload_json->>'direction'  AS direction,
               e.payload_json->>'matchState' AS match_state,
               e.payload_json->>'similarity' AS similarity,
-              e.device_id                   AS device_id,
-              dv.device_code                AS device_code,
-              dv.device_name                AS device_name,
+              ${realCameraSelect('rc', 'dv')},
               e.zone_id                     AS zone_id,
               z.zone_name                   AS zone_name,
               z.building                    AS building,
@@ -250,8 +249,8 @@ export class IvssZoneAccessLogService {
                        NULLIF(dv.device_name, '')) AS camera_name,
               (SELECT array_agg(cg.group_name ORDER BY cg.group_name)
                  FROM camera_group_members cgm JOIN camera_groups cg ON cg.id = cgm.group_id
-                WHERE cgm.device_id = e.device_id) AS group_names
-         ${fromSql}
+                WHERE cgm.device_id = COALESCE(rc.id, e.device_id)) AS group_names
+         ${fromSql}${realCameraJoin('rc', 'e.payload_json', 'dv')}
          ${whereSql}${statusSql}
         ORDER BY e.event_time DESC
         LIMIT $10 OFFSET $11`,

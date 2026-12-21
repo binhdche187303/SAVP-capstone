@@ -123,6 +123,7 @@ export class PersonWatchlistCheckService {
       // zoneId theo khu vực của thiết bị (null = toàn hệ thống).
       const { deviceCode, roomName, zoneId } =
         await this.resolveLocation(location);
+      const cameraLabel = await this.cameraDisplayName(location?.cameraName);
 
       // Chống spam theo NGƯỜI + KHU VỰC: sang khu vực khác vẫn được báo ngay.
       const throttleMs =
@@ -152,7 +153,7 @@ export class PersonWatchlistCheckService {
       const where = roomName
         ? ` tại phòng ${roomName}`
         : location?.cameraName
-          ? ` tại camera ${location.cameraName}`
+          ? ` tại camera ${cameraLabel ?? location.cameraName}`
           : deviceCode
             ? ` tại thiết bị ${deviceCode}`
             : '';
@@ -176,6 +177,7 @@ export class PersonWatchlistCheckService {
           roomName,
           channelId: location?.channelId ?? null,
           cameraName: location?.cameraName ?? null,
+          cameraDisplayName: cameraLabel,
           eventTime: location?.eventTime ?? null,
         },
       });
@@ -222,6 +224,7 @@ export class PersonWatchlistCheckService {
           userId: match.userId,
           personControlListEntryId: match.id,
           cameraName: location?.cameraName ?? null,
+          cameraDisplayName: cameraLabel,
           displayName: match.displayName,
           listType: match.listType,
           priority: match.priority,
@@ -261,6 +264,25 @@ export class PersonWatchlistCheckService {
       roomName: rows[0]?.room_name ?? null,
       zoneId: rows[0]?.zone_id ?? null,
     };
+  }
+
+  /** Tên đã đặt của camera HGVision (iot_devices.device_name) — `cameraName` giữ tên HG để xem lại video. */
+  private async cameraDisplayName(cameraName?: string | null): Promise<string | null> {
+    const key = cameraName?.trim();
+    if (!key) return null;
+    try {
+      const rows: Array<{ device_name: string | null }> = await this.dataSource.manager.query(
+        `SELECT device_name FROM iot_devices
+          WHERE device_type NOT IN ('ivss_bridge', 'hgvision_bridge')
+            AND lower($1) IN (lower(trim(metadata_json->>'camera_name')), lower(trim(device_code)), lower(trim(device_name)))
+          ORDER BY (lower(trim(metadata_json->>'camera_name')) = lower($1)) DESC NULLS LAST, created_at
+          LIMIT 1`,
+        [key],
+      );
+      return rows[0]?.device_name?.trim() || null;
+    } catch {
+      return null;
+    }
   }
 
   /** Khu vực của camera theo `ivss.channel_presence_zone_map` {channelId: zoneId}. */

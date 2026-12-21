@@ -1,3 +1,4 @@
+import { realCameraJoin, realCameraSelect } from '../../ivss/utils/real-camera.sql.js';
 import {
   BadRequestException,
   ForbiddenException,
@@ -527,7 +528,7 @@ export class UserJourneyService {
   private async attachCameraInfo(events: UserJourneyEventDto[]): Promise<void> {
     await this.attachDeviceInfo(events);
     // HGVision đi qua 1 thiết bị cầu nối (IVSS-BRIDGE) ⇒ tên thiết bị không cho biết camera nào.
-    // Tên camera thật (T1-6, G-1…) nằm trong payload sự kiện gốc ⇒ ưu tiên tên đó.
+    // Tra camera thật từ payload sự kiện gốc (cameraName/channelId) → iot_devices ⇒ TÊN ĐÃ ĐẶT.
     const srcIds = [
       ...new Set(
         events.map((e) => e.sourceEventId).filter((id): id is string => !!id),
@@ -536,17 +537,29 @@ export class UserJourneyService {
     if (srcIds.length === 0) return;
     try {
       const rows = (await this.dataSource.manager.query(
-        `SELECT id, payload_json->>'cameraName' AS camera_name
-           FROM iot_device_events
-          WHERE id = ANY($1::uuid[]) AND payload_json ? 'cameraName'`,
+        `SELECT e.id, ${realCameraSelect('rc', 'dv')},
+                (SELECT array_agg(cg.group_name ORDER BY cg.group_name)
+                   FROM camera_group_members m JOIN camera_groups cg ON cg.id = m.group_id
+                  WHERE m.device_id = rc.id) AS group_names
+           FROM iot_device_events e
+           LEFT JOIN iot_devices dv ON dv.id = e.device_id${realCameraJoin('rc', 'e.payload_json', 'dv')}
+          WHERE e.id = ANY($1::uuid[]) AND rcn.camera_name IS NOT NULL`,
         [srcIds],
-      )) as Array<{ id: string; camera_name: string | null }>;
-      const byId = new Map(rows.map((r) => [r.id, r.camera_name]));
+      )) as Array<{
+        id: string;
+        device_id: string | null;
+        device_code: string | null;
+        device_name: string | null;
+        group_names: string[] | null;
+      }>;
+      const byId = new Map(rows.map((r) => [r.id, r]));
       for (const e of events) {
-        const name = e.sourceEventId ? byId.get(e.sourceEventId) : null;
-        if (!name) continue;
-        e.deviceName = name;
-        e.deviceCode = null;
+        const r = e.sourceEventId ? byId.get(e.sourceEventId) : undefined;
+        if (!r?.device_name) continue;
+        e.deviceName = r.device_name;
+        e.deviceCode = r.device_code;
+        if (r.device_id) e.deviceId = r.device_id;
+        if (r.group_names?.length) e.groupNames = r.group_names;
       }
     } catch (err) {
       this.logger.warn(

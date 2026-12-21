@@ -1,3 +1,4 @@
+import { realCameraJoin, realCameraSelect } from '../../ivss/utils/real-camera.sql.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
@@ -88,24 +89,24 @@ export class VisitorNotifier {
     try {
       const context = (await this.dataSource.query(
         `SELECT v.photo_file_id, v.last_seen_zone_id, z.zone_name,
-                last_event.device_event_id, last_event.device_id,
-                d.device_name, d.device_code, cg.group_name
+                last_event.device_event_id,
+                ${realCameraSelect('rc', 'd')}, cg.group_name
            FROM visitor_visits v
            LEFT JOIN zones z ON z.id = v.last_seen_zone_id
            LEFT JOIN LATERAL (
-             SELECT e.device_event_id, de.device_id
+             SELECT e.device_event_id, de.device_id, de.payload_json
                FROM visitor_visit_events e
                LEFT JOIN iot_device_events de ON de.id = e.device_event_id
               WHERE e.visit_id = v.id
               ORDER BY e.event_time DESC, e.created_at DESC
               LIMIT 1
            ) last_event ON TRUE
-           LEFT JOIN iot_devices d ON d.id = last_event.device_id
+           LEFT JOIN iot_devices d ON d.id = last_event.device_id${realCameraJoin('rc', 'last_event.payload_json', 'd')}
            LEFT JOIN LATERAL (
              SELECT g.group_name
                FROM camera_group_members m
                JOIN camera_groups g ON g.id = m.group_id
-              WHERE m.device_id = last_event.device_id
+              WHERE m.device_id = COALESCE(rc.id, last_event.device_id)
               ORDER BY g.group_name
               LIMIT 1
            ) cg ON TRUE
