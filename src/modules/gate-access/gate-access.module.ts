@@ -11,6 +11,8 @@ import { UserJourneyController } from './controllers/user-journey.controller.js'
 import { UserJourneyService } from './services/user-journey.service.js';
 import { CameraTraceController } from './controllers/camera-trace.controller.js';
 import { CameraTraceService } from './services/camera-trace.service.js';
+import { CampusPresenceController } from './controllers/campus-presence.controller.js';
+import { CampusPresenceService } from './services/campus-presence.service.js';
 
 /**
  * GateAccessModule (Bước 2 SAVP: GAP-001/UC-116 + GAH-001/UC-117 + VTS-001/UC-114) — logic
@@ -40,12 +42,15 @@ import { CameraTraceService } from './services/camera-trace.service.js';
     UserJourneyController,
     // Truy vết theo nhóm camera / camera / khu vực (họp 20/10).
     CameraTraceController,
+    // Hiện diện khuôn viên theo mọi camera (21/12).
+    CampusPresenceController,
   ],
   providers: [
     GateAccessHistoryService,
     VehicleTrafficStatsService,
     UserJourneyService,
     CameraTraceService,
+    CampusPresenceService,
   ],
   // VehicleTrafficStatsService exported cho VehicleReportDataService (UC-128,
   // Bước 5 SAVP) gọi getStats() qua DI — KHÔNG fork logic, chỉ tái sử dụng.
