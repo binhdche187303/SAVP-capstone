@@ -21,6 +21,9 @@ export class SecurityAlertResponseDto {
   })
   zone_id: string | null;
 
+  @ApiPropertyOptional({ description: 'Tên khu vực (null nếu không gắn khu vực)', nullable: true })
+  zone_name?: string | null;
+
   @ApiProperty({ description: 'Trạng thái xử lý (new/acknowledged/resolved)' })
   status: string;
 
@@ -107,6 +110,7 @@ export function toSecurityAlertResponse(
     alert_type: entity.alertType,
     severity: entity.severity,
     zone_id: entity.zoneId,
+    zone_name: entity.zone?.zoneName ?? null,
     status: entity.status,
     triggered_at: entity.triggeredAt,
     last_seen_at: entity.lastSeenAt,

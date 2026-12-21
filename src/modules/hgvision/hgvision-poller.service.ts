@@ -205,6 +205,10 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
     const faceEvt = toIvssFaceEvent(obj, cameraMap);
     if (faceEvt) {
       if (replay) faceEvt.allowHistorical = true;
+      // Luôn giữ đường dẫn ảnh HGVision: người không nhận diện (không tải ảnh về) vẫn xem
+      // được ảnh qua BE proxy, như sự kiện xe.
+      faceEvt.remoteImagePath =
+        obj.face_image_path || obj.object_image_path || undefined;
       const captureStranger = this.config.get<boolean>(
         'STRANGER_CAPTURE_ENABLED',
         false,

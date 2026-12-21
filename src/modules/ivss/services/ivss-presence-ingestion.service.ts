@@ -288,6 +288,8 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         // HGVision: để xem lại video / quỹ đạo của đúng lượt nhận diện (trang Lịch sử di chuyển).
         ...(evt.hgObjectId ? { hgObjectId: evt.hgObjectId } : {}),
         ...(evt.cameraName ? { cameraName: evt.cameraName } : {}),
+        // Đường dẫn ảnh HGVision (không phải dữ liệu ảnh) — snapshot proxy khi không có snapshot_file_id.
+        ...(evt.remoteImagePath ? { remoteImagePath: evt.remoteImagePath } : {}),
         ...(evt.firstSeenAt ? { firstSeenAt: evt.firstSeenAt } : {}),
         ...(evt.lastSeenAt ? { lastSeenAt: evt.lastSeenAt } : {}),
       };

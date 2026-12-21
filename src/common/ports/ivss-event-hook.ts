@@ -23,6 +23,8 @@ export interface IvssFaceEvent {
   utc: string;
   /** Ảnh chụp base64 (nếu có) — SEC-01: KHÔNG log/audit. */
   imageBase64?: string;
+  /** HGVision: đường dẫn ảnh trên HGVision — xem qua BE proxy khi ảnh không được tải về lưu. */
+  remoteImagePath?: string;
   /** Cho phép poller lịch sử giữ lại timestamp cũ khi replay dữ liệu. */
   allowHistorical?: boolean;
   /** HGVision: object_id (tra quỹ đạo), tên camera gốc, lần đầu/cuối thấy (ISO) — metadata-only. */

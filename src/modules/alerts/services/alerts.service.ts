@@ -423,7 +423,7 @@ export class AlertsService {
 
     const [items, total] = await this.repo.findAndCount({
       where,
-      relations: { acknowledgedByUser: true, resolvedByUser: true },
+      relations: { acknowledgedByUser: true, resolvedByUser: true, zone: true },
       order: { [sortBy]: sortOrder },
       skip: (page - 1) * limit,
       take: limit,
