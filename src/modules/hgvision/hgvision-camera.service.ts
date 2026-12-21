@@ -54,7 +54,10 @@ export interface PlaybackRecordings {
 }
 
 export interface CameraOverviewItem {
+  /** Tên camera trên HGVision — khoá gọi live/snapshot/playback, KHÔNG đổi. */
   name: string;
+  /** Tên thiết bị do quản trị đặt ở Quản lý thiết bị (iot_devices.device_name); null nếu chưa có. */
+  displayName: string | null;
   index: number | null;
   group: string | null;
   /** Khu vực SAVP của camera (gán ở thiết bị hoặc qua ánh xạ camera → kênh → khu vực); null nếu chưa gán. */
@@ -173,12 +176,14 @@ export class HgvisionCameraService {
       zone_id: string | null;
       room_id: string | null;
       room_name: string | null;
+      device_name: string | null;
       tags: unknown;
     }[] = await q.query(
       `SELECT COALESCE(NULLIF(d.metadata_json->>'camera_name', ''), d.device_code) AS camera_name,
               d.zone_id::text AS zone_id,
               d.room_id::text AS room_id,
               r.room_name AS room_name,
+              NULLIF(TRIM(d.device_name), '') AS device_name,
               d.metadata_json->'tags' AS tags
          FROM iot_devices d
          LEFT JOIN rooms r ON r.id = d.room_id AND r.deleted_at IS NULL
@@ -186,7 +191,7 @@ export class HgvisionCameraService {
     );
     const metaByName = new Map<
       string,
-      { roomId: string | null; roomName: string | null; tags: string[] }
+      { roomId: string | null; roomName: string | null; tags: string[]; displayName: string | null }
     >();
     for (const d of devices) {
       const key = normName(d.camera_name);
@@ -199,6 +204,7 @@ export class HgvisionCameraService {
         roomId: d.room_id ?? null,
         roomName: d.room_name ?? null,
         tags,
+        displayName: d.device_name ?? null,
       });
     }
     const zoneInfo = new Map<string, { name: string; building: string | null }>();
@@ -225,8 +231,9 @@ export class HgvisionCameraService {
           roomId: meta?.roomId ?? null,
           roomName: meta?.roomName ?? null,
           tags: meta?.tags ?? [],
+          displayName: meta?.displayName ?? null,
         });
-      } else if (meta && (meta.roomId || meta.tags.length > 0)) {
+      } else if (meta) {
         out.set(key, {
           id: null,
           name: null,
@@ -234,6 +241,7 @@ export class HgvisionCameraService {
           roomId: meta.roomId,
           roomName: meta.roomName,
           tags: meta.tags,
+          displayName: meta.displayName,
         });
       }
     }
@@ -726,6 +734,7 @@ export interface CameraZone {
   roomId?: string | null;
   roomName?: string | null;
   tags?: string[];
+  displayName?: string | null;
 }
 
 /** So khớp tên camera không phân biệt hoa thường/khoảng trắng thừa. */
@@ -743,6 +752,7 @@ function toOverview(
   const online = String(c.status ?? '').toLowerCase() === 'online';
   return {
     name: c.camera_name,
+    displayName: zone?.displayName ?? null,
     index: c.camera_index ?? null,
     group: c.camera_group || null,
     zoneId: zone?.id ?? null,

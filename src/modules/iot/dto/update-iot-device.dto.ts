@@ -9,6 +9,7 @@ import {
   ValidateIf,
   IsArray,
   ArrayMaxSize,
+  IsUUID,
 } from 'class-validator';
 import { Expose, Transform } from 'class-transformer';
 import { IoTDeviceType } from '../entities/iot-device.entity.js';
@@ -98,4 +99,20 @@ export class UpdateIotDeviceDto {
   @IsString({ each: true })
   @MaxLength(60, { each: true })
   tags?: string[];
+
+  /**
+   * Phòng phụ camera quét được (camera góc nhìn nhiều phòng): lưu metadata_json.served_room_ids,
+   * điểm danh cuộc họp ở các phòng này cũng nhận sự kiện của camera. Phòng chính vẫn là room_id.
+   */
+  @Expose({ name: 'served_room_ids' })
+  @IsOptional()
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? [...new Set(value.map((v: unknown) => String(v ?? '').trim()).filter(Boolean))]
+      : value,
+  )
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUUID('all', { each: true })
+  servedRoomIds?: string[];
 }

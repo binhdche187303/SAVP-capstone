@@ -237,8 +237,9 @@ export class IotDevicesService {
       updates.networkIdentifier = dto.networkIdentifier;
 
     const hasTagsUpdate = dto.tags !== undefined;
+    const hasServedUpdate = dto.servedRoomIds !== undefined;
 
-    if (Object.keys(updates).length === 0 && !hasTagsUpdate) {
+    if (Object.keys(updates).length === 0 && !hasTagsUpdate && !hasServedUpdate) {
       throw new BadRequestException({
         code: 'NO_UPDATABLE_FIELDS',
         message: 'No updatable fields were provided.',
@@ -293,6 +294,29 @@ export class IotDevicesService {
       }
     }
 
+    let newServed: string[] = [];
+    if (hasServedUpdate) {
+      const oldServed = Array.isArray(device.metadataJson?.['served_room_ids'])
+        ? (device.metadataJson?.['served_room_ids'] as string[])
+        : [];
+      newServed = (dto.servedRoomIds ?? []).filter((id) => id !== device.roomId);
+      if (newServed.length) {
+        const found: Array<{ id: string }> = await this.dataSource.query(
+          `SELECT id FROM rooms WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+          [newServed],
+        );
+        if (found.length !== newServed.length) {
+          throw new BadRequestException({
+            code: 'SERVED_ROOM_NOT_FOUND',
+            message: 'Có phòng phục vụ thêm không tồn tại hoặc đã bị xoá.',
+          });
+        }
+      }
+      if (JSON.stringify([...oldServed].sort()) !== JSON.stringify([...newServed].sort())) {
+        changes['served_room_ids'] = { old: oldServed, new: newServed };
+      }
+    }
+
     if (Object.keys(changes).length === 0) {
       // Không có thay đổi thực → 200, không ghi DB, không audit.
       return device;
@@ -318,6 +342,10 @@ export class IotDevicesService {
           ...(device.metadataJson ?? {}),
           tags: dto.tags ?? [],
         };
+      }
+      if (changes['served_room_ids']) {
+        const { served_room_ids: _old, ...rest } = device.metadataJson ?? {};
+        device.metadataJson = newServed.length ? { ...rest, served_room_ids: newServed } : rest;
       }
 
       // [FIX 2026-08-16] IP đổi qua UI Device Management (route PATCH cơ bản này) chỉ
