@@ -213,6 +213,18 @@ export class HgvisionCameraController {
     };
   }
 
+  /** Cấu hình luồng RTSP hiện có (không kèm mật khẩu) — điền sẵn form "Cấu hình RTSP Stream". */
+  @Get('cameras/:name/stream-config')
+  @RequirePermissions('iot_devices:configure_rtsp')
+  @ApiOperation({ summary: 'Cấu hình luồng RTSP hiện có của camera (không kèm mật khẩu)' })
+  async streamConfig(@Param('name') name: string) {
+    return {
+      success: true,
+      message: 'Camera stream config',
+      data: await this.cameras.cameraStreamConfig(name),
+    };
+  }
+
   @Get('cameras/:name/logs')
   @RequirePermissions(HGVISION_CAMERA_READ)
   @ApiOperation({ summary: 'Nhật ký kết nối của 1 camera' })

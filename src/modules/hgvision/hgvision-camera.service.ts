@@ -549,6 +549,45 @@ export class HgvisionCameraService {
     });
   }
 
+  /**
+   * Cấu hình luồng RTSP hiện có của camera trên HGVision, tách thành các ô của form "Cấu hình RTSP
+   * Stream" để mở lên thấy đúng cấu hình cũ. KHÔNG trả mật khẩu (chỉ báo đã có hay chưa).
+   */
+  async cameraStreamConfig(name: string): Promise<{
+    rtsp_protocol: string;
+    rtsp_host: string;
+    rtsp_port: number | null;
+    rtsp_path: string;
+    rtsp_username: string | null;
+    password_configured: boolean;
+  } | null> {
+    let cam: Record<string, unknown>;
+    try {
+      cam = (await this.client.getCameraSource(name)) as Record<string, unknown>;
+    } catch {
+      return null; // HGVision không có camera này / đang lỗi ⇒ FE tự điền theo IP thiết bị.
+    }
+    const raw = [cam.camera_url, cam.main_url].find((v) => typeof v === 'string' && v.trim()) as string | undefined;
+    if (!raw) return null;
+    let u: URL;
+    try {
+      u = new URL(raw.trim());
+    } catch {
+      return null;
+    }
+    const protocol = u.protocol.replace(':', '').toLowerCase();
+    const userFromUrl = u.username ? decodeURIComponent(u.username) : '';
+    const userField = typeof cam.username === 'string' ? cam.username : '';
+    return {
+      rtsp_protocol: protocol === 'rtsps' ? 'rtsps' : 'rtsp',
+      rtsp_host: u.hostname,
+      rtsp_port: u.port ? Number(u.port) : null,
+      rtsp_path: `${u.pathname || '/'}${u.search}`,
+      rtsp_username: userFromUrl || userField || null,
+      password_configured: !!u.password || (typeof cam.password === 'string' && cam.password !== ''),
+    };
+  }
+
   /** Path playlist live trên HGVision (tương đối HGVISION_BASE_URL) + trạng thái camera. */
   async liveSource(name: string): Promise<{
     upstream: string;

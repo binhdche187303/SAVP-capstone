@@ -448,6 +448,14 @@ export class HgvisionClient {
     );
   }
 
+  /**
+   * URL luồng RTSP + tài khoản của 1 camera, CÓ cả trường nhạy cảm. Chỉ dùng nội bộ BE để điền sẵn
+   * form cấu hình luồng (bên gọi phải tự bỏ mật khẩu trước khi trả ra ngoài).
+   */
+  async getCameraSource(name: string): Promise<HgvisionCamera> {
+    return this.get<HgvisionCamera>(`/api/cameras/${seg(name)}`);
+  }
+
   async listCameraStatuses(): Promise<HgvisionCamera[]> {
     const cams = await this.get<HgvisionCamera[]>('/api/cameras/statuses');
     return (cams ?? []).map((c) => stripCameraSecrets(c));
