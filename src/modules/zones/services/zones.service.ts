@@ -545,6 +545,7 @@ export class ZonesService {
     } finally {
       await queryRunner.release();
     }
+    await this.iotDevicesService.syncCameraChannelZone?.(changedIds, zoneId);
 
     return { zone, assignedDeviceIds: dto.deviceIds };
   }
@@ -601,6 +602,7 @@ export class ZonesService {
     } finally {
       await queryRunner.release();
     }
+    await this.iotDevicesService.syncCameraChannelZone?.([deviceId], null);
 
     return { zone, unassignedDeviceId: deviceId };
   }

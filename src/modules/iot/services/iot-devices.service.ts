@@ -191,6 +191,8 @@ export class IotDevicesService {
 
       await queryRunner.commitTransaction();
 
+      await this.syncCameraChannel(savedDevice);
+
       // Attach dynamic property so the presenter can use it
       Object.assign(savedDevice, { createdByName });
 
@@ -467,6 +469,76 @@ export class IotDevicesService {
     );
 
     return { affected: result.affected ?? 0 };
+  }
+
+  /**
+   * Đổi khu vực camera trên giao diện chỉ ghi iot_devices.zone_id, trong khi hiện diện/lưu lượng
+   * (zone_presence) đọc theo kênh: ivss.channel_presence_zone_map / ivss.channel_zone_map. Đồng bộ
+   * kênh của camera sang khu vực mới (hoặc gỡ khi bỏ khu vực). Kênh đang là kênh PHÒNG (điểm danh)
+   * thì giữ nguyên vai phòng — không thêm vào map khu vực (1 kênh 1 vai). Lỗi chỉ ghi log.
+   */
+  async syncCameraChannelZone(deviceIds: string[], zoneId: string | null): Promise<void> {
+    if (!deviceIds.length) return;
+    try {
+      const read = async (key: string): Promise<Record<string, unknown>> => {
+        const rows: Array<{ config_json: unknown }> = await this.dataSource.query(
+          `SELECT config_json FROM system_configs WHERE config_key = $1 AND is_active = true
+            ORDER BY updated_at DESC NULLS LAST LIMIT 1`,
+          [key],
+        );
+        const j = rows[0]?.config_json;
+        return j && typeof j === 'object' && !Array.isArray(j) ? { ...(j as Record<string, unknown>) } : {};
+      };
+      const write = async (key: string, json: Record<string, unknown>) => {
+        const updated: unknown[] = await this.dataSource.query(
+          `UPDATE system_configs SET config_json = $2::jsonb, is_active = true, updated_at = NOW()
+            WHERE config_key = $1 RETURNING config_key`,
+          [key, JSON.stringify(json)],
+        );
+        if (!updated.length) {
+          await this.dataSource.query(
+            `INSERT INTO system_configs (config_key, config_json, is_active) VALUES ($1, $2::jsonb, true)`,
+            [key, JSON.stringify(json)],
+          );
+        }
+      };
+      const norm = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase();
+      const devices = await this.dataSource.manager.find(IoTDeviceEntity, { where: { id: In(deviceIds) } });
+      const camCh = await read('hgvision.camera_channel_map');
+      const chRoom = await read('ivss.channel_room_map');
+      const presence = await read('ivss.channel_presence_zone_map');
+      const zoneMap = await read('ivss.channel_zone_map');
+      const inZoneMapOnly = (ch: string) => ch in zoneMap && !(ch in presence);
+      let dirtyP = false;
+      let dirtyZ = false;
+      for (const d of devices) {
+        const camName = String((d.metadataJson ?? {})['camera_name'] ?? '').trim() || d.deviceCode;
+        const hit = Object.entries(camCh).find(([k]) => norm(k) === norm(camName) || norm(k) === norm(d.deviceCode));
+        if (!hit) continue;
+        const ch = String(hit[1]);
+        if (ch in zoneMap) {
+          if (zoneId) zoneMap[ch] = zoneId;
+          else delete zoneMap[ch];
+          dirtyZ = true;
+        }
+        if (ch in chRoom) continue; // kênh phòng: không đóng thêm vai khu vực
+        // Kênh khu vực kiểu cổng (chỉ ở channel_zone_map) giữ nguyên vai, không thêm vai hiện diện.
+        if (inZoneMapOnly(ch)) continue;
+        if (zoneId) {
+          if (presence[ch] !== zoneId) {
+            presence[ch] = zoneId;
+            dirtyP = true;
+          }
+        } else if (ch in presence) {
+          delete presence[ch];
+          dirtyP = true;
+        }
+      }
+      if (dirtyP) await write('ivss.channel_presence_zone_map', presence);
+      if (dirtyZ) await write('ivss.channel_zone_map', zoneMap);
+    } catch (e) {
+      this.logger.warn(`Đồng bộ kênh → khu vực thất bại: ${String(e)}`);
+    }
   }
 
   async findAll(query: ListIotDevicesQueryDto): Promise<{
@@ -1142,6 +1214,81 @@ export class IotDevicesService {
     }
   }
 
+  /**
+   * Camera HGVision nhận diện theo TÊN; điểm danh/hiện diện đi qua kênh số:
+   * hgvision.camera_channel_map {tên camera: kênh} → ivss.channel_room_map {kênh: phòng}.
+   * Trước đây đăng ký / gán phòng trên giao diện không ghi 2 cấu hình này ⇒ camera mới không sinh
+   * sự kiện, gán phòng không có tác dụng điểm danh. Đồng bộ:
+   *  - camera nguồn HGVision chưa có kênh ⇒ cấp kênh mới (lớn nhất + 1);
+   *  - có phòng ⇒ channel_room_map[kênh] = phòng và gỡ kênh khỏi channel_presence_zone_map (1 kênh 1 vai);
+   *  - bỏ phòng ⇒ gỡ channel_room_map[kênh].
+   * Lỗi chỉ ghi log — không làm hỏng thao tác chính.
+   */
+  private async syncCameraChannel(device: IoTDeviceEntity): Promise<void> {
+    const cameraTypes = [
+      IoTDeviceType.IP_CAMERA,
+      IoTDeviceType.SECURITY_CAMERA,
+      IoTDeviceType.ROOM_CAMERA,
+    ];
+    if (!cameraTypes.includes(device.deviceType)) return;
+    try {
+      const meta = (device.metadataJson ?? {}) as Record<string, unknown>;
+      const camName = String(meta['camera_name'] ?? '').trim() || device.deviceCode;
+      const norm = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase();
+      const read = async (key: string): Promise<Record<string, unknown>> => {
+        const rows: Array<{ config_json: unknown }> = await this.dataSource.query(
+          `SELECT config_json FROM system_configs WHERE config_key = $1 AND is_active = true
+            ORDER BY updated_at DESC NULLS LAST LIMIT 1`,
+          [key],
+        );
+        const j = rows[0]?.config_json;
+        return j && typeof j === 'object' && !Array.isArray(j) ? { ...(j as Record<string, unknown>) } : {};
+      };
+      const write = async (key: string, json: Record<string, unknown>) => {
+        const updated: unknown[] = await this.dataSource.query(
+          `UPDATE system_configs SET config_json = $2::jsonb, is_active = true, updated_at = NOW()
+            WHERE config_key = $1 RETURNING config_key`,
+          [key, JSON.stringify(json)],
+        );
+        if (!updated.length) {
+          await this.dataSource.query(
+            `INSERT INTO system_configs (config_key, config_json, is_active) VALUES ($1, $2::jsonb, true)`,
+            [key, JSON.stringify(json)],
+          );
+        }
+      };
+
+      const camCh = await read('hgvision.camera_channel_map');
+      const hit = Object.entries(camCh).find(([k]) => norm(k) === norm(camName) || norm(k) === norm(device.deviceCode));
+      let ch = hit ? String(hit[1]) : null;
+      if (!ch) {
+        if (meta['source'] !== 'hgvision') return; // camera không đi qua HGVision: kênh do IVSS cấp, không tự đặt
+        const used = Object.values(camCh).map(Number).filter((n) => Number.isFinite(n));
+        ch = String((used.length ? Math.max(...used) : 100) + 1);
+        camCh[camName] = Number(ch);
+        await write('hgvision.camera_channel_map', camCh);
+      }
+
+      const chRoom = await read('ivss.channel_room_map');
+      if (device.roomId) {
+        if (chRoom[ch] !== device.roomId) {
+          chRoom[ch] = device.roomId;
+          await write('ivss.channel_room_map', chRoom);
+        }
+        const chZone = await read('ivss.channel_presence_zone_map');
+        if (ch in chZone) {
+          delete chZone[ch];
+          await write('ivss.channel_presence_zone_map', chZone);
+        }
+      } else if (ch in chRoom) {
+        delete chRoom[ch];
+        await write('ivss.channel_room_map', chRoom);
+      }
+    } catch (e) {
+      this.logger.warn(`Đồng bộ kênh camera ${device.deviceCode} thất bại: ${String(e)}`);
+    }
+  }
+
   async assignRoom(
     userId: string | null,
     deviceId: string,
@@ -1226,6 +1373,8 @@ export class IotDevicesService {
       });
 
       await queryRunner.commitTransaction();
+
+      await this.syncCameraChannel(savedDevice);
 
       return savedDevice;
     } catch (error) {
