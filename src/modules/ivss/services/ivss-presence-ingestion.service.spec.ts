@@ -185,6 +185,29 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
     service = await build(false);
   });
 
+  describe('HGVision đổi định danh cùng object_id', () => {
+    it('có sự kiện cũ khác định danh → xoá hiện diện, lượt cổng khuôn mặt và sự kiện cũ', async () => {
+      dsMock.manager.query.mockImplementation((sql: string) =>
+        Promise.resolve(sql.includes("payload_json->>'hgObjectId' = $1") ? [{ id: 'old1', sz: '14.229', uid: 'u-q' }] : []),
+      );
+      await (service as any).supersedeChangedIdent('T1-6_obj', '07.255', new Date(), 'new1');
+      const sqls = dsMock.manager.query.mock.calls.map((c: any[]) => c[0] as string);
+      const find = dsMock.manager.query.mock.calls[0];
+      expect(find[1]).toEqual(['T1-6_obj', '07.255', expect.any(Date), 'new1']);
+      expect(sqls.some((q: string) => q.includes('DELETE FROM zone_presence_events'))).toBe(true);
+      expect(sqls.some((q: string) => q.includes('DELETE FROM gate_access_logs') && q.includes("'face'"))).toBe(true);
+      const del = dsMock.manager.query.mock.calls.find((c: any[]) => (c[0] as string).startsWith('DELETE FROM iot_device_events'));
+      expect(del[1]).toEqual([['old1']]);
+    });
+
+    it('không có sự kiện khác định danh → không xoá gì', async () => {
+      dsMock.manager.query.mockResolvedValue([]);
+      await (service as any).supersedeChangedIdent('T1-6_obj', '07.255', new Date(), 'new1');
+      expect(dsMock.manager.query).toHaveBeenCalledTimes(1);
+      expect(dsMock.transaction).not.toHaveBeenCalled();
+    });
+  });
+
   // ── C5 matchState (4 trạng thái) ──
   it('matched (person + channel OK) → processed + payload userId/roomId/meetingId', async () => {
     wire();

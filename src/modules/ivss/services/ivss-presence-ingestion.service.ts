@@ -398,6 +398,12 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       }
       const sourceEventId = insertResult.sourceEventId;
 
+      // HGVision đổi định danh cho CÙNG một đối tượng (object_id) — vd gán 14.229 rồi sửa thành 07.255.
+      // Bản ghi theo định danh cũ là nhận nhầm ⇒ gỡ, để hành trình/nhật ký người cũ không còn ảnh người khác.
+      if (evt.hgObjectId && sourceEventId) {
+        await this.supersedeChangedIdent(evt.hgObjectId, szUid ?? null, eventTime, sourceEventId);
+      }
+
       // Camera ở cổng (ivss.channel_zone_map → khu vực loại gate): người được nhận diện ⇒ ghi lượt
       // vào/ra cổng như ANPR, để trang Hiện diện khuôn viên và báo cáo cổng có dữ liệu theo người.
       if (userId && matchState === 'matched') {
@@ -701,6 +707,53 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       [szUid],
     );
     return rows[0]?.user_id ?? null;
+  }
+
+  /**
+   * Cùng object_id HGVision đã có sự kiện với định danh KHÁC ⇒ HGVision vừa sửa định danh; định
+   * danh mới nhất là đúng. Xoá sự kiện theo định danh cũ cùng dữ liệu suy ra từ nó (hiện diện khu
+   * vực, lượt cổng từ khuôn mặt). Điểm danh họp đã ghi (nếu có) giữ nguyên — chỉ ghi log để rà.
+   * Lỗi chỉ ghi log, không chặn ingest.
+   */
+  private async supersedeChangedIdent(
+    hgObjectId: string,
+    szUid: string | null,
+    eventTime: Date,
+    keepId: string,
+  ): Promise<void> {
+    try {
+      const old: Array<{ id: string; sz: string | null; uid: string | null }> =
+        await this.dataSource.manager.query(
+          `SELECT id, payload_json->>'szUid' AS sz, payload_json->>'userId' AS uid
+             FROM iot_device_events
+            WHERE event_type = 'ivss_face_event'
+              AND event_time BETWEEN $3::timestamptz - interval '15 minutes' AND $3::timestamptz + interval '15 minutes'
+              AND payload_json->>'hgObjectId' = $1
+              AND payload_json->>'szUid' IS DISTINCT FROM $2
+              AND id <> $4`,
+          [hgObjectId, szUid, eventTime, keepId],
+        );
+      if (!old.length) return;
+      const ids = old.map((o) => o.id);
+      await this.dataSource.transaction(async (m) => {
+        await m.query(
+          `DELETE FROM zone_presence_events WHERE metadata_json->>'sourceEventId' = ANY($1::text[])`,
+          [ids],
+        );
+        await m.query(
+          `DELETE FROM gate_access_logs WHERE event_id = ANY($1::uuid[]) AND metadata_json->>'source' = 'face'`,
+          [ids],
+        );
+        await m.query(`DELETE FROM iot_device_events WHERE id = ANY($1::uuid[])`, [ids]);
+      });
+      this.logger.warn(
+        `HGVision đổi định danh object ${hgObjectId}: ${old.map((o) => o.sz ?? 'không rõ').join(', ')} → ${szUid ?? 'không rõ'}; đã gỡ ${ids.length} sự kiện cũ (user ${old.map((o) => o.uid ?? '-').join(', ')}).`,
+      );
+    } catch (e) {
+      this.logger.warn(
+        `Gỡ sự kiện đổi định danh (object ${hgObjectId}) lỗi: ${e instanceof Error ? e.message : 'unknown'}`,
+      );
+    }
   }
 
   /**
