@@ -17,6 +17,8 @@ import {
   isActingUnitHeadTitle,
   isGuardStaffType,
   leadershipTitleOf,
+  unitHeadRank,
+  isSubUnitName,
   toIsoDate,
   toUelDate,
 } from './uel-sync.mapper';
@@ -252,5 +254,26 @@ describe('uel-sync.mapper', () => {
     expect(leadershipTitleOf('Phó Bí thư Đoàn Thanh niên')).toBeNull();
     expect(leadershipTitleOf('Trưởng phòng')).toBeNull();
     expect(leadershipTitleOf(null)).toBeNull();
+  });
+
+  it('unitHeadRank: trưởng Khoa/Phòng trước, trưởng bộ môn thuộc Khoa xếp sau', () => {
+    expect(unitHeadRank('Trưởng khoa')).toBe(1);
+    expect(unitHeadRank('Trưởng phòng')).toBe(1);
+    expect(unitHeadRank('Viện trưởng')).toBe(1);
+    expect(unitHeadRank('Giám đốc Thư viện')).toBe(1);
+    expect(unitHeadRank('Phó Trưởng khoa phụ trách')).toBe(2);
+    expect(unitHeadRank('Phó Trưởng phòng phụ trách')).toBe(2);
+    expect(unitHeadRank('Trưởng Bộ môn trực thuộc Khoa')).toBe(3);
+    expect(unitHeadRank('Giám đốc Trung tâm thuộc Khoa')).toBe(3);
+    expect(unitHeadRank('Quyền Trưởng Bộ môn trực thuộc Khoa')).toBe(4);
+    expect(unitHeadRank('Phó Trưởng Bộ môn phụ trách thuộc Khoa')).toBe(4);
+    expect(unitHeadRank('Phó Trưởng khoa')).toBeNull();
+    expect(unitHeadRank('Chuyên viên')).toBeNull();
+  });
+
+  it('isSubUnitName: bộ môn / trung tâm', () => {
+    expect(isSubUnitName('Bộ môn Toán kinh tế')).toBe(true);
+    expect(isSubUnitName('Trung tâm Ngoại ngữ')).toBe(true);
+    expect(isSubUnitName('Khoa Kinh tế')).toBe(false);
   });
 });

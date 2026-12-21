@@ -34,10 +34,10 @@ import {
   sessionTimesFromStart,
   sessionTimesOf,
   staffRoleOf,
-  isActingUnitHeadTitle,
   isGuardStaffType,
-  isUnitHeadTitle,
+  isSubUnitName,
   leadershipTitleOf,
+  unitHeadRank,
   isCohortInScope,
   toIsoDate,
   toUelDate,
@@ -745,10 +745,8 @@ export class UelSyncService implements OnModuleInit {
   private async syncStaff({ runStart, r }: StepCtx): Promise<void> {
     const rows = await this.client.all<UelNhanSu>(UEL_API.DS_NHANSU);
     r.fetched = rows.length;
-    // ma_phong_ban → các cán bộ có chuc_vu trưởng đơn vị (đang công tác).
-    const headsByDept = new Map<string, Set<string>>();
-    // Người phụ trách (quyền trưởng / phó phụ trách) — chỉ dùng cho đơn vị không có trưởng chính thức.
-    const actingByDept = new Map<string, Set<string>>();
+    // ma_phong_ban → hạng chức vụ (unitHeadRank) → các cán bộ đang công tác giữ hạng đó.
+    const headsByDept = new Map<string, Map<number, Set<string>>>();
 
     for (const row of rows) {
       const code = clean(row.ma_nhan_su);
@@ -769,10 +767,11 @@ export class UelSyncService implements OnModuleInit {
         });
         if (aliasOf) await this.saveAlias('staff', code, userId, aliasOf);
         await this.syncLeadershipTitle(userId, resigned ? null : leadershipTitleOf(row.chuc_vu));
-        if (!resigned && deptCode && isUnitHeadTitle(row.chuc_vu)) {
-          headsByDept.set(deptCode, (headsByDept.get(deptCode) ?? new Set()).add(userId));
-        } else if (!resigned && deptCode && isActingUnitHeadTitle(row.chuc_vu)) {
-          actingByDept.set(deptCode, (actingByDept.get(deptCode) ?? new Set()).add(userId));
+        const rank = resigned || !deptCode ? null : unitHeadRank(row.chuc_vu);
+        if (rank && deptCode) {
+          const byRank = headsByDept.get(deptCode) ?? new Map<number, Set<string>>();
+          byRank.set(rank, (byRank.get(rank) ?? new Set()).add(userId));
+          headsByDept.set(deptCode, byRank);
         }
         const role = staffRoleOf(row.loai, row.loai_nhan_su);
         await this.ensureRole(userId, role);
@@ -799,12 +798,30 @@ export class UelSyncService implements OnModuleInit {
     // ma_quan_ly KHÔNG phải người quản lý (dữ liệu thật: luôn = ma_nhan_su) ⇒ không suy ra
     // quản lý trực tiếp. Trưởng đơn vị lấy theo chuc_vu ("Trưởng phòng"…): đơn vị có đúng 1 trưởng
     // ⇒ gán manager_user_id; không có / nhiều hơn 1 ⇒ giữ trưởng đơn vị gán tay ở màn Phòng ban.
-    for (const [deptCode, acting] of actingByDept) {
-      if (!headsByDept.has(deptCode)) headsByDept.set(deptCode, acting);
-    }
-    for (const [deptCode, heads] of headsByDept) {
+    // Chọn theo hạng: trưởng chính thức > phụ trách > (chỉ với đơn vị là bộ môn/trung tâm) trưởng
+    // đơn vị con. Hạng cao nhất có đúng 1 người ⇒ gán; nhiều người ⇒ giữ trưởng đơn vị hiện tại.
+    for (const [deptCode, byRank] of headsByDept) {
+      const [dept] = await this.db.query<Array<{ department_name: string | null }>>(
+        `SELECT department_name FROM departments WHERE department_code = $1 AND deleted_at IS NULL LIMIT 1`,
+        [deptCode],
+      );
+      const allowSub = isSubUnitName(dept?.department_name);
+      const rank = [1, 2, 3, 4].find((k) => byRank.has(k) && (k <= 2 || allowSub));
+      if (!rank) {
+        // Chỉ có trưởng bộ môn trong mã của Khoa ⇒ không ai làm trưởng cả Khoa; gỡ trưởng do bản cũ
+        // gán nhầm (người giữ chức trưởng/phụ trách đơn vị con).
+        await this.db.query(
+          `UPDATE departments d SET manager_user_id = NULL, updated_at = now()
+             FROM users u
+            WHERE d.department_code = $1 AND d.deleted_at IS NULL
+              AND u.id = d.manager_user_id AND u.id = ANY($2::uuid[])`,
+          [deptCode, [...(byRank.get(3) ?? []), ...(byRank.get(4) ?? [])]],
+        );
+        continue;
+      }
+      const heads = byRank.get(rank)!;
       if (heads.size !== 1) {
-        this.warn(r, `đơn vị ${deptCode}: ${heads.size} cán bộ có chức vụ trưởng đơn vị — giữ trưởng đơn vị hiện tại`);
+        this.warn(r, `đơn vị ${deptCode}: ${heads.size} cán bộ cùng hạng trưởng đơn vị — giữ trưởng đơn vị hiện tại`);
         continue;
       }
       await this.db.query(

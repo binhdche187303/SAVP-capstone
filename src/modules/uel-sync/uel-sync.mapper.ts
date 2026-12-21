@@ -101,6 +101,30 @@ export function leadershipTitleOf(
   return null;
 }
 
+/**
+ * Hạng chức vụ khi chọn trưởng của đơn vị `ma_phong_ban` (số nhỏ = ưu tiên; null = không phải trưởng).
+ * Dữ liệu thật 12/2026: Trưởng bộ môn / Giám đốc Trung tâm "thuộc Khoa" mang ma_phong_ban của KHOA,
+ * nên không được coi ngang Trưởng khoa (trước đây Khoa có cả 2 ⇒ "nhiều trưởng" ⇒ bỏ qua; Khoa
+ * vắng trưởng khoa ⇒ trưởng bộ môn thành trưởng cả Khoa).
+ *  1 = trưởng chính thức của đơn vị (Trưởng phòng/khoa/ban, Giám đốc, Viện trưởng, Chánh VP…)
+ *  2 = phụ trách đơn vị khi khuyết trưởng (Quyền trưởng, Phó … phụ trách)
+ *  3 = trưởng đơn vị con (bộ môn, "… thuộc Khoa") — chỉ làm trưởng khi bản thân đơn vị là bộ môn/trung tâm
+ *  4 = phụ trách đơn vị con
+ */
+export function unitHeadRank(chucVu: string | null | undefined): 1 | 2 | 3 | 4 | null {
+  const t = fold(chucVu);
+  if (!t) return null;
+  const sub = /\bbo mon\b|\bthuoc khoa\b/.test(t);
+  if (isUnitHeadTitle(chucVu)) return sub ? 3 : 1;
+  if (isActingUnitHeadTitle(chucVu)) return sub ? 4 : 2;
+  return null;
+}
+
+/** Đơn vị là bộ môn / trung tâm (đơn vị con) — nhận trưởng hạng 3–4. */
+export function isSubUnitName(name: string | null | undefined): boolean {
+  return /^(bo mon|trung tam)\b/.test(fold(name));
+}
+
 /** Số học kỳ từ hoc_ky UEL: "HK01" / "hk1" / "1" → 1. Không nhận dạng được → null. */
 function semesterNoOf(hocKy: string): number | null {
   const m = /^(?:hk)?\s*0*(\d{1,2})$/i.exec(hocKy.trim());

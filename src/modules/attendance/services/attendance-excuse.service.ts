@@ -95,9 +95,12 @@ export class AttendanceExcuseService {
     );
 
     const [me] = await this.dataSource.query(`SELECT full_name FROM users WHERE id = $1`, [userId]);
-    const reviewers = [...new Set([meeting.host_id, meeting.secretary_id].filter(
+    // Người duyệt: chủ trì + thư ký (trừ chính người gửi). Chủ trì tự gửi mà cuộc họp không có
+    // thư ký (hoặc thư ký cũng là người gửi) ⇒ chuyển cho quản trị nghiệp vụ duyệt — không tự duyệt.
+    let reviewers = [...new Set([meeting.host_id, meeting.secretary_id].filter(
       (id): id is string => !!id && id !== userId,
     ))];
+    if (reviewers.length === 0) reviewers = await this.adminReviewerIds(userId);
     await this.notify(
       reviewers,
       NotificationType.ATTENDANCE_EXCUSE_SUBMITTED,
@@ -233,6 +236,23 @@ export class AttendanceExcuseService {
         error: 'ATTENDANCE_LOCKED',
       });
     }
+  }
+
+  /** Quản trị nghiệp vụ (BUSINESS_ADMIN); không có ai thì quản trị hệ thống. */
+  private async adminReviewerIds(exceptUserId: string): Promise<string[]> {
+    for (const role of [BUSINESS_ADMIN, SYSTEM_ADMIN]) {
+      const rows: Array<{ id: string }> = await this.dataSource.query(
+        `SELECT DISTINCT u.id FROM users u
+           JOIN user_roles ur ON ur.user_id = u.id AND ur.is_active
+                              AND (ur.expired_at IS NULL OR ur.expired_at > now())
+           JOIN roles r ON r.id = ur.role_id
+          WHERE r.role_code = $1 AND u.deleted_at IS NULL AND u.account_status = 'active'
+            AND u.id <> $2`,
+        [role, exceptUserId],
+      );
+      if (rows.length) return rows.map((r) => r.id);
+    }
+    return [];
   }
 
   private async isAdmin(userId: string) {
