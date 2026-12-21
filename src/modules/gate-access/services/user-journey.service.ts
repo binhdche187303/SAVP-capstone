@@ -525,6 +525,37 @@ export class UserJourneyService {
    * groupNames bằng MỘT query gộp cho cả ngày. Best-effort: lỗi tra cứu không làm hỏng hành trình.
    */
   private async attachCameraInfo(events: UserJourneyEventDto[]): Promise<void> {
+    await this.attachDeviceInfo(events);
+    // HGVision đi qua 1 thiết bị cầu nối (IVSS-BRIDGE) ⇒ tên thiết bị không cho biết camera nào.
+    // Tên camera thật (T1-6, G-1…) nằm trong payload sự kiện gốc ⇒ ưu tiên tên đó.
+    const srcIds = [
+      ...new Set(
+        events.map((e) => e.sourceEventId).filter((id): id is string => !!id),
+      ),
+    ];
+    if (srcIds.length === 0) return;
+    try {
+      const rows = (await this.dataSource.manager.query(
+        `SELECT id, payload_json->>'cameraName' AS camera_name
+           FROM iot_device_events
+          WHERE id = ANY($1::uuid[]) AND payload_json ? 'cameraName'`,
+        [srcIds],
+      )) as Array<{ id: string; camera_name: string | null }>;
+      const byId = new Map(rows.map((r) => [r.id, r.camera_name]));
+      for (const e of events) {
+        const name = e.sourceEventId ? byId.get(e.sourceEventId) : null;
+        if (!name) continue;
+        e.deviceName = name;
+        e.deviceCode = null;
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Không tra được tên camera HGVision cho hành trình: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  private async attachDeviceInfo(events: UserJourneyEventDto[]): Promise<void> {
     const ids = [
       ...new Set(
         events.map((e) => e.deviceId).filter((id): id is string => !!id),

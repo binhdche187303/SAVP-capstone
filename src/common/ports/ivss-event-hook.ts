@@ -25,6 +25,8 @@ export interface IvssFaceEvent {
   imageBase64?: string;
   /** HGVision: đường dẫn ảnh trên HGVision — xem qua BE proxy khi ảnh không được tải về lưu. */
   remoteImagePath?: string;
+  /** HGVision: ảnh toàn thân đối tượng (object_image_path) — trang Lịch sử di chuyển. */
+  remoteObjectImagePath?: string;
   /** Cho phép poller lịch sử giữ lại timestamp cũ khi replay dữ liệu. */
   allowHistorical?: boolean;
   /** HGVision: object_id (tra quỹ đạo), tên camera gốc, lần đầu/cuối thấy (ISO) — metadata-only. */

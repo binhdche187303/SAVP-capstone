@@ -232,6 +232,25 @@ describe('DeviceEventSnapshotService (F-F)', () => {
       });
     });
 
+    it('type=body → ảnh toàn thân (remoteObjectImagePath), kể cả khi đã có ảnh khuôn mặt lưu', async () => {
+      dsMock.manager.query.mockImplementation((sql: string) => {
+        if (sql.includes('remoteObjectImagePath'))
+          return Promise.resolve([{ event_time: new Date(), remote_object_image_path: '/data/img/body.jpg' }]);
+        if (sql.includes('FROM iot_device_events'))
+          return Promise.resolve([{ ...remoteEvent, snapshot_file_id: MEDIA_ID }]);
+        return Promise.resolve([]);
+      });
+      await service.getSnapshot(EVENT_ID, ADMIN_CALLER, 'body');
+      expect(hgClient.fetchImageBase64).toHaveBeenCalledWith('/data/img/body.jpg');
+      expect(storageMock.downloadFile).not.toHaveBeenCalled();
+    });
+
+    it('type=body, sự kiện cũ không tra được ảnh toàn thân → trả ảnh như full', async () => {
+      wire({ event: [remoteEvent] });
+      await service.getSnapshot(EVENT_ID, ADMIN_CALLER, 'body');
+      expect(hgClient.fetchImageBase64).toHaveBeenCalledWith('/data/img/full.jpg');
+    });
+
     it('type=plate → ảnh cắt biển, kể cả khi event đã có ảnh lưu MinIO', async () => {
       wire({ event: [{ ...remoteEvent, snapshot_file_id: MEDIA_ID }] });
       await service.getSnapshot(EVENT_ID, ADMIN_CALLER, 'plate');

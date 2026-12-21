@@ -18,6 +18,7 @@ describe('RoomUtilizationReportProvider — phạm vi dữ liệu', () => {
   it('MANAGER: chỉ tính lượt đặt do cán bộ thuộc đơn vị mình quản lý tạo', async () => {
     const { sql, params } = await run({ unrestricted: false, departmentIds: ['d1', 'd2'] });
     expect(sql).toMatch(/bu\.id = rb\.booked_by AND bu\.department_id = ANY\(\$3::uuid\[\]\)/);
+    expect(sql).toMatch(/m\.calendar_department_id = ANY\(\$3::uuid\[\]\)/);
     expect(params).toEqual(['2026-11-01', '2026-11-20', ['d1', 'd2']]);
   });
 
@@ -31,5 +32,14 @@ describe('RoomUtilizationReportProvider — phạm vi dữ liệu', () => {
   it('MANAGER không quản lý đơn vị nào: danh sách rỗng → không lộ dữ liệu', async () => {
     const { params } = await run({ unrestricted: false, departmentIds: null });
     expect(params[2]).toEqual([]);
+  });
+});
+
+describe('RoomUtilizationReportProvider — cuộc họp không có lượt đặt phòng', () => {
+  it('tính cả meetings.room_id (lịch VPĐT), bỏ cuộc họp đã có room_bookings để không đếm trùng', async () => {
+    const { sql } = await run({ unrestricted: true, departmentIds: null });
+    expect(sql).toMatch(/FROM meetings m/);
+    expect(sql).toMatch(/NOT EXISTS \(SELECT 1 FROM room_bookings x WHERE x\.meeting_id = m\.id\)/);
+    expect(sql).toMatch(/m\.status IN \('scheduled','in_progress','completed'\)/);
   });
 });

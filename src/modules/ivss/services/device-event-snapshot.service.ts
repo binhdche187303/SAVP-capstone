@@ -19,8 +19,19 @@ interface EventRow {
   remote_plate_image_path: string | null;
 }
 
-/** full = ảnh đã lưu / ảnh toàn cảnh; plate = ảnh cắt biển số (chỉ nguồn HGVision). */
-export type SnapshotKind = 'full' | 'plate';
+interface BodyRow {
+  event_time: Date | string;
+  remote_object_image_path: string | null;
+  hg_object_id: string | null;
+  camera_name: string | null;
+  sz_uid: string | null;
+}
+
+/**
+ * full = ảnh đã lưu / ảnh toàn cảnh; plate = ảnh cắt biển số (chỉ nguồn HGVision);
+ * body = ảnh toàn thân người (HGVision object_image_path), không có thì trả như full.
+ */
+export type SnapshotKind = 'full' | 'plate' | 'body';
 interface MediaFileRow {
   storage_key: string;
   mime_type: string;
@@ -104,6 +115,17 @@ export class DeviceEventSnapshotService {
       });
     }
 
+    if (kind === 'body') {
+      const bodyPath = await this.resolveBodyImagePath(eventId);
+      if (bodyPath) {
+        try {
+          return await this.fetchRemote(bodyPath);
+        } catch {
+          // ảnh toàn thân không còn trên HGVision → dùng ảnh khuôn mặt như cũ
+        }
+      }
+    }
+
     if (!snapshotFileId) return this.fetchRemote(remotePath!);
 
     const mediaRows: MediaFileRow[] = await this.dataSource.manager.query(
@@ -159,6 +181,67 @@ export class DeviceEventSnapshotService {
       return fileId;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Đường dẫn ảnh toàn thân HGVision của sự kiện khuôn mặt. Sự kiện mới lưu sẵn
+   * payload.remoteObjectImagePath; sự kiện cũ tra lịch sử HGVision (cùng camera, cùng object_id
+   * hoặc cùng định danh, gần thời điểm nhất) rồi lưu lại vào payload để lần sau không tra nữa.
+   */
+  private async resolveBodyImagePath(eventId: string): Promise<string | null> {
+    const rows: BodyRow[] = await this.dataSource.manager.query(
+      `SELECT event_time,
+              payload_json->>'remoteObjectImagePath' AS remote_object_image_path,
+              payload_json->>'hgObjectId' AS hg_object_id,
+              payload_json->>'cameraName' AS camera_name,
+              payload_json->>'szUid' AS sz_uid
+         FROM iot_device_events WHERE id = $1 LIMIT 1`,
+      [eventId],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    if (row.remote_object_image_path) return row.remote_object_image_path;
+    if (!row.camera_name || (!row.hg_object_id && !row.sz_uid)) return null;
+    const client = this.hgClient();
+    if (!client) return null;
+    const center = Math.floor(new Date(row.event_time).getTime() / 1000);
+    try {
+      const page = await client.searchHistory({
+        startTime: center - 120,
+        endTime: center + 120,
+        cameraIds: [row.camera_name],
+        ...(row.sz_uid ? { faceIdent: row.sz_uid } : { hasFace: true }),
+        pageSize: 50,
+      });
+      const objs = Array.isArray(page?.data) ? page.data : [];
+      const match = row.hg_object_id
+        ? objs.find((o) => o.object_id === row.hg_object_id)
+        : objs
+            .map((o) => ({ o, gap: Math.abs((o.first_timestamp ?? o.last_timestamp ?? 0) - center) }))
+            .sort((a, b) => a.gap - b.gap)
+            .find((c) => c.gap <= 10)?.o;
+      const path = match?.object_image_path;
+      if (!path) return null;
+      await this.dataSource.manager
+        .query(
+          `UPDATE iot_device_events
+              SET payload_json = COALESCE(payload_json, '{}'::jsonb) || jsonb_build_object('remoteObjectImagePath', $2::text)
+            WHERE id = $1`,
+          [eventId, path],
+        )
+        .catch(() => undefined);
+      return path;
+    } catch {
+      return null;
+    }
+  }
+
+  private hgClient(): HgvisionClient | undefined {
+    try {
+      return this.moduleRef.get<HgvisionClient>(HGVISION_CLIENT, { strict: false });
+    } catch {
+      return undefined;
     }
   }
 

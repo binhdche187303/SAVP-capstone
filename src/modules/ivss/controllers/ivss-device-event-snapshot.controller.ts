@@ -50,7 +50,7 @@ export class IvssDeviceEventSnapshotController {
     const snapshot = await this.deviceEventSnapshotService.getSnapshot(
       eventId,
       currentUser.userId,
-      type === 'plate' ? 'plate' : 'full',
+      type === 'plate' ? 'plate' : type === 'body' ? 'body' : 'full',
     );
     // Ảnh HGVision: cho trình duyệt cache để mở lại không gọi HGVision lần nữa.
     res.setHeader(

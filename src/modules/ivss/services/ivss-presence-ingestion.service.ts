@@ -290,6 +290,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         ...(evt.cameraName ? { cameraName: evt.cameraName } : {}),
         // Đường dẫn ảnh HGVision (không phải dữ liệu ảnh) — snapshot proxy khi không có snapshot_file_id.
         ...(evt.remoteImagePath ? { remoteImagePath: evt.remoteImagePath } : {}),
+        ...(evt.remoteObjectImagePath ? { remoteObjectImagePath: evt.remoteObjectImagePath } : {}),
         ...(evt.firstSeenAt ? { firstSeenAt: evt.firstSeenAt } : {}),
         ...(evt.lastSeenAt ? { lastSeenAt: evt.lastSeenAt } : {}),
       };
