@@ -19,6 +19,7 @@ export interface ZoneResponse {
   zone_code: string;
   zone_name: string;
   zone_type: string;
+  zone_category: string | null;
   building: string | null;
   floor: string | null;
   description: string | null;
@@ -41,6 +42,7 @@ export function toZoneResponse(
     zone_code: entity.zoneCode,
     zone_name: entity.zoneName,
     zone_type: entity.zoneType,
+    zone_category: entity.zoneCategory ?? null,
     building: entity.building,
     floor: entity.floor,
     description: entity.description,

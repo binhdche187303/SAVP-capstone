@@ -70,6 +70,13 @@ export class UpdateZoneDto {
   @IsIn([...ZONE_TYPES])
   zoneType?: ZoneType;
 
+  /** Mã loại khu vực (zone_types). `null` = bỏ loại tự thêm, dùng đúng zone_type. */
+  @Expose({ name: 'zone_category' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  zoneCategory?: string | null;
+
   @SkipWhenAbsent()
   @IsIn([...ZONE_STATUSES])
   status?: ZoneStatus;

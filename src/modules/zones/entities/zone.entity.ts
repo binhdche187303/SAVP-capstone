@@ -37,6 +37,10 @@ export class ZoneEntity {
   @Column({ name: 'zone_type', type: 'varchar', length: 30, default: 'room' })
   zoneType: string;
 
+  /** Mã loại tự thêm (zone_types.type_code) để hiển thị tên; NULL = dùng đúng loại zone_type. */
+  @Column({ name: 'zone_category', type: 'varchar', length: 30, nullable: true })
+  zoneCategory: string | null;
+
   @Column({ name: 'building', type: 'varchar', length: 100, nullable: true })
   building: string | null;
 

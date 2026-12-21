@@ -91,6 +91,7 @@ type ZoneUpdatableFields = Pick<
   | 'zoneCode'
   | 'zoneName'
   | 'zoneType'
+  | 'zoneCategory'
   | 'status'
   | 'visitorPolicy'
   | 'building'
@@ -144,11 +145,13 @@ export class ZonesService {
       throw zoneCodeConflict();
     }
 
+    const typing = await this.resolveZoneTyping(dto.zoneType, dto.zoneCategory);
     const entity = this.repo.create({
       zoneCode,
       zoneName: dto.zoneName,
-      zoneType: dto.zoneType,
-      visitorPolicy: dto.visitorPolicy ?? (dto.zoneType === 'gate' ? 'open' : 'grantable'),
+      zoneType: typing.zoneType,
+      zoneCategory: typing.zoneCategory,
+      visitorPolicy: dto.visitorPolicy ?? (typing.zoneType === 'gate' ? 'open' : 'grantable'),
       building: dto.building ?? null,
       floor: dto.floor ?? null,
       description: dto.description ?? null,
@@ -182,6 +185,28 @@ export class ZonesService {
     } finally {
       await queryRunner.release();
     }
+  }
+
+  /**
+   * Loại khu vực từ danh mục zone_types: loại tự thêm ⇒ zone_type = loại hệ thống nó "hoạt động như",
+   * zone_category = mã loại đó; loại hệ thống / không gửi ⇒ zone_category = NULL.
+   */
+  private async resolveZoneTyping(
+    zoneType: string,
+    zoneCategory: string | null | undefined,
+  ): Promise<{ zoneType: string; zoneCategory: string | null }> {
+    const code = zoneCategory?.trim();
+    if (!code) return { zoneType, zoneCategory: null };
+    const rows: Array<{ behavior: string; is_system: boolean }> = await this.dataSource.query(
+      `SELECT behavior, is_system FROM zone_types WHERE type_code = $1 LIMIT 1`,
+      [code],
+    );
+    if (!rows[0]) {
+      throw new BadRequestException({ code: 'ZONE_TYPE_NOT_FOUND', message: 'Loại khu vực không tồn tại' });
+    }
+    return rows[0].is_system
+      ? { zoneType: code, zoneCategory: null }
+      : { zoneType: rows[0].behavior, zoneCategory: code };
   }
 
   // ── UC-91 (ZNU-001): cập nhật khu vực ──
@@ -233,6 +258,14 @@ export class ZonesService {
     }
     if (dto.zoneName !== undefined) updates.zoneName = dto.zoneName;
     if (dto.zoneType !== undefined) updates.zoneType = dto.zoneType;
+    if (dto.zoneCategory !== undefined) {
+      const typing = await this.resolveZoneTyping(updates.zoneType ?? entity.zoneType, dto.zoneCategory);
+      updates.zoneType = typing.zoneType;
+      updates.zoneCategory = typing.zoneCategory;
+    } else if (dto.zoneType !== undefined && dto.zoneType !== entity.zoneType) {
+      // Đổi sang loại hệ thống khác mà không gửi loại tự thêm ⇒ bỏ loại tự thêm cũ.
+      updates.zoneCategory = null;
+    }
     if (dto.status !== undefined) updates.status = dto.status;
     if (dto.visitorPolicy !== undefined) updates.visitorPolicy = dto.visitorPolicy;
     if (dto.building !== undefined) updates.building = dto.building;

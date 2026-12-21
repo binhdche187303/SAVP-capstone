@@ -47,6 +47,13 @@ export class CreateZoneDto {
   @IsIn([...ZONE_TYPES])
   zoneType: ZoneType;
 
+  /** Mã loại khu vực trong danh mục zone_types (loại tự thêm). Có thì zone_type lấy theo loại này. */
+  @Expose({ name: 'zone_category' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  zoneCategory?: string | null;
+
   // OQ-6: nullable cho MỌI zone_type — không conditional validation.
   @IsOptional()
   @IsString()

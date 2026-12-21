@@ -4,6 +4,9 @@ import { AuthModule } from '../auth/auth.module.js';
 import { IotModule } from '../iot/iot.module.js';
 import { AcademicModule } from '../academic/academic.module.js';
 import { ZoneEntity } from './entities/zone.entity.js';
+import { ZoneTypeEntity } from './entities/zone-type.entity.js';
+import { ZoneTypesController } from './controllers/zone-types.controller.js';
+import { ZoneTypesService } from './services/zone-types.service.js';
 import { GateAccessLogEntity } from './entities/gate-access-log.entity.js';
 import { ZonePresenceEventEntity } from './entities/zone-presence-event.entity.js';
 import { ZonesController } from './controllers/zones.controller.js';
@@ -44,6 +47,7 @@ import { ZonesAuditRepository } from './repositories/zones-audit.repository.js';
   imports: [
     TypeOrmModule.forFeature([
       ZoneEntity,
+      ZoneTypeEntity,
       GateAccessLogEntity,
       ZonePresenceEventEntity,
     ]),
@@ -51,9 +55,10 @@ import { ZonesAuditRepository } from './repositories/zones-audit.repository.js';
     IotModule,
     AcademicModule,
   ],
-  controllers: [ZonesController, GateAccessLogController],
+  controllers: [ZonesController, ZoneTypesController, GateAccessLogController],
   providers: [
     ZonesService,
+    ZoneTypesService,
     ZonesAuditRepository,
     GateAccessLogService,
     GateLogPairingService,
