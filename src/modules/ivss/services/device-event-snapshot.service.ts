@@ -10,6 +10,7 @@ import { HGVISION_CLIENT } from '../../hgvision/hgvision.constants.js';
 import type { HgvisionClient } from '../../hgvision/hgvision.client.js';
 import { StorageService } from '../../storage/storage.service.js';
 import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
+import { saveEventSnapshot } from '../../../common/utils/save-event-snapshot.util.js';
 
 interface EventRow {
   snapshot_file_id: string | null;
@@ -123,6 +124,42 @@ export class DeviceEventSnapshotService {
       mimeType: media.mime_type,
       fileName: media.file_name,
     };
+  }
+
+  /**
+   * Sự kiện chỉ có đường dẫn ảnh HGVision (người lạ) → tải ảnh về lưu thật (media_files) và gắn
+   * vào sự kiện, để làm bằng chứng lâu dài (vd. khi đưa vào danh sách theo dõi). Đã có ảnh lưu →
+   * trả luôn id đó. Không có ảnh / HGVision đã xóa → null (không throw).
+   */
+  async materialize(eventId: string): Promise<string | null> {
+    const rows: EventRow[] = await this.dataSource.manager.query(
+      `SELECT snapshot_file_id, payload_json->>'userId' AS owner_user_id,
+              payload_json->>'remoteImagePath' AS remote_image_path,
+              payload_json->>'remotePlateImagePath' AS remote_plate_image_path
+         FROM iot_device_events WHERE id = $1 LIMIT 1`,
+      [eventId],
+    );
+    const event = rows[0];
+    if (!event) return null;
+    if (event.snapshot_file_id) return event.snapshot_file_id;
+    if (!event.remote_image_path) return null;
+    try {
+      const snap = await this.fetchRemote(event.remote_image_path);
+      const fileId = await saveEventSnapshot(this.dataSource, this.storageService, {
+        imageBase64: snap.buffer.toString('base64'),
+        folder: 'stranger-snapshots',
+        relatedEntityType: 'ivss_device_event',
+      });
+      if (fileId) {
+        await this.dataSource.manager.query(
+          `UPDATE iot_device_events SET snapshot_file_id = $2 WHERE id = $1 AND snapshot_file_id IS NULL`,
+          [eventId, fileId],
+        );
+      }
+      return fileId;
+    } catch {
+      return null;
+    }
   }
 
   /** Proxy ảnh từ HGVision (token chỉ nằm ở BE). HGVision lỗi/xóa ảnh → 404. */

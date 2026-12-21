@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, IsNull, Not, type FindOptionsWhere } from 'typeorm';
 import { PersonControlListEntity } from '../entities/person-control-list.entity.js';
@@ -13,6 +14,7 @@ import type { UpdatePersonControlListDto } from '../dto/update-person-control-li
 import type { QueryPersonControlListDto } from '../dto/query-person-control-list.dto.js';
 import type { PaginationMeta } from '../types/pagination-meta.type.js';
 import { PersonControlSyncHook } from './person-control-sync.hook.js';
+import { DeviceEventSnapshotService } from '../../ivss/services/device-event-snapshot.service.js';
 
 const userConflict = (): ConflictException =>
   new ConflictException({
@@ -38,7 +40,27 @@ export class PersonControlListService {
     @InjectRepository(PersonControlListEntity)
     private readonly repo: Repository<PersonControlListEntity>,
     @Optional() private readonly syncHook?: PersonControlSyncHook,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /**
+   * Người lạ chỉ có đường dẫn ảnh HGVision (không lưu ảnh) → tải ảnh của lượt đầu tiên có ảnh
+   * về lưu làm ảnh hồ sơ theo dõi (HGVision có thể xóa ảnh cũ). Lỗi → không ảnh, vẫn tạo bản ghi.
+   */
+  private async photoFromEvents(eventIds: string[]): Promise<string | null> {
+    let snapshots: DeviceEventSnapshotService | undefined;
+    try {
+      snapshots = this.moduleRef?.get(DeviceEventSnapshotService, { strict: false });
+    } catch {
+      snapshots = undefined;
+    }
+    if (!snapshots) return null;
+    for (const id of eventIds.slice(0, 10)) {
+      const fileId = await snapshots.materialize(id);
+      if (fileId) return fileId;
+    }
+    return null;
+  }
 
   async create(
     dto: CreatePersonControlListDto,
@@ -51,7 +73,11 @@ export class PersonControlListService {
       userId: dto.userId ?? null,
       faceProfileId: dto.faceProfileId ?? null,
       displayName: dto.displayName,
-      photoMediaFileId: dto.photoMediaFileId ?? null,
+      photoMediaFileId:
+        dto.photoMediaFileId ??
+        (dto.sourceEventIds?.length
+          ? await this.photoFromEvents(dto.sourceEventIds)
+          : null),
       listType,
       reason: dto.reason ?? null,
       priority: dto.priority ?? 'medium',

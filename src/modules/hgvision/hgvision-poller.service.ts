@@ -209,12 +209,11 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
       // được ảnh qua BE proxy, như sự kiện xe.
       faceEvt.remoteImagePath =
         obj.face_image_path || obj.object_image_path || undefined;
-      const captureStranger = this.config.get<boolean>(
-        'STRANGER_CAPTURE_ENABLED',
-        false,
-      );
+      // Chỉ tải ảnh về lưu cho người camera nhận ra. Người lạ (kể cả khi bật
+      // STRANGER_CAPTURE_ENABLED) chỉ giữ đường dẫn ảnh HGVision ở trên — không tốn ổ đĩa;
+      // khi đưa vào danh sách theo dõi mới tải ảnh về làm bằng chứng.
       if (
-        (faceEvt.personUid || captureStranger) &&
+        faceEvt.personUid &&
         (obj.face_image_path || obj.object_image_path)
       ) {
         faceEvt.imageBase64 = await this.loadFaceImage(obj);

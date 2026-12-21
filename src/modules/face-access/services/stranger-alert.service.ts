@@ -269,8 +269,9 @@ export class StrangerAlertService implements StrangerAlertHook {
                   (array_agg(e.payload_json->'extracted_fields'->>'similarity'
                              ORDER BY e.event_time DESC))[1]           AS similarity,
                   (array_agg(e.id ORDER BY e.event_time DESC))[1]      AS latest_event_id,
+                  -- Có ảnh: đã lưu (snapshot_file_id) hoặc chỉ giữ đường dẫn HGVision (remoteImagePath).
                   (array_agg(e.id ORDER BY e.event_time DESC)
-                     FILTER (WHERE e.snapshot_file_id IS NOT NULL))[1] AS snapshot_event_id,
+                     FILTER (WHERE (e.snapshot_file_id IS NOT NULL OR e.payload_json ? 'remoteImagePath')))[1] AS snapshot_event_id,
                   (array_agg(e.snapshot_file_id ORDER BY e.event_time DESC)
                      FILTER (WHERE e.snapshot_file_id IS NOT NULL))[1] AS snapshot_file_id,
                   (array_agg(e.payload_json->>'dismissedAt' ORDER BY e.event_time DESC)
@@ -304,10 +305,19 @@ export class StrangerAlertService implements StrangerAlertHook {
       [...params, limit, offset],
     );
     const totalRows: { total: number }[] = await this.dataSource.manager.query(
+      // Cùng khóa gom nhóm với truy vấn danh sách (lượt không có stranger_id/ảnh lưu = 1 người/lượt).
       `SELECT COUNT(*)::int AS total FROM (
          SELECT 1 FROM iot_device_events e WHERE ${where}
           GROUP BY e.device_id,
-                  e.payload_json->'extracted_fields'->>'stranger_id',
+                  e.payload_json->>'channelId',
+                  COALESCE(
+                    e.payload_json->'extracted_fields'->>'stranger_id',
+                    CASE
+                      WHEN e.snapshot_file_id IS NOT NULL
+                        THEN 'snapshot:' || e.snapshot_file_id::text
+                      ELSE 'event:' || e.id::text
+                    END
+                  ),
                   e.snapshot_file_id
        ) t`,
       params,
@@ -367,7 +377,7 @@ export class StrangerAlertService implements StrangerAlertHook {
     }[] = await this.dataSource.manager.query(
       `SELECT e.id, e.event_time AS created_at,
               e.payload_json->'extracted_fields'->>'similarity' AS similarity,
-              (e.snapshot_file_id IS NOT NULL)                  AS has_snapshot
+              (e.snapshot_file_id IS NOT NULL OR e.payload_json ? 'remoteImagePath') AS has_snapshot
          FROM iot_device_events e
         WHERE (e.event_type = 'face_stranger' OR (e.event_type = 'ivss_face_event' AND e.payload_json->>'matchState' = 'unmatched_both'))
           AND NOT (e.payload_json ? 'reviewedAt')
