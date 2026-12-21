@@ -124,6 +124,22 @@ describe('VehicleControlAlertService (VCC-001 / UC9)', () => {
     expect(dto.priority).toBe('low');
   });
 
+  it('xe lạ → chỉ Bảo vệ + Quản trị hệ thống; xe danh sách chặn → thêm Quản trị nghiệp vụ', async () => {
+    const roleArgs: string[][] = [];
+    dsMock.manager.query.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM vehicle_registrations')) return Promise.resolve([]);
+      if (sql.includes('FROM users')) roleArgs.push(params![0] as string[]);
+      return Promise.resolve(adminRows);
+    });
+    await service.evaluate('51H35379', ctx);
+    controlListMock.checkControlList.mockResolvedValue(blocklistMatch);
+    await service.evaluate('29A99999', ctx);
+    expect(roleArgs).toEqual([
+      ['GUARD', 'SYSTEM_ADMIN'],
+      ['GUARD', 'BUSINESS_ADMIN', 'SYSTEM_ADMIN'],
+    ]);
+  });
+
   describe('throttle theo plate', () => {
     it('2 lần liên tiếp cùng plate trong window → chỉ 1 createNotification', async () => {
       controlListMock.checkControlList.mockResolvedValue(blocklistMatch);

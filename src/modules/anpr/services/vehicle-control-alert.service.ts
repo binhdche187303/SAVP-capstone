@@ -70,6 +70,11 @@ const THROTTLE_MAP_MAX = 5000;
  * (mirror `VehicleResolveService`/`StrangerAlertService`). Throttle in-memory theo plate
  * (⚠ single-instance, reset khi restart — mirror `StrangerAlertService`).
  */
+/** Xe lạ: chỉ Bảo vệ và Quản trị hệ thống nhận. */
+const UNKNOWN_VEHICLE_ROLES = ['GUARD', 'SYSTEM_ADMIN'] as const;
+/** Xe trong danh sách chặn/theo dõi, xe chờ duyệt: giữ như cũ. */
+const CONTROL_ALERT_ROLES = ['GUARD', 'BUSINESS_ADMIN', 'SYSTEM_ADMIN'] as const;
+
 @Injectable()
 export class VehicleControlAlertService {
   private readonly logger = new Logger(VehicleControlAlertService.name);
@@ -78,7 +83,8 @@ export class VehicleControlAlertService {
   private zoneMapCache?: { at: number; value: Record<string, string> };
   /** kênh → tên camera HGVision (đảo của hgvision.camera_channel_map). */
   private cameraMapCache?: { at: number; value: Record<string, string> };
-  private recipientsCache?: { at: number; value: string[] };
+  /** Người nhận theo nhóm vai trò (khóa = danh sách vai trò) — cache CONFIG_CACHE_MS. */
+  private readonly recipientsCache = new Map<string, { at: number; value: string[] }>();
 
   constructor(
     private readonly vehicleControlListService: VehicleControlListService,
@@ -234,7 +240,12 @@ export class VehicleControlAlertService {
       }
 
       // --- Step 6: createNotification ---
-      const recipients = await this.resolveRecipients();
+      // Xe lạ (chưa đăng ký): chỉ Bảo vệ + Quản trị hệ thống — giống thông báo camera mất kết nối.
+      const recipients = await this.resolveRecipients(
+        notificationType === NotificationType.UNKNOWN_VEHICLE_ALERT
+          ? UNKNOWN_VEHICLE_ROLES
+          : CONTROL_ALERT_ROLES,
+      );
       if (recipients.length === 0) {
         this.logger.warn(
           `Alert match (plate=${plateNumber}) - no recipients, skip notification.`,
@@ -385,23 +396,21 @@ export class VehicleControlAlertService {
    * Recipient = đúng bộ role đã gán quyền `vehicle_control.read` (UC8 migration 20260722000001).
    * STT 20: cache CONFIG_CACHE_MS khi có recipient; rỗng/lỗi KHÔNG cache.
    */
-  private async resolveRecipients(): Promise<string[]> {
-    if (
-      this.recipientsCache &&
-      Date.now() - this.recipientsCache.at < CONFIG_CACHE_MS
-    ) {
-      return this.recipientsCache.value;
-    }
+  private async resolveRecipients(roles: readonly string[]): Promise<string[]> {
+    const key = roles.join(',');
+    const cached = this.recipientsCache.get(key);
+    if (cached && Date.now() - cached.at < CONFIG_CACHE_MS) return cached.value;
     const rows: Array<{ id: string }> = await this.dataSource.manager.query(
       `SELECT DISTINCT u.id
          FROM users u
          JOIN user_roles ur ON ur.user_id = u.id AND ur.is_active = true
          JOIN roles r ON r.id = ur.role_id
-        WHERE r.role_code IN ('GUARD','BUSINESS_ADMIN','SYSTEM_ADMIN')
+        WHERE r.role_code = ANY($1::text[])
           AND u.deleted_at IS NULL`,
+      [[...roles]],
     );
     const ids = rows.map((r) => r.id);
-    if (ids.length > 0) this.recipientsCache = { at: Date.now(), value: ids };
+    if (ids.length > 0) this.recipientsCache.set(key, { at: Date.now(), value: ids });
     return ids;
   }
 }
