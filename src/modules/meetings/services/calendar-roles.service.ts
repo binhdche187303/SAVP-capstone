@@ -34,7 +34,8 @@ export class CalendarRolesService {
     const users = await this.dataSource.query(
       `SELECT u.id, u.full_name AS "fullName", u.email, u.position_title AS "positionTitle",
               u.department_id AS "departmentId", d.department_name AS "departmentName",
-              u.is_unit_clerk AS "isUnitClerk", u.leadership_title AS "leadershipTitle"
+              u.is_unit_clerk AS "isUnitClerk", u.leadership_title AS "leadershipTitle",
+              u.leadership_title_source AS "leadershipTitleSource"
          FROM users u LEFT JOIN departments d ON d.id = u.department_id
         WHERE u.deleted_at IS NULL AND u.account_status = 'active'
           AND (${STAFF_ROLE_FILTER} OR u.is_unit_clerk OR u.leadership_title IS NOT NULL)
@@ -111,10 +112,10 @@ export class CalendarRolesService {
 
   async updateConfig(dto: UpdateCalendarRolesDto, actorId: string) {
     await this.dataSource.transaction(async (m) => {
-      const [dept] = await m.query(
-        `SELECT id FROM departments WHERE id = $1 AND deleted_at IS NULL`,
-        [dto.schoolApproverDepartmentId],
-      );
+      const deptId = dto.schoolApproverDepartmentId || null;
+      const [dept] = deptId
+        ? await m.query(`SELECT id FROM departments WHERE id = $1 AND deleted_at IS NULL`, [deptId])
+        : [{ id: null }];
       if (!dept) {
         throw new BadRequestException({
           message: 'Đơn vị duyệt lịch cấp trường không tồn tại',
@@ -133,27 +134,44 @@ export class CalendarRolesService {
         });
       }
 
-      await m.query(
-        `UPDATE system_configs SET config_value = $2, version_no = version_no + 1, updated_by = $3, updated_at = NOW()
-          WHERE config_key = $1`,
-        [SCHOOL_APPROVER_DEPT_KEY, dto.schoolApproverDepartmentId, actorId],
-      );
+      if (deptId) {
+        await m.query(
+          `UPDATE system_configs SET config_value = $2, version_no = version_no + 1, updated_by = $3, updated_at = NOW()
+            WHERE config_key = $1`,
+          [SCHOOL_APPROVER_DEPT_KEY, deptId, actorId],
+        );
+      }
       await m.query(
         `UPDATE users SET is_unit_clerk = (id = ANY($1)), updated_at = NOW()
           WHERE is_unit_clerk <> (id = ANY($1))`,
         [clerkIds],
       );
-      const prevLeaders: { id: string }[] = await m.query(
-        `SELECT id FROM users WHERE leadership_title IS NOT NULL`,
+      const prevLeaders: { id: string; leadership_title: string }[] = await m.query(
+        `SELECT id, leadership_title FROM users WHERE leadership_title IS NOT NULL`,
       );
-      await m.query(
-        `UPDATE users SET leadership_title = NULL, updated_at = NOW() WHERE leadership_title IS NOT NULL`,
-      );
-      for (const l of dto.leaders) {
+      // Chỉ người đổi chức danh (thêm / đổi / gỡ) mới thành 'manual' — đồng bộ UEL không ghi đè;
+      // người giữ nguyên giữ nguồn cũ (vd 'uel_api' tiếp tục theo chuc_vu).
+      const nextTitle = new Map(dto.leaders.map((l) => [l.userId, l.leadershipTitle]));
+      const prevTitle = new Map(prevLeaders.map((p) => [p.id, p.leadership_title]));
+      const principalIds: string[] = [];
+      for (const id of new Set([...prevTitle.keys(), ...nextTitle.keys()])) {
+        const next = nextTitle.get(id) ?? null;
+        if ((prevTitle.get(id) ?? null) === next) continue;
         await m.query(
-          `UPDATE users SET leadership_title = $2, updated_at = NOW() WHERE id = $1`,
-          [l.userId, l.leadershipTitle],
+          `UPDATE users SET leadership_title = $2, leadership_title_source = 'manual', updated_at = NOW()
+            WHERE id = $1`,
+          [id, next],
         );
+        if (next === 'HIEU_TRUONG' || prevTitle.get(id) === 'HIEU_TRUONG') principalIds.push(id);
+      }
+      // Trigger fn_attendance_penalty xét leadership_title ⇒ tính lại điểm khi đổi Hiệu trưởng.
+      if (principalIds.length) {
+        await m.query(
+          `UPDATE attendance_records SET penalty_points = NULL WHERE user_id = ANY($1)`,
+          [principalIds],
+        );
+      }
+      for (const l of dto.leaders) {
         // BGH dùng role MANAGER (giao diện quản lý, vẫn dự họp); FE hiện nhãn "Ban Giám hiệu".
         await m.query(
           `INSERT INTO user_roles (user_id, role_id, assigned_at, is_active)

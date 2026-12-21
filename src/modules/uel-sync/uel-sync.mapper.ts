@@ -84,6 +84,23 @@ export function isActingUnitHeadTitle(chucVu: string | null | undefined): boolea
   );
 }
 
+/**
+ * Chức danh Ban Giám hiệu / Đảng ủy (users.leadership_title) theo `chuc_vu` ds_nhansu.
+ * Dữ liệu thật 12/2026: "Hiệu trưởng", "Phó Hiệu trưởng", "Bí thư Đảng ủy". Bí thư / Phó Bí thư
+ * Đoàn Thanh niên không thuộc BGH ⇒ null.
+ */
+export function leadershipTitleOf(
+  chucVu: string | null | undefined,
+): 'HIEU_TRUONG' | 'PHO_HIEU_TRUONG' | 'BI_THU' | 'PHO_BI_THU' | null {
+  const t = fold(chucVu);
+  if (!t) return null;
+  if (/^(quyen |q\. ?)?hieu truong\b/.test(t)) return 'HIEU_TRUONG';
+  if (/^pho hieu truong\b/.test(t)) return 'PHO_HIEU_TRUONG';
+  if (/^bi thu dang uy\b/.test(t)) return 'BI_THU';
+  if (/^pho bi thu dang uy\b/.test(t)) return 'PHO_BI_THU';
+  return null;
+}
+
 /** Số học kỳ từ hoc_ky UEL: "HK01" / "hk1" / "1" → 1. Không nhận dạng được → null. */
 function semesterNoOf(hocKy: string): number | null {
   const m = /^(?:hk)?\s*0*(\d{1,2})$/i.exec(hocKy.trim());

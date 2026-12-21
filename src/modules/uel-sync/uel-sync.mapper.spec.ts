@@ -16,6 +16,7 @@ import {
   isUnitHeadTitle,
   isActingUnitHeadTitle,
   isGuardStaffType,
+  leadershipTitleOf,
   toIsoDate,
   toUelDate,
 } from './uel-sync.mapper';
@@ -239,5 +240,17 @@ describe('uel-sync.mapper', () => {
     expect(isCohortInScope('TDSVUEB2024', 22)).toBe(true);
     expect(isCohortInScope('BSKTSDH2019', 22)).toBe(false);
     expect(isCohortInScope('BCU IB04', 22)).toBe(true);
+  });
+
+  it('leadershipTitleOf: BGH / Đảng ủy theo chuc_vu, bỏ qua Đoàn Thanh niên', () => {
+    expect(leadershipTitleOf('Hiệu trưởng')).toBe('HIEU_TRUONG');
+    expect(leadershipTitleOf('Quyền Hiệu trưởng')).toBe('HIEU_TRUONG');
+    expect(leadershipTitleOf('Phó Hiệu trưởng')).toBe('PHO_HIEU_TRUONG');
+    expect(leadershipTitleOf('Bí thư Đảng ủy')).toBe('BI_THU');
+    expect(leadershipTitleOf('Phó Bí thư Đảng ủy')).toBe('PHO_BI_THU');
+    expect(leadershipTitleOf('Bí thư Đoàn Thanh niên')).toBeNull();
+    expect(leadershipTitleOf('Phó Bí thư Đoàn Thanh niên')).toBeNull();
+    expect(leadershipTitleOf('Trưởng phòng')).toBeNull();
+    expect(leadershipTitleOf(null)).toBeNull();
   });
 });

@@ -37,6 +37,7 @@ import {
   isActingUnitHeadTitle,
   isGuardStaffType,
   isUnitHeadTitle,
+  leadershipTitleOf,
   isCohortInScope,
   toIsoDate,
   toUelDate,
@@ -713,6 +714,32 @@ export class UelSyncService implements OnModuleInit {
     );
   }
 
+  /**
+   * Chức danh BGH theo chuc_vu UEL. Chức danh gán tay ở màn Vai trò lịch họp
+   * (leadership_title_source = 'manual') được giữ, đồng bộ không ghi đè.
+   * Mới thành Hiệu trưởng ⇒ tính lại điểm chuyên cần (trigger trả 0 điểm).
+   */
+  private async syncLeadershipTitle(userId: string, title: string | null): Promise<void> {
+    const changed = await this.db.query<IdRow[]>(
+      `UPDATE users
+          SET leadership_title = $2::varchar,
+              leadership_title_source = CASE WHEN $2::varchar IS NULL THEN NULL ELSE 'uel_api' END,
+              updated_at = now()
+        WHERE id = $1
+          AND leadership_title_source IS DISTINCT FROM 'manual'
+          AND leadership_title IS DISTINCT FROM $2::varchar
+        RETURNING id`,
+      [userId, title],
+    );
+    if (changed.length && title === 'HIEU_TRUONG') {
+      await this.db.query(
+        `UPDATE attendance_records SET penalty_points = NULL
+          WHERE user_id = $1 AND penalty_points IS DISTINCT FROM 0`,
+        [userId],
+      );
+    }
+  }
+
   // ───────────────────────── 2. Cán bộ ─────────────────────────
 
   private async syncStaff({ runStart, r }: StepCtx): Promise<void> {
@@ -741,6 +768,7 @@ export class UelSyncService implements OnModuleInit {
           resigned,
         });
         if (aliasOf) await this.saveAlias('staff', code, userId, aliasOf);
+        await this.syncLeadershipTitle(userId, resigned ? null : leadershipTitleOf(row.chuc_vu));
         if (!resigned && deptCode && isUnitHeadTitle(row.chuc_vu)) {
           headsByDept.set(deptCode, (headsByDept.get(deptCode) ?? new Set()).add(userId));
         } else if (!resigned && deptCode && isActingUnitHeadTitle(row.chuc_vu)) {

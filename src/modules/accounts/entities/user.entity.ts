@@ -84,6 +84,10 @@ export class UserEntity {
   @Column({ name: 'leadership_title', type: 'varchar', length: 30, nullable: true })
   leadershipTitle: string | null;
 
+  /** 'uel_api' (theo chuc_vu UEL) | 'manual' (gán tay — đồng bộ không ghi đè). */
+  @Column({ name: 'leadership_title_source', type: 'varchar', length: 10, nullable: true })
+  leadershipTitleSource: string | null;
+
   @Column({
     name: 'employment_status',
     type: 'varchar',
