@@ -21,6 +21,14 @@ export class ManageUsersQueryDto {
   @IsUUID('4', { each: true, message: 'departmentId phải là định dạng UUID' })
   departmentId?: FilterSelection<string>;
 
+  /**
+   * Mặc định departmentId gồm cả đơn vị con. 'true' ⇒ chỉ người thuộc ĐÚNG đơn vị đó
+   * (khớp số đếm cán bộ/SV trực tiếp ở màn Phòng ban).
+   */
+  @IsOptional()
+  @IsIn(['true', 'false'], { message: 'directOnly chỉ được là true hoặc false' })
+  directOnly?: 'true' | 'false';
+
   @IsOptional()
   @IsUUID('4', { each: true, message: 'roleId phải là định dạng UUID' })
   roleId?: FilterSelection<string>;

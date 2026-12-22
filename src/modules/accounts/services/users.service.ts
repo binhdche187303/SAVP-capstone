@@ -2518,7 +2518,9 @@ export class UsersService {
     }
     if (query.departmentId) {
       qb.andWhere('u.departmentId IN (:...departmentId)', {
-        departmentId: await expandDepartmentIds(this.dataSource, filterValues(query.departmentId)),
+        departmentId: query.directOnly === 'true'
+          ? filterValues(query.departmentId)
+          : await expandDepartmentIds(this.dataSource, filterValues(query.departmentId)),
       });
     }
     if (query.accountStatus) {
