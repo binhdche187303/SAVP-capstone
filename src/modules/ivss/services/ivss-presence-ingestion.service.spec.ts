@@ -198,6 +198,11 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
       expect(sqls.some((q: string) => q.includes('DELETE FROM gate_access_logs') && q.includes("'face'"))).toBe(true);
       const del = dsMock.manager.query.mock.calls.find((c: any[]) => (c[0] as string).startsWith('DELETE FROM iot_device_events'));
       expect(del[1]).toEqual([['old1']]);
+      // Cảnh báo an ninh trỏ vào sự kiện cũ được chuyển sang sự kiện thay thế (tránh "Không có ảnh").
+      const upd = dsMock.manager.query.mock.calls.find((c: any[]) => (c[0] as string).includes('UPDATE security_alerts'));
+      expect(upd[1]).toEqual([['old1'], 'new1']);
+      const order = sqls.findIndex((q: string) => q.includes('UPDATE security_alerts')) < sqls.findIndex((q: string) => q.startsWith('DELETE FROM iot_device_events'));
+      expect(order).toBe(true);
     });
 
     it('không có sự kiện khác định danh → không xoá gì', async () => {

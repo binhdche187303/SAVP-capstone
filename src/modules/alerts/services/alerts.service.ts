@@ -332,6 +332,17 @@ export class AlertsService {
              ($2::jsonb ->> 'occurredAt')::timestamptz - latest_match.occurred_at
            ))) < $4::numeric
          ) AS is_debounced
+       ),
+       -- Cùng 1 sự kiện gốc đã nằm trong alert (vd replay/xử lý lại HGVision gửi lại đúng
+       -- lượt đó) ⇒ KHÔNG cộng thêm lượt/không ghi trùng; chỉ cập nhật last_seen_at.
+       dup_event AS (
+         SELECT ($2::jsonb ->> 'sourceEventId') IS NOT NULL AND EXISTS (
+           SELECT 1 FROM security_alerts sa
+            WHERE sa.id = $1
+              AND (sa.source_event_id::text = $2::jsonb ->> 'sourceEventId'
+                   OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(sa.payload_json -> 'occurrences', '[]'::jsonb)) oe
+                               WHERE oe ->> 'sourceEventId' = $2::jsonb ->> 'sourceEventId'))
+         ) AS is_dup
        )
        UPDATE security_alerts
           SET last_seen_at = GREATEST(COALESCE(last_seen_at, triggered_at), $7::timestamptz),
@@ -344,12 +355,13 @@ export class AlertsService {
               -- cột, mirror hành vi acknowledge()/resolve() (đi qua repo.update() nên tự có).
               updated_at = NOW(),
               occurrence_count = CASE
+                WHEN (SELECT is_dup FROM dup_event) THEN occurrence_count
                 WHEN $5 = 'crowd' AND (SELECT is_debounced FROM debounce_check)
                 THEN occurrence_count
                 ELSE occurrence_count + 1
               END,
               payload_json = CASE
-                WHEN (SELECT is_debounced FROM debounce_check)
+                WHEN (SELECT is_dup FROM dup_event) OR (SELECT is_debounced FROM debounce_check)
                 THEN payload_json
                 ELSE jsonb_set(
                        COALESCE(payload_json, '{}'::jsonb),

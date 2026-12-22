@@ -157,6 +157,16 @@ describe('AlertsService (ASC-001 / UC-123)', () => {
       expect(r.alert.occurrenceCount).toBe(2);
     });
 
+    it('bump bỏ qua sự kiện gốc đã có trong alert (replay gửi lại đúng lượt) — không cộng lượt, không ghi trùng', async () => {
+      const openAlert = { id: 'open-2', alertType: 'unknown_vehicle', zoneId: 'zone-1', severity: 'medium', status: 'new' };
+      repo.findOne.mockResolvedValueOnce(openAlert).mockResolvedValueOnce(openAlert);
+      await service.recordAlert({ alertType: 'unknown_vehicle', zoneId: 'zone-1', sourceEventId: 'ev-1' } as any);
+      const sql = repo.query.mock.calls[0][0] as string;
+      expect(sql).toContain('dup_event AS');
+      expect(sql).toContain('WHEN (SELECT is_dup FROM dup_event) THEN occurrence_count');
+      expect(sql).toContain('WHEN (SELECT is_dup FROM dup_event) OR (SELECT is_debounced FROM debounce_check)');
+    });
+
     it('đợt 1: alert đang mở → SELECT trước rồi bump, KHÔNG thử INSERT (không lỗi 23505 vô ích)', async () => {
       repo.findOne
         .mockResolvedValueOnce({ id: 'open-1', status: 'new' })
