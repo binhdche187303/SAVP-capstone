@@ -15,6 +15,7 @@ import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
 import { StorageService } from '../../storage/storage.service.js';
 import { PersonControlListService } from '../services/person-control-list.service.js';
+import { contentDisposition } from '../../../common/utils/filename.util.js';
 
 /**
  * PersonControlPhotoController — trả ảnh chân dung của 1 bản ghi danh sách kiểm soát.
@@ -61,7 +62,7 @@ export class PersonControlPhotoController {
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader(
       'Content-Disposition',
-      `inline; filename="${media.file_name}"`,
+      contentDisposition('inline', media.file_name),
     );
     res.send(buffer);
   }

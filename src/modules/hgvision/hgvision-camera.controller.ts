@@ -28,6 +28,7 @@ import { ImportHgCamerasDto } from './dto/import-hg-cameras.dto.js';
 import { HgvisionCameraImportService } from './hgvision-camera-import.service.js';
 import { HgvisionCountingPollerService } from './hgvision-counting-poller.service.js';
 import { HgvisionEventMediaService } from './hgvision-event-media.service.js';
+import { contentDisposition } from '../../common/utils/filename.util.js';
 
 export const HGVISION_CAMERA_READ = 'hgvision.camera.read';
 export const HGVISION_SYSTEM_READ = 'hgvision.system.read';
@@ -164,7 +165,7 @@ export class HgvisionCameraController {
     const f = await this.snapshots.file(id);
     res.status(200).set({
       'Content-Type': 'image/png',
-      'Content-Disposition': `attachment; filename="${f.fileName}"`,
+      'Content-Disposition': contentDisposition('attachment', f.fileName),
       'Cache-Control': 'private, max-age=300',
       ...(f.sizeBytes ? { 'Content-Length': String(f.sizeBytes) } : {}),
     });
@@ -355,7 +356,7 @@ export class HgvisionCameraController {
     );
     res.status(200).set({
       'Content-Type': 'video/mp4',
-      'Content-Disposition': `attachment; filename="${f.fileName}"`,
+      'Content-Disposition': contentDisposition('attachment', f.fileName),
       'Cache-Control': 'private, no-store',
       ...(f.contentLength ? { 'Content-Length': f.contentLength } : {}),
     });

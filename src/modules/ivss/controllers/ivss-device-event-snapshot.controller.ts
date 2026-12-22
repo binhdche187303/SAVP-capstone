@@ -14,6 +14,7 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator.js';
 import { DeviceEventSnapshotService } from '../services/device-event-snapshot.service.js';
+import { contentDisposition } from '../../../common/utils/filename.util.js';
 
 /**
  * IvssDeviceEventSnapshotController (F-F fix) — TÁCH RIÊNG khỏi
@@ -58,10 +59,7 @@ export class IvssDeviceEventSnapshotController {
       snapshot.remote ? 'private, max-age=3600' : 'private, max-age=300',
     );
     res.setHeader('Content-Type', snapshot.mimeType);
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${snapshot.fileName}"`,
-    );
+    res.setHeader('Content-Disposition', contentDisposition('inline', snapshot.fileName));
     res.send(snapshot.buffer);
   }
 }

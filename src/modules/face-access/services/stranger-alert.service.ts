@@ -235,9 +235,12 @@ export class StrangerAlertService implements StrangerAlertHook {
           JOIN iot_devices cam ON cam.id = ANY($${params.length}::uuid[])
           WHERE sc.config_key = 'hgvision.camera_channel_map'
             AND sc.is_active = true
-            AND (
-              x.camera_name = cam.device_name
-              OR x.camera_name = cam.device_code
+            -- Cùng cách khớp với cột camera của danh sách (rcd bên dưới): tên camera HGVision
+            -- thường nằm ở metadata_json.camera_name (vd "TMG-2"), khác mã/tên thiết bị.
+            AND lower(trim(x.camera_name)) IN (
+              lower(trim(cam.metadata_json->>'camera_name')),
+              lower(trim(cam.device_code)),
+              lower(trim(cam.device_name))
             )
         )
       )`);

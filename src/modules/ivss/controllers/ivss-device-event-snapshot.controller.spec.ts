@@ -29,7 +29,7 @@ describe('IvssDeviceEventSnapshotController (F-F fix)', () => {
     expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'image/jpeg');
     expect(res.setHeader).toHaveBeenCalledWith(
       'Content-Disposition',
-      'inline; filename="x.jpg"',
+      "inline; filename=\"x.jpg\"; filename*=UTF-8''x.jpg",
     );
     expect(res.send).toHaveBeenCalledWith(Buffer.from('IMG'));
   });
