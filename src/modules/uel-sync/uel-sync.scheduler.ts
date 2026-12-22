@@ -46,9 +46,13 @@ export class UelSyncScheduler {
       const run = await this.sync.startAll(runAllPlanOf(await this.settings.getSettings(), new Date()), {
         trigger: 'schedule',
       });
-      if (run?.status === 'failed' || run?.status === 'partial') {
-        const steps = (run.results ?? []).filter((r) => r.error).map((r) => `${r.step}: ${r.error}`);
-        error = steps.slice(0, 3).join('; ') || run.status;
+      // 'partial' cũng gồm lượt chỉ có bản ghi bỏ qua / cảnh báo dữ liệu (vd SV chưa có email):
+      // đó là thiếu dữ liệu nguồn, không phải lỗi đồng bộ ⇒ chỉ báo khi có bước lỗi thật.
+      const steps = (run?.results ?? []).filter((r) => r.error).map((r) => `${r.step}: ${r.error}`);
+      if (steps.length > 0 || run?.status === 'failed') {
+        error = steps.slice(0, 3).join('; ') || 'tất cả các bước đều lỗi';
+      } else if (run?.status === 'partial') {
+        this.logger.warn('Đồng bộ UEL tự động xong, có bản ghi bỏ qua/cảnh báo dữ liệu (xem lịch sử đồng bộ).');
       }
     } catch (e) {
       if (e instanceof ConflictException) {

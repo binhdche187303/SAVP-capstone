@@ -37,7 +37,7 @@ describe('PersonWatchlistCheckService (PWL-001 / UC-125)', () => {
         .fn()
         .mockResolvedValue({ rule: null, suppressed: false }),
     };
-    alertsMock = { recordAlert: jest.fn().mockResolvedValue({ isNew: true }) };
+    alertsMock = { recordAlert: jest.fn().mockResolvedValue({ alert: { id: 'alert-1' }, isNew: true }) };
     notifMock = { createNotification: jest.fn().mockResolvedValue({}) };
     dsMock = { manager: { query: jest.fn().mockResolvedValue(adminRows) } };
     const module: TestingModule = await Test.createTestingModule({
@@ -127,6 +127,10 @@ describe('PersonWatchlistCheckService (PWL-001 / UC-125)', () => {
     expect(notifMock.createNotification).toHaveBeenCalledTimes(1);
     const dto = notifMock.createNotification.mock.calls[0][0];
     expect(dto.notificationType).toBe('person_watchlist_match');
+    // Dẫn link tới nơi xử lý: cảnh báo liên quan + camera.
+    expect(dto.relatedEntityType).toBe('security_alert');
+    expect(dto.relatedEntityId).toBe('alert-1');
+    expect(dto.payloadJson.alertId).toBe('alert-1');
     expect(dto.recipientUserIds).toEqual(['admin1']);
   });
 

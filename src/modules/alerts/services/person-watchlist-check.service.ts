@@ -158,7 +158,7 @@ export class PersonWatchlistCheckService {
             ? ` tại thiết bị ${deviceCode}`
             : '';
 
-      const { isNew } = await this.alertsService.recordAlert({
+      const { alert, isNew } = await this.alertsService.recordAlert({
         alertType: 'person_watchlist_match',
         zoneId,
         dedupeKey: subjectId,
@@ -218,9 +218,14 @@ export class PersonWatchlistCheckService {
           isBlock || match.priority === 'critical' || match.priority === 'high'
             ? NotificationPriority.HIGH
             : NotificationPriority.NORMAL,
+        // Liên kết tới cảnh báo để FE dẫn thẳng tới nơi xử lý (Cảnh báo an ninh / Truy vết).
+        relatedEntityType: 'security_alert',
+        relatedEntityId: alert?.id ?? null,
         recipientScope: 'user_list',
         recipientUserIds: recipients,
         payloadJson: {
+          alertId: alert?.id ?? null,
+          deviceId: location?.deviceId ?? null,
           userId: match.userId,
           personControlListEntryId: match.id,
           cameraName: location?.cameraName ?? null,
