@@ -115,6 +115,21 @@ describe('DeviceEventSnapshotService (F-F)', () => {
     expect(storageMock.downloadFile).not.toHaveBeenCalled();
   });
 
+  it('file lưu trên máy không đọc được nhưng còn đường dẫn HGVision → lấy ảnh từ HGVision', async () => {
+    wire({ event: [{ snapshot_file_id: MEDIA_ID, owner_user_id: 'owner-1', remote_image_path: '/hg/a.jpg' }] });
+    storageMock.downloadFile.mockRejectedValueOnce(new Error('ENOENT'));
+    const result = await service.getSnapshot(EVENT_ID, ADMIN_CALLER);
+    expect(hgClient.fetchImageBase64).toHaveBeenCalledWith('/hg/a.jpg');
+    expect(result.buffer).toEqual(Buffer.from('UkVN', 'base64'));
+  });
+
+  it('file lưu trên máy lỗi và không có đường dẫn HGVision → giữ lỗi gốc', async () => {
+    wire();
+    storageMock.downloadFile.mockRejectedValueOnce(new Error('ENOENT'));
+    await expect(service.getSnapshot(EVENT_ID, ADMIN_CALLER)).rejects.toThrow('ENOENT');
+    expect(hgClient.fetchImageBase64).not.toHaveBeenCalled();
+  });
+
   it('bind eventId đúng tham số cho query đầu tiên (SEC-03)', async () => {
     wire();
     await service.getSnapshot(EVENT_ID, ADMIN_CALLER);
@@ -249,6 +264,13 @@ describe('DeviceEventSnapshotService (F-F)', () => {
       wire({ event: [remoteEvent] });
       await service.getSnapshot(EVENT_ID, ADMIN_CALLER, 'body');
       expect(hgClient.fetchImageBase64).toHaveBeenCalledWith('/data/img/full.jpg');
+    });
+
+    it('type=body, sự kiện cũ chỉ có ảnh lưu trên máy (không có đường dẫn HGVision) → trả ảnh lưu', async () => {
+      wire({ event: [{ snapshot_file_id: MEDIA_ID, owner_user_id: 'owner-1' }] });
+      const r = await service.getSnapshot(EVENT_ID, ADMIN_CALLER, 'body');
+      expect(storageMock.downloadFile).toHaveBeenCalledWith('stranger-snapshots/x.jpg');
+      expect(r.buffer).toEqual(Buffer.from('IMG'));
     });
 
     it('type=plate → ảnh cắt biển, kể cả khi event đã có ảnh lưu MinIO', async () => {

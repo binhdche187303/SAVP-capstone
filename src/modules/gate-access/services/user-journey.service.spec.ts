@@ -28,10 +28,10 @@ describe('UserJourneyService (UJN-001)', () => {
         return Promise.resolve(over.user ?? [{ full_name: 'Bui Van Long' }]);
       if (sql.includes('FROM gate_access_logs'))
         return Promise.resolve(over.gate ?? []);
-      if (sql.includes('FROM iot_device_events'))
-        return Promise.resolve(over.meeting ?? []);
       if (sql.includes('FROM zone_presence_events'))
         return Promise.resolve(over.zone ?? []);
+      if (sql.includes('FROM iot_device_events'))
+        return Promise.resolve(over.meeting ?? []);
       // Không set `config` ⇒ [] ⇒ rơi về default 600s (V3).
       if (sql.includes('FROM system_configs'))
         return Promise.resolve(over.config ?? []);
@@ -233,6 +233,14 @@ describe('UserJourneyService (UJN-001)', () => {
     // Không được có điều kiện khoá cứng zone cụ thể.
     expect(q.sql).not.toMatch(/p\.zone_id\s*=\s*'/);
     expect(q.sql).not.toMatch(/p\.zone_id\s*IN\s*\(/);
+  });
+
+  it('nguồn 3 bỏ dòng khu vực mồ côi (sourceEventId trỏ tới sự kiện đã bị xoá)', async () => {
+    wire();
+    await service.getUserJourney(USER_ID, '2026-07-29');
+    const q = sqlOf('FROM zone_presence_events');
+    expect(q.sql).toContain("p.metadata_json->>'sourceEventId' IS NULL");
+    expect(q.sql).toContain('EXISTS (SELECT 1 FROM iot_device_events se');
   });
 
   // ── Timezone: biên ngày giờ VN ──

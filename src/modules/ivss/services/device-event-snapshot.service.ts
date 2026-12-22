@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { DataSource } from 'typeorm';
@@ -71,6 +72,8 @@ const ELEVATED_ROLES = ['SYSTEM_ADMIN', 'BUSINESS_ADMIN', 'MANAGER', 'GUARD'];
  */
 @Injectable()
 export class DeviceEventSnapshotService {
+  private readonly logger = new Logger(DeviceEventSnapshotService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly storageService: StorageService,
@@ -91,7 +94,9 @@ export class DeviceEventSnapshotService {
       [eventId],
     );
     const event = eventRows[0];
-    const snapshotFileId = kind === 'full' ? event?.snapshot_file_id : null;
+    // Ảnh lưu trên máy (khuôn mặt) dùng cho 'full' và làm dự phòng cho 'body' (sự kiện cũ/replay
+    // không có đường dẫn HGVision, chỉ có file lưu) — biển số thì không.
+    const snapshotFileId = kind === 'plate' ? null : event?.snapshot_file_id;
     // Đường dẫn ảnh HGVision lấy từ DB theo eventId — client KHÔNG bao giờ gửi path.
     const remotePath =
       kind === 'plate'
@@ -134,13 +139,25 @@ export class DeviceEventSnapshotService {
     );
     const media = mediaRows[0];
     if (!media) {
+      // Bản ghi file mất nhưng sự kiện còn đường dẫn HGVision ⇒ lấy ảnh từ HGVision.
+      if (remotePath) return this.fetchRemote(remotePath);
       throw new NotFoundException({
         code: 'DEVICE_EVENT_SNAPSHOT_NOT_FOUND',
         message: 'File ảnh snapshot không tồn tại.',
       });
     }
 
-    const buffer = await this.storageService.downloadFile(media.storage_key);
+    let buffer: Buffer;
+    try {
+      buffer = await this.storageService.downloadFile(media.storage_key);
+    } catch (err) {
+      // File lưu trên máy không còn (dọn ổ / đổi thư mục lưu) ⇒ thử ảnh gốc bên HGVision.
+      if (!remotePath) throw err;
+      this.logger.warn(
+        `Snapshot ${snapshotFileId} không đọc được (${(err as Error).message}) — lấy từ HGVision`,
+      );
+      return this.fetchRemote(remotePath);
+    }
     return {
       buffer,
       mimeType: media.mime_type,

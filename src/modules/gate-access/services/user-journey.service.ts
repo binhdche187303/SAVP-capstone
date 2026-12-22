@@ -453,6 +453,13 @@ export class UserJourneyService {
          FROM zone_presence_events p
          LEFT JOIN zones z ON z.id = p.zone_id AND z.deleted_at IS NULL
         WHERE p.user_id = $1${vnDayBounds('p.event_time')}
+          -- Dòng có sourceEventId mà sự kiện gốc đã bị xoá (HGVision đổi danh tính cùng đối tượng
+          -- ⇒ sự kiện cũ bị thay) là bản trùng mồ côi: không tra được camera/ảnh ⇒ bỏ.
+          AND (p.metadata_json->>'sourceEventId' IS NULL
+               OR p.metadata_json->>'sourceEventId' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+               OR EXISTS (SELECT 1 FROM iot_device_events se
+                           WHERE se.id = CASE WHEN p.metadata_json->>'sourceEventId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                                              THEN (p.metadata_json->>'sourceEventId')::uuid END))
         ORDER BY p.event_time ASC`,
       params,
     );
