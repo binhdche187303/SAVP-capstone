@@ -4,6 +4,7 @@ import { VPDT_SYSTEM_USER_CODE } from '../vpdt-sync/vpdt-sync.service.js';
 import { KIOSK_EARLY_MINUTES } from './attendance-kiosk.constants.js';
 import type {
   Kiosk,
+  KioskInput,
   KioskListItem,
   KioskScanItem,
   KioskMeeting,
@@ -70,24 +71,22 @@ export class AttendanceKioskRepository {
     return rows[0]?.name ?? null;
   }
 
-  async insert(k: {
-    name: string;
-    roomId: string;
-    tokenHash: string;
-    createdBy: string;
-  }): Promise<string> {
+  async insert(
+    k: KioskInput & { tokenHash: string; createdBy: string },
+  ): Promise<string> {
     const rows: { id: string }[] = await this.dataSource.query(
-      `INSERT INTO attendance_kiosks (name, room_id, token_hash, created_by)
-       VALUES ($1, $2, $3, $4) RETURNING id::text AS id`,
-      [k.name, k.roomId, k.tokenHash, k.createdBy],
+      `INSERT INTO attendance_kiosks (name, room_id, token_hash, created_by, note)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id::text AS id`,
+      [k.name, k.roomId, k.tokenHash, k.createdBy, k.note],
     );
     return rows[0].id;
   }
 
-  async move(id: string, roomId: string): Promise<boolean> {
+  async update(id: string, k: KioskInput): Promise<boolean> {
     return this.changed(
-      `UPDATE attendance_kiosks SET room_id = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING id`,
-      [id, roomId],
+      `UPDATE attendance_kiosks SET name = $2, room_id = $3, note = $4
+        WHERE id = $1 AND revoked_at IS NULL RETURNING id`,
+      [id, k.name, k.roomId, k.note],
     );
   }
 
@@ -107,11 +106,20 @@ export class AttendanceKioskRepository {
     );
   }
 
+  /** Xóa mềm, kèm thu hồi: lịch sử điểm danh vẫn cần tên máy và ảnh lúc quét. */
+  async remove(id: string): Promise<boolean> {
+    return this.changed(
+      `UPDATE attendance_kiosks SET deleted_at = now(), revoked_at = COALESCE(revoked_at, now())
+        WHERE id = $1 AND deleted_at IS NULL RETURNING id`,
+      [id],
+    );
+  }
+
   async list(): Promise<KioskListItem[]> {
     return this.dataSource.query(
       `SELECT ${KIOSK_COLUMNS}, k.device_hash IS NOT NULL AS "paired", k.last_seen_at AS "lastSeenAt",
-              k.created_at AS "createdAt", k.revoked_at AS "revokedAt"
-         FROM ${KIOSK_FROM} ORDER BY k.revoked_at IS NOT NULL, r.room_name, k.name`,
+              k.created_at AS "createdAt", k.revoked_at AS "revokedAt", k.note AS "note"
+         FROM ${KIOSK_FROM} WHERE k.deleted_at IS NULL ORDER BY k.revoked_at IS NOT NULL, r.room_name, k.name`,
     );
   }
 

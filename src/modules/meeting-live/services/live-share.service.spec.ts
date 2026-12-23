@@ -56,11 +56,9 @@ function setup(over: { secret?: string } = {}) {
       shares.push(...ids);
       return Promise.resolve(ids.map((s) => s.id));
     }),
-    listShares: jest.fn((_m: string, kinds: string[]) =>
+    listShares: jest.fn(() =>
       Promise.resolve(
-        shares
-          .filter((s) => kinds.includes(s.kind))
-          .map((s) => ({ id: s.id, kind: s.kind }) as ShareRow),
+        shares.map((s) => ({ id: s.id, kind: s.kind }) as ShareRow),
       ),
     ),
     findShareById: jest.fn((id: string) =>
@@ -284,14 +282,17 @@ describe('LiveShareService', () => {
   });
 
   describe('danh sách và thu hồi', () => {
-    it('chủ trì chỉ thấy link tài khoản, quản trị thấy cả hai', async () => {
+    it('chủ trì và quản trị đều thấy cả hai loại link', async () => {
       const s = setup();
       await invite(s, 'An');
       await s.svc.create('chutri', 'm1', { kind: 'account', userIds: ['u1'] });
-      expect((await s.svc.list('chutri', 'm1')).map((x) => x.kind)).toEqual([
-        'account',
-      ]);
-      expect(await s.svc.list('bizadmin', 'm1')).toHaveLength(2);
+      for (const who of ['chutri', 'bizadmin']) {
+        expect((await s.svc.list(who, 'm1')).map((x) => x.kind)).toEqual([
+          'password',
+          'account',
+        ]);
+      }
+      expect(s.repo.listShares.mock.calls).toEqual([['m1'], ['m1']]);
     });
 
     it('chủ trì không thu hồi được link mật khẩu; link của cuộc họp khác coi như không có', async () => {

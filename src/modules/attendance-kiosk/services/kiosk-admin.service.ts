@@ -7,9 +7,13 @@ import {
 } from '../../meeting-live/utils/live-secret.util.js';
 import { kioskError } from '../attendance-kiosk.constants.js';
 import { AttendanceKioskRepository } from '../attendance-kiosk.repository.js';
-import type { Kiosk, KioskListItem } from '../attendance-kiosk.types.js';
+import type {
+  Kiosk,
+  KioskInput,
+  KioskListItem,
+} from '../attendance-kiosk.types.js';
 
-/** Quản trị nghiệp vụ tạo máy, đổi phòng, tạo lại link, thu hồi. */
+/** Quản trị nghiệp vụ tạo máy, sửa, tạo lại link, thu hồi, xóa. */
 @Injectable()
 export class KioskAdminService {
   constructor(
@@ -20,7 +24,7 @@ export class KioskAdminService {
   /** Chuỗi link gốc chỉ có ở phản hồi này, không lưu ở đâu. */
   async create(
     actorId: string,
-    input: { name: string; roomId: string },
+    input: KioskInput,
   ): Promise<Kiosk & { token: string }> {
     const roomName = await this.requireRoom(input.roomId);
     const token = generateLinkToken();
@@ -30,13 +34,13 @@ export class KioskAdminService {
       createdBy: actorId,
     });
     await this.log(actorId, 'created', id, { name: input.name, roomName });
-    return { id, ...input, roomName, token };
+    return { id, name: input.name, roomId: input.roomId, roomName, token };
   }
 
-  async move(actorId: string, id: string, roomId: string): Promise<void> {
-    const roomName = await this.requireRoom(roomId);
-    this.requireChanged(await this.repo.move(id, roomId));
-    await this.log(actorId, 'moved', id, { roomName });
+  async update(actorId: string, id: string, input: KioskInput): Promise<void> {
+    const roomName = await this.requireRoom(input.roomId);
+    this.requireChanged(await this.repo.update(id, input));
+    await this.log(actorId, 'updated', id, { name: input.name, roomName });
   }
 
   async renew(actorId: string, id: string): Promise<{ token: string }> {
@@ -49,6 +53,11 @@ export class KioskAdminService {
   async revoke(actorId: string, id: string): Promise<void> {
     this.requireChanged(await this.repo.revoke(id));
     await this.log(actorId, 'revoked', id);
+  }
+
+  async remove(actorId: string, id: string): Promise<void> {
+    this.requireChanged(await this.repo.remove(id));
+    await this.log(actorId, 'deleted', id);
   }
 
   list(): Promise<KioskListItem[]> {
@@ -77,7 +86,7 @@ export class KioskAdminService {
 
   private log(
     userId: string,
-    action: 'created' | 'moved' | 'renewed' | 'revoked',
+    action: 'created' | 'updated' | 'renewed' | 'revoked' | 'deleted',
     entityId: string,
     metadataJson?: Record<string, unknown>,
   ): Promise<void> {

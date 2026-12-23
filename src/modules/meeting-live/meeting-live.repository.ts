@@ -159,10 +159,7 @@ export class MeetingLiveRepository {
     });
   }
 
-  async listShares(
-    meetingId: string,
-    kinds: LiveShareKind[],
-  ): Promise<ShareRow[]> {
+  async listShares(meetingId: string): Promise<ShareRow[]> {
     return this.dataSource.query(
       `SELECT s.id::text AS "id", s.kind AS "kind",
               CASE WHEN s.kind = 'password' THEN ARRAY[s.recipient_name::text]
@@ -181,9 +178,9 @@ export class MeetingLiveRepository {
                                  GROUP BY v.user_id, v.viewer_name) x), '[]'::json) AS "viewers"
          FROM meeting_live_shares s
          LEFT JOIN users c ON c.id = s.created_by
-        WHERE s.meeting_id = $1 AND s.kind = ANY($2::varchar[])
+        WHERE s.meeting_id = $1
         ORDER BY s.created_at DESC, s.id`,
-      [meetingId, kinds],
+      [meetingId],
     );
   }
 

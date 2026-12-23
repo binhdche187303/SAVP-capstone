@@ -43,7 +43,8 @@ describe('API máy điểm danh', () => {
   };
   const admin = {
     create: jest.fn(),
-    move: jest.fn(),
+    update: jest.fn(),
+    remove: jest.fn(),
     renew: jest.fn(),
     revoke: jest.fn(),
     list: jest.fn(),
@@ -154,6 +155,7 @@ describe('API máy điểm danh', () => {
     ['patch', `/attendance-kiosks/${K}`],
     ['post', `/attendance-kiosks/${K}/renew`],
     ['delete', `/attendance-kiosks/${K}`],
+    ['post', `/attendance-kiosks/${K}/remove`],
     ['get', `/attendance-kiosks/${K}/scans?date=2026-12-24`],
     ['get', `/attendance-kiosks/scans/${K}/photo`],
   ];
@@ -251,6 +253,7 @@ describe('API máy điểm danh', () => {
       expect(admin.create).toHaveBeenCalledWith('bizadmin', {
         name: 'Máy 1',
         roomId: R,
+        note: null,
       });
       expect(res.headers['cache-control']).toBe('no-store');
     });
@@ -260,16 +263,37 @@ describe('API máy điểm danh', () => {
       { name: '   ', roomId: R },
       { name: 'x'.repeat(81), roomId: R },
       { name: 'Máy', roomId: 'A101' },
+      { name: 'Máy', roomId: R, note: 'x'.repeat(301) },
+      { name: 'Máy', roomId: R, note: 5 },
     ])('tạo máy sai dữ liệu %j → 400', async (body) => {
       await call('post', '/attendance-kiosks', as).send(body).expect(400);
       expect(admin.create).not.toHaveBeenCalled();
     });
 
-    it('đổi phòng, tạo lại link, thu hồi', async () => {
+    it.each([
+      ['  Webcam C930e \r\n số máy 12  ', 'Webcam C930e \n số máy 12'],
+      ['   ', null],
+      [undefined, null],
+      [null, null],
+    ])('ghi chú %j → lưu %j', async (note, saved) => {
+      await call('patch', `/attendance-kiosks/${K}`, as)
+        .send({ name: 'C43AT', roomId: R, note })
+        .expect(200);
+      expect(admin.update).toHaveBeenCalledWith('bizadmin', K, {
+        name: 'C43AT',
+        roomId: R,
+        note: saved,
+      });
+    });
+
+    it('sửa thiếu tên → 400', async () => {
       await call('patch', `/attendance-kiosks/${K}`, as)
         .send({ roomId: R })
-        .expect(200);
-      expect(admin.move).toHaveBeenCalledWith('bizadmin', K, R);
+        .expect(400);
+      expect(admin.update).not.toHaveBeenCalled();
+    });
+
+    it('tạo lại link, thu hồi, xóa', async () => {
       const res = await call(
         'post',
         `/attendance-kiosks/${K}/renew`,
@@ -279,6 +303,9 @@ describe('API máy điểm danh', () => {
       expect(res.headers['cache-control']).toBe('no-store');
       await call('delete', `/attendance-kiosks/${K}`, as).expect(200);
       expect(admin.revoke).toHaveBeenCalledWith('bizadmin', K);
+      expect(admin.remove).not.toHaveBeenCalled();
+      await call('post', `/attendance-kiosks/${K}/remove`, as).expect(200);
+      expect(admin.remove).toHaveBeenCalledWith('bizadmin', K);
     });
 
     it.each(['', '24/12/2026', '2026-13-40', "2026-12-24'--"])(

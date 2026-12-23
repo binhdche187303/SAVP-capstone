@@ -6,7 +6,15 @@ export interface Kiosk {
   roomName: string | null;
 }
 
+/** Phần người quản lý nhập khi thêm hoặc sửa máy. */
+export interface KioskInput {
+  name: string;
+  roomId: string;
+  note: string | null;
+}
+
 export interface KioskListItem extends Kiosk {
+  note: string | null;
   paired: boolean;
   lastSeenAt: Date | null;
   createdAt: Date;

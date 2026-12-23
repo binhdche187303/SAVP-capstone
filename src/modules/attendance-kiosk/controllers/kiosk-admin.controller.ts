@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Header,
+  HttpCode,
   NotFoundException,
   Param,
   ParseUUIDPipe,
@@ -23,16 +24,18 @@ import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
 import { StorageService } from '../../storage/storage.service.js';
 import { ATTENDANCE_KIOSK_MANAGE } from '../attendance-kiosk.constants.js';
 import { AttendanceKioskRepository } from '../attendance-kiosk.repository.js';
-import {
-  CreateKioskDto,
-  KioskScansQueryDto,
-  MoveKioskDto,
-} from '../dto/kiosk-admin.dto.js';
+import type { KioskInput } from '../attendance-kiosk.types.js';
+import { KioskScansQueryDto, SaveKioskDto } from '../dto/kiosk-admin.dto.js';
 import { KioskAdminService } from '../services/kiosk-admin.service.js';
 
 const pipe = new ValidationPipe({ whitelist: true, transform: true });
 const ok = <T>(message: string, data: T) => ({ success: true, message, data });
 type Actor = { userId: string };
+const inputOf = ({ name, roomId, note }: SaveKioskDto): KioskInput => ({
+  name,
+  roomId,
+  note: note ?? null,
+});
 
 /** Quản trị nghiệp vụ quản lý máy điểm danh. */
 @ApiTags('Máy điểm danh')
@@ -56,23 +59,24 @@ export class KioskAdminController {
   @Post()
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Tạo máy; chuỗi link chỉ trả về một lần' })
-  async create(@CurrentUser() user: Actor, @Body(pipe) dto: CreateKioskDto) {
-    const { name, roomId } = dto;
+  async create(@CurrentUser() user: Actor, @Body(pipe) dto: SaveKioskDto) {
     return ok(
       'Đã tạo máy',
-      await this.kiosks.create(user.userId, { name, roomId }),
+      await this.kiosks.create(user.userId, inputOf(dto)),
     );
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Đổi phòng đặt máy' })
-  async move(
+  @ApiOperation({
+    summary: 'Sửa tên, phòng, ghi chú; link và máy đang dùng giữ nguyên',
+  })
+  async update(
     @CurrentUser() user: Actor,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(pipe) dto: MoveKioskDto,
+    @Body(pipe) dto: SaveKioskDto,
   ) {
-    await this.kiosks.move(user.userId, id, dto.roomId);
-    return ok('Đã đổi phòng', null);
+    await this.kiosks.update(user.userId, id, inputOf(dto));
+    return ok('Đã lưu', null);
   }
 
   @Post(':id/renew')
@@ -93,6 +97,20 @@ export class KioskAdminController {
   ) {
     await this.kiosks.revoke(user.userId, id);
     return ok('Đã thu hồi máy', null);
+  }
+
+  // Không dùng DELETE: DELETE :id là thu hồi, trang web bản cũ còn mở vẫn gọi nó.
+  @Post(':id/remove')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Bỏ máy khỏi danh sách; lịch sử điểm danh và ảnh vẫn giữ',
+  })
+  async remove(
+    @CurrentUser() user: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.kiosks.remove(user.userId, id);
+    return ok('Đã xóa máy', null);
   }
 
   @Get(':id/scans')

@@ -213,12 +213,10 @@ export class LiveShareService {
     }
   }
 
+  /** Chủ trì cũng thấy link mật khẩu (tên người nhận, giờ xem) để biết ai đã xem; chỉ quản trị thu hồi được. */
   async list(userId: string, meetingId: string): Promise<ShareRow[]> {
-    const { role } = await this.access.resolveManage(userId, meetingId);
-    return this.repo.listShares(
-      meetingId,
-      role === 'manager' ? ['account', 'password'] : ['account'],
-    );
+    await this.access.resolveManage(userId, meetingId);
+    return this.repo.listShares(meetingId);
   }
 
   async revoke(

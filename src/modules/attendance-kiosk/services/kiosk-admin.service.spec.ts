@@ -13,7 +13,8 @@ const setup = () => {
       Promise.resolve(id === 'r1' ? 'A101' : id === 'r2' ? 'A102' : null),
     ),
     insert: jest.fn(() => Promise.resolve('k1')),
-    move: jest.fn(() => Promise.resolve(true)),
+    update: jest.fn(() => Promise.resolve(true)),
+    remove: jest.fn(() => Promise.resolve(true)),
     renew: jest.fn(() => Promise.resolve(true)),
     revoke: jest.fn(() => Promise.resolve(true)),
     list: jest.fn(() => Promise.resolve([])),
@@ -35,7 +36,8 @@ const codeOf = (p: Promise<unknown>) =>
 describe('KioskAdminService', () => {
   it('tạo máy: trả chuỗi link một lần, DB chỉ nhận hash', async () => {
     const { service, repo } = setup();
-    const made = await service.create('u1', { name: 'Máy 1', roomId: 'r1' });
+    const input = { name: 'Máy 1', roomId: 'r1', note: 'Webcam C930e' };
+    const made = await service.create('u1', input);
     expect(made).toMatchObject({
       id: 'k1',
       name: 'Máy 1',
@@ -46,6 +48,7 @@ describe('KioskAdminService', () => {
     expect(repo.insert).toHaveBeenCalledWith({
       name: 'Máy 1',
       roomId: 'r1',
+      note: 'Webcam C930e',
       tokenHash: hashLinkToken(made.token),
       createdBy: 'u1',
     });
@@ -62,23 +65,29 @@ describe('KioskAdminService', () => {
   it('phòng không tồn tại → KIOSK_ROOM_NOT_FOUND, không ghi gì', async () => {
     const { service, repo, audit } = setup();
     expect(
-      await codeOf(service.create('u1', { name: 'x', roomId: 'la' })),
+      await codeOf(
+        service.create('u1', { name: 'x', roomId: 'la', note: null }),
+      ),
     ).toBe('KIOSK_ROOM_NOT_FOUND');
-    expect(await codeOf(service.move('u1', 'k1', 'la'))).toBe(
-      'KIOSK_ROOM_NOT_FOUND',
-    );
+    expect(
+      await codeOf(
+        service.update('u1', 'k1', { name: 'x', roomId: 'la', note: null }),
+      ),
+    ).toBe('KIOSK_ROOM_NOT_FOUND');
     expect(repo.insert).not.toHaveBeenCalled();
-    expect(repo.move).not.toHaveBeenCalled();
+    expect(repo.update).not.toHaveBeenCalled();
     expect(audit.logSecurityEvent).not.toHaveBeenCalled();
   });
 
   it('máy không tồn tại hoặc đã thu hồi → KIOSK_NOT_FOUND, không ghi nhật ký', async () => {
     const { service, repo, audit } = setup();
-    repo.move.mockResolvedValue(false);
+    repo.update.mockResolvedValue(false);
+    repo.remove.mockResolvedValue(false);
     repo.renew.mockResolvedValue(false);
     repo.revoke.mockResolvedValue(false);
     for (const p of [
-      service.move('u1', 'k9', 'r1'),
+      service.update('u1', 'k9', { name: 'x', roomId: 'r1', note: null }),
+      service.remove('u1', 'k9'),
       service.renew('u1', 'k9'),
       service.revoke('u1', 'k9'),
     ]) {
@@ -89,18 +98,21 @@ describe('KioskAdminService', () => {
 
   it('mỗi thao tác có một dòng nhật ký, không chứa chuỗi link hay hash', async () => {
     const { service, audit } = setup();
-    const made = await service.create('u1', { name: 'Máy 1', roomId: 'r1' });
-    await service.move('u1', 'k1', 'r2');
+    const input = { name: 'Máy 1', roomId: 'r1', note: null };
+    const made = await service.create('u1', input);
+    await service.update('u1', 'k1', { ...input, roomId: 'r2' });
     const renewed = await service.renew('u1', 'k1');
     await service.revoke('u1', 'k1');
+    await service.remove('u1', 'k1');
     const calls = audit.logSecurityEvent.mock.calls as unknown as [
       { actionType: string; entityType: string; entityId: string },
     ][];
     expect(calls.map(([c]) => c.actionType)).toEqual([
       'attendance_kiosk_created',
-      'attendance_kiosk_moved',
+      'attendance_kiosk_updated',
       'attendance_kiosk_renewed',
       'attendance_kiosk_revoked',
+      'attendance_kiosk_deleted',
     ]);
     const text = JSON.stringify(calls);
     for (const t of [made.token, renewed.token]) {
