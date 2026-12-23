@@ -106,7 +106,7 @@ export class LiveShareService {
       if (role !== 'manager') {
         throw liveError(
           'LIVE_FORBIDDEN',
-          'Chỉ quản trị nghiệp vụ được tạo link kèm mật khẩu',
+          'Chỉ quản trị hệ thống được tạo link kèm mật khẩu',
         );
       }
       if (!this.secret()) {
@@ -134,7 +134,7 @@ export class LiveShareService {
         const partnerNames = partners.map((u) => u.fullName);
         throw liveError(
           'LIVE_PARTNER_NOT_ALLOWED',
-          `Tài khoản đối tác không xem được trang này: ${partnerNames.join(', ')}. Hãy nhờ quản trị nghiệp vụ tạo link kèm mật khẩu`,
+          `Tài khoản đối tác không xem được trang này: ${partnerNames.join(', ')}. Hãy nhờ quản trị hệ thống tạo link kèm mật khẩu`,
           { names: partnerNames },
         );
       }

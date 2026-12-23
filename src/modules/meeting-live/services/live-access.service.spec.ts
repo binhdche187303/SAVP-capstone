@@ -24,7 +24,7 @@ const MEETING: LiveMeeting = {
   deletedAt: null,
 };
 const PERMS: Record<string, string[]> = {
-  bizadmin: ['meeting.live.manage'],
+  sysadmin: ['meeting.live.manage'],
   baove: ['hgvision.camera.read'],
 };
 
@@ -76,7 +76,10 @@ function setup() {
     repo as unknown as MeetingLiveRepository,
     {
       getEffectiveRolesAndPermissions: (id: string) =>
-        Promise.resolve({ roles: [], permissions: PERMS[id] ?? [] }),
+        Promise.resolve({
+          roles: id.startsWith('nghiepvu') ? ['BUSINESS_ADMIN'] : [],
+          permissions: PERMS[id] ?? [],
+        }),
     } as unknown as AuthzReadRepository,
     {
       get: (k: string) => Promise.resolve(redis.get(k) ?? null),
@@ -101,7 +104,7 @@ describe('LiveAccessService', () => {
   afterEach(() => jest.useRealTimers());
 
   it.each([
-    ['bizadmin', 'manager', null],
+    ['sysadmin', 'manager', null],
     ['chutri', 'host', null],
     ['host', 'host', null],
     ['khach', 'recipient', 's-acc'],
@@ -121,6 +124,23 @@ describe('LiveAccessService', () => {
       );
     },
   );
+
+  it('quản trị nghiệp vụ chỉ đặt giúp người khác thì không phải chủ trì', async () => {
+    const { svc, meetings } = setup();
+    meetings.set('m1', { ...MEETING, organizerId: 'nghiepvu' });
+    await expect(svc.resolve(user('nghiepvu'), 'm1')).rejects.toMatchObject(
+      code('LIVE_FORBIDDEN'),
+    );
+  });
+
+  it.each([
+    ['được ghi là chủ trì', { organizerId: 'khac', hostId: 'nghiepvu' }],
+    ['tạo và không có chủ trì khác', { organizerId: 'nghiepvu', hostId: null }],
+  ])('quản trị nghiệp vụ %s thì vẫn là chủ trì', async (_, over) => {
+    const { svc, meetings } = setup();
+    meetings.set('m1', { ...MEETING, ...over });
+    expect((await svc.resolve(user('nghiepvu'), 'm1')).role).toBe('host');
+  });
 
   it('chủ trì và người nhận link không xem được cuộc họp khác', async () => {
     const { svc } = setup();
@@ -170,7 +190,7 @@ describe('LiveAccessService', () => {
     });
   });
 
-  it.each(['bizadmin', 'chutri', 'khach'])(
+  it.each(['sysadmin', 'chutri', 'khach'])(
     'tài khoản %s bị khóa khi đang xem thì hết xem sau 5 giây',
     async (id) => {
       const { svc, locked } = setup();

@@ -84,7 +84,7 @@ describe('API live cuộc họp', () => {
             getEffectiveRolesAndPermissions: (id: string) =>
               Promise.resolve({
                 roles: [],
-                permissions: id === 'bizadmin' ? ['meeting.live.manage'] : [],
+                permissions: id === 'sysadmin' ? ['meeting.live.manage'] : [],
               }),
           },
         },
@@ -200,7 +200,7 @@ describe('API live cuộc họp', () => {
       .expect(401);
   });
 
-  it('danh sách đang diễn ra: chỉ quản trị nghiệp vụ, bỏ cuộc họp đã đóng', async () => {
+  it('danh sách đang diễn ra: chỉ quản trị hệ thống, bỏ cuộc họp đã đóng', async () => {
     await get('/meeting-live/active', bearer('u1')).expect(403);
     repo.activeMeetings.mockResolvedValue([
       {
@@ -215,7 +215,7 @@ describe('API live cuộc họp', () => {
     summary.countArrived.mockResolvedValue(
       new Map([[M, { arrived: 12, total: 15 }]]),
     );
-    const res = await get('/meeting-live/active', bearer('bizadmin')).expect(
+    const res = await get('/meeting-live/active', bearer('sysadmin')).expect(
       200,
     );
     expect(res.body.data).toEqual([
@@ -277,36 +277,36 @@ describe('API live cuộc họp', () => {
     shares.create.mockResolvedValue([{ id: S, token: 't', password: 'p' }]);
     const res = await request(app.getHttpServer())
       .post(`/meeting-live/${M}/shares`)
-      .set('Authorization', bearer('bizadmin'))
+      .set('Authorization', bearer('sysadmin'))
       .send({ kind: 'password', recipientNames: [' An '], la: 'x' })
       .expect(201);
     expect(res.headers['cache-control']).toBe('no-store');
-    expect(shares.create).toHaveBeenCalledWith('bizadmin', M, {
+    expect(shares.create).toHaveBeenCalledWith('sysadmin', M, {
       kind: 'password',
       recipientNames: ['An'],
     });
     await request(app.getHttpServer())
       .post(`/meeting-live/${M}/shares`)
-      .set('Authorization', bearer('bizadmin'))
+      .set('Authorization', bearer('sysadmin'))
       .send({ kind: 'password', recipientNames: ['  '] })
       .expect(400);
     // Toàn ký tự ẩn thì coi như không có tên.
     await request(app.getHttpServer())
       .post(`/meeting-live/${M}/shares`)
-      .set('Authorization', bearer('bizadmin'))
+      .set('Authorization', bearer('sysadmin'))
       .send({ kind: 'password', recipientNames: ['\u200b\u0000'] })
       .expect(400);
     expect(shares.create).toHaveBeenCalledTimes(1);
     // Ký tự lạ dính khi dán từ Word/Excel làm Postgres báo lỗi 500.
     await request(app.getHttpServer())
       .post(`/meeting-live/${M}/shares`)
-      .set('Authorization', bearer('bizadmin'))
+      .set('Authorization', bearer('sysadmin'))
       .send({
         kind: 'password',
         recipientNames: ['An\u0000\tPhòng\u200b HC\ud800', 'Bình 😀'],
       })
       .expect(201);
-    expect(shares.create).toHaveBeenLastCalledWith('bizadmin', M, {
+    expect(shares.create).toHaveBeenLastCalledWith('sysadmin', M, {
       kind: 'password',
       recipientNames: ['An Phòng HC', 'Bình 😀'],
     });

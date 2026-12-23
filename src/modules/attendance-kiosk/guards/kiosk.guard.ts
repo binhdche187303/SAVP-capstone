@@ -50,7 +50,7 @@ export class KioskGuard implements CanActivate {
     if (found.deviceHash !== deviceHash) {
       throw kioskError(
         'KIOSK_OTHER_DEVICE',
-        'Link này đã dùng cho máy khác. Hãy nhờ quản trị nghiệp vụ tạo lại link',
+        'Link này đã dùng cho máy khác. Hãy nhờ quản trị hệ thống tạo lại link',
       );
     }
 

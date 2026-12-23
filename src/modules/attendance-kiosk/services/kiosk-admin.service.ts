@@ -13,7 +13,7 @@ import type {
   KioskListItem,
 } from '../attendance-kiosk.types.js';
 
-/** Quản trị nghiệp vụ tạo máy, sửa, tạo lại link, thu hồi, xóa. */
+/** Quản trị hệ thống tạo máy, sửa, tạo lại link, thu hồi, xóa. */
 @Injectable()
 export class KioskAdminService {
   constructor(

@@ -57,7 +57,7 @@ export class LiveAccessService {
     return access;
   }
 
-  /** Quản trị nghiệp vụ (mọi cuộc họp) hoặc chủ trì (cuộc họp của mình). */
+  /** Quản trị hệ thống (mọi cuộc họp) hoặc chủ trì (cuộc họp của mình). */
   async resolveManage(userId: string, meetingId: string): Promise<LiveAccess> {
     const access = await this.resolve({ kind: 'user', userId }, meetingId);
     if (access.role !== 'manager' && access.role !== 'host') throw forbidden();
@@ -97,12 +97,18 @@ export class LiveAccessService {
     const meeting = await this.mustLoad(meetingId);
     // Khóa tài khoản có thu hồi token, nhưng bước đó bỏ qua lỗi Redis: hình phòng họp thì kiểm tra lại.
     if ((await this.repo.activeUsers([userId])).length === 0) throw forbidden();
-    const { permissions } =
+    const { roles, permissions } =
       await this.authz.getEffectiveRolesAndPermissions(userId);
     if (permissions.includes(MEETING_LIVE_MANAGE)) {
       return { meeting, role: 'manager', shareId: null };
     }
-    if (meeting.organizerId === userId || meeting.hostId === userId) {
+    // Quản trị nghiệp vụ từng đặt họp giúp người khác: chỉ là người tạo thì không phải chủ trì.
+    const createdForOther =
+      meeting.hostId !== null && roles.includes('BUSINESS_ADMIN');
+    if (
+      meeting.hostId === userId ||
+      (meeting.organizerId === userId && !createdForOther)
+    ) {
       return { meeting, role: 'host', shareId: null };
     }
     const shareId = await this.repo.findRecipientShareId(userId, meetingId);

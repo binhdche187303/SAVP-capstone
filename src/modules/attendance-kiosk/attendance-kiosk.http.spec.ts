@@ -76,7 +76,7 @@ describe('API máy điểm danh', () => {
               Promise.resolve({
                 roles: [],
                 permissions:
-                  id === 'bizadmin' ? ['attendance.kiosk.manage'] : [],
+                  id === 'sysadmin' ? ['attendance.kiosk.manage'] : [],
               }),
           },
         },
@@ -161,7 +161,7 @@ describe('API máy điểm danh', () => {
   ];
 
   describe('ai vào được đâu', () => {
-    it.each(adminRoutes)('%s %s: chỉ quản trị nghiệp vụ', async (m, path) => {
+    it.each(adminRoutes)('%s %s: chỉ quản trị hệ thống', async (m, path) => {
       await call(m, path).expect(401);
       await call(m, path, bearer('nhanvien')).expect(403);
       await call(m, path, kioskAuth).expect(401);
@@ -174,7 +174,7 @@ describe('API máy điểm danh', () => {
     ] as ['get' | 'post', string][])(
       '%s %s: chỉ máy, tài khoản quản trị cũng không dùng được',
       async (m, path) => {
-        for (const auth of [undefined, bearer('bizadmin')]) {
+        for (const auth of [undefined, bearer('sysadmin')]) {
           const res = await call(m, path, auth).expect(401);
           expect(res.body.error.code).toBe('KIOSK_INVALID');
         }
@@ -245,12 +245,12 @@ describe('API máy điểm danh', () => {
   });
 
   describe('quản trị', () => {
-    const as = bearer('bizadmin');
+    const as = bearer('sysadmin');
     it('tạo máy: cắt khoảng trắng tên, bỏ trường lạ, không lưu đệm link', async () => {
       const res = await call('post', '/attendance-kiosks', as)
         .send({ name: '  Máy 1  ', roomId: R, tokenHash: 'x' })
         .expect(201);
-      expect(admin.create).toHaveBeenCalledWith('bizadmin', {
+      expect(admin.create).toHaveBeenCalledWith('sysadmin', {
         name: 'Máy 1',
         roomId: R,
         note: null,
@@ -279,7 +279,7 @@ describe('API máy điểm danh', () => {
       await call('patch', `/attendance-kiosks/${K}`, as)
         .send({ name: 'C43AT', roomId: R, note })
         .expect(200);
-      expect(admin.update).toHaveBeenCalledWith('bizadmin', K, {
+      expect(admin.update).toHaveBeenCalledWith('sysadmin', K, {
         name: 'C43AT',
         roomId: R,
         note: saved,
@@ -302,10 +302,10 @@ describe('API máy điểm danh', () => {
       expect(res.body.data).toEqual({ token: TOKEN });
       expect(res.headers['cache-control']).toBe('no-store');
       await call('delete', `/attendance-kiosks/${K}`, as).expect(200);
-      expect(admin.revoke).toHaveBeenCalledWith('bizadmin', K);
+      expect(admin.revoke).toHaveBeenCalledWith('sysadmin', K);
       expect(admin.remove).not.toHaveBeenCalled();
       await call('post', `/attendance-kiosks/${K}/remove`, as).expect(200);
-      expect(admin.remove).toHaveBeenCalledWith('bizadmin', K);
+      expect(admin.remove).toHaveBeenCalledWith('sysadmin', K);
     });
 
     it.each(['', '24/12/2026', '2026-13-40', "2026-12-24'--"])(

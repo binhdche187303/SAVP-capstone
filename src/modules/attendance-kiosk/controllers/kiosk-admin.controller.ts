@@ -37,7 +37,7 @@ const inputOf = ({ name, roomId, note }: SaveKioskDto): KioskInput => ({
   note: note ?? null,
 });
 
-/** Quản trị nghiệp vụ quản lý máy điểm danh. */
+/** Quản trị hệ thống quản lý máy điểm danh. */
 @ApiTags('Máy điểm danh')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)

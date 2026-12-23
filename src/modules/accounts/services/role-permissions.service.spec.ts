@@ -124,6 +124,49 @@ describe('RolePermissionsService', () => {
   });
 
   describe('assign', () => {
+    describe('quyền chỉ dành cho Quản trị hệ thống', () => {
+      const livePermission = {
+        id: 'live-uuid',
+        permissionCode: 'meeting.live.manage',
+        permissionName: 'Xem live',
+        isActive: true,
+        moduleCode: 'live-meeting',
+      };
+      const kioskPermission = {
+        ...livePermission,
+        id: 'kiosk-uuid',
+        permissionCode: 'attendance.kiosk.manage',
+      };
+      const assignTo = (roleCode: string, permission: unknown) => {
+        roleRepo.findOne.mockResolvedValue({ ...mockRole, roleCode } as any);
+        permRepo.find.mockResolvedValue([permission as any]);
+        rpRepo.find.mockResolvedValue([]);
+        rpRepo.create.mockReturnValue({} as any);
+        return service.assign(
+          'role-uuid',
+          { permissionIds: [(permission as { id: string }).id] },
+          'user-uuid',
+        );
+      };
+
+      it.each([
+        ['BUSINESS_ADMIN', livePermission],
+        ['BUSINESS_ADMIN', kioskPermission],
+        ['VAI_TRO_TU_TAO', livePermission],
+      ])('%s: từ chối, không ghi gì', async (roleCode, permission) => {
+        mockQueryRunner.manager.save.mockClear();
+        await expect(assignTo(roleCode, permission)).rejects.toMatchObject({
+          response: { error: { code: 'PERMISSION_SYSTEM_ADMIN_ONLY' } },
+        });
+        expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+      });
+
+      it('SYSTEM_ADMIN: cấp lại được nếu lỡ gỡ', async () => {
+        const result = await assignTo('SYSTEM_ADMIN', livePermission);
+        expect(result.assigned).toEqual(['live-uuid']);
+      });
+    });
+
     it('[AC-006] should assign permissions successfully with transaction', async () => {
       roleRepo.findOne.mockResolvedValue(mockRole as any);
       permRepo.find.mockResolvedValue([mockPermission as any]);

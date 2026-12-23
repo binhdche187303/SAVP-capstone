@@ -17,6 +17,7 @@ import {
   PERMISSION_DEPENDENCIES,
   getPermissionDependencies,
 } from '../constants/permission-dependencies.constant.js';
+import { SYSTEM_ADMIN_ONLY_PERMISSIONS } from '../constants/system-admin-only-permissions.constant.js';
 
 @Injectable()
 export class RolePermissionsService {
@@ -159,6 +160,23 @@ export class RolePermissionsService {
         error: {
           code: 'PERMISSION_INACTIVE',
           details: { permissionId: inactivePerm.id },
+        },
+      });
+    }
+
+    const reserved =
+      role.roleCode === 'SYSTEM_ADMIN'
+        ? undefined
+        : permissions.find((p) =>
+            SYSTEM_ADMIN_ONLY_PERMISSIONS.has(p.permissionCode),
+          );
+    if (reserved) {
+      throw new UnprocessableEntityException({
+        success: false,
+        message: `Quyền '${reserved.permissionName}' chỉ dành cho Quản trị hệ thống, không gán được cho vai trò khác.`,
+        error: {
+          code: 'PERMISSION_SYSTEM_ADMIN_ONLY',
+          details: { permissionId: reserved.id },
         },
       });
     }
