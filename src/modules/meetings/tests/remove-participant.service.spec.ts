@@ -21,7 +21,6 @@ import { AuthzReadRepository } from '../../auth/repositories/authz-read.reposito
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { StorageService } from '../../storage/storage.service.js';
-import { UserEntity } from '../../accounts/entities/user.entity.js';
 import {
   MeetingParticipantEntity,
   ParticipantRole,
@@ -54,6 +53,7 @@ describe('MeetingsService.removeParticipant', () => {
   let service: MeetingsService;
   let dataSource: jest.Mocked<DataSource>;
   let em: jest.Mocked<EntityManager>;
+  let getEffectiveRolesAndPermissions: jest.Mock;
 
   const authUser = { userId: 'auth-user-uuid' };
   const targetUser = { userId: 'target-user-uuid' };
@@ -125,11 +125,10 @@ describe('MeetingsService.removeParticipant', () => {
         .mockResolvedValue({ notification: { id: 'notif-1' } }),
     };
 
-    const mockAuthzReadRepository = {
-      getEffectiveRolesAndPermissions: jest
-        .fn()
-        .mockResolvedValue({ roles: [], permissions: [] }),
-    };
+    getEffectiveRolesAndPermissions = jest
+      .fn()
+      .mockResolvedValue({ roles: [], permissions: [] });
+    const mockAuthzReadRepository = { getEffectiveRolesAndPermissions };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -137,7 +136,15 @@ describe('MeetingsService.removeParticipant', () => {
         { provide: WebsocketService, useValue: {} },
         { provide: GuestEmailService, useValue: {} },
         { provide: GuestInviteService, useValue: {} },
-        { provide: FaceProvisioningService, useValue: { provisionMeeting: jest.fn().mockResolvedValue(undefined), deprovisionMeeting: jest.fn().mockResolvedValue(undefined), provisionParticipant: jest.fn().mockResolvedValue(undefined), deprovisionParticipant: jest.fn().mockResolvedValue(undefined) } },
+        {
+          provide: FaceProvisioningService,
+          useValue: {
+            provisionMeeting: jest.fn().mockResolvedValue(undefined),
+            deprovisionMeeting: jest.fn().mockResolvedValue(undefined),
+            provisionParticipant: jest.fn().mockResolvedValue(undefined),
+            deprovisionParticipant: jest.fn().mockResolvedValue(undefined),
+          },
+        },
         MeetingsService,
         { provide: DataSource, useValue: dataSource },
         WarningTokenUtil,
@@ -508,17 +515,12 @@ describe('MeetingsService.removeParticipant', () => {
   it('T030: should throw 409 when Admin targets Host', async () => {
     const meeting = mockMeeting();
 
-    const qb = {
-      innerJoin: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      getOne: jest.fn().mockResolvedValue({ id: adminUser.userId }),
-    };
+    getEffectiveRolesAndPermissions.mockResolvedValue({
+      roles: [],
+      permissions: ['meeting.participant.remove'],
+    });
 
     dataSource.getRepository.mockImplementation((entity) => {
-      if (entity === UserEntity) {
-        return { createQueryBuilder: jest.fn().mockReturnValue(qb) };
-      }
       if (entity === MeetingEntity) {
         return { findOne: jest.fn().mockResolvedValue(meeting) };
       }
