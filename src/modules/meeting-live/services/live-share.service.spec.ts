@@ -9,6 +9,7 @@ import type {
   ShareRow,
 } from '../meeting-live.repository.js';
 import type { LiveMeeting, LiveShare } from '../meeting-live.types.js';
+import type { NotificationsService } from '../../notifications/notifications.service.js';
 import { LINK_TOKEN_REGEX } from '../utils/live-secret.util.js';
 import type { LiveAccessService } from './live-access.service.js';
 import { LiveShareService } from './live-share.service.js';
@@ -90,6 +91,9 @@ function setup(over: { secret?: string } = {}) {
     invalidate: jest.fn(),
   };
   const audit = { logSecurityEvent: jest.fn().mockResolvedValue(undefined) };
+  const notifications = {
+    createNotification: jest.fn().mockResolvedValue({}),
+  };
   const svc = new LiveShareService(
     repo as unknown as MeetingLiveRepository,
     access as unknown as LiveAccessService,
@@ -116,8 +120,9 @@ function setup(over: { secret?: string } = {}) {
       get: () => over.secret ?? SECRET,
     } as unknown as ConfigService,
     audit as unknown as AuditLogsService,
+    notifications as unknown as NotificationsService,
   );
-  return { svc, repo, access, audit, meeting, shares, redis };
+  return { notifications, svc, repo, access, audit, meeting, shares, redis };
 }
 
 const invite = async (s: ReturnType<typeof setup>, ...names: string[]) =>
@@ -153,6 +158,39 @@ describe('LiveShareService', () => {
       ]);
       expect(s.shares[0].userIds).toEqual(['u1', 'u2']);
       expect(s.access.invalidate).toHaveBeenCalledWith('m1');
+    });
+
+    it('báo cho từng tài khoản được chia sẻ, không kèm chuỗi link; báo lỗi vẫn tạo được link', async () => {
+      const s = setup();
+      s.notifications.createNotification.mockRejectedValue(new Error('x'));
+      const [share] = await s.svc.create('chutri', 'm1', {
+        kind: 'account',
+        userIds: ['u1', 'u2'],
+      });
+      expect(s.notifications.createNotification.mock.calls).toEqual([
+        [
+          {
+            notificationType: 'meeting_live_shared',
+            channel: 'in_app',
+            subject: 'Bạn được mời xem trực tiếp cuộc họp',
+            content: 'Giao ban, 08:00-09:00 23/12/2026, A107',
+            relatedEntityType: 'meeting',
+            relatedEntityId: 'm1',
+            recipientScope: 'user_list',
+            recipientUserIds: ['u1', 'u2'],
+            createdBy: 'chutri',
+          },
+        ],
+      ]);
+      expect(
+        JSON.stringify(s.notifications.createNotification.mock.calls),
+      ).not.toContain(share.token);
+    });
+
+    it('link mật khẩu không có tài khoản nên không báo', async () => {
+      const s = setup();
+      await invite(s, 'An');
+      expect(s.notifications.createNotification).not.toHaveBeenCalled();
     });
 
     it('mật khẩu: mời 2 người ra 2 link và 2 mật khẩu khác nhau', async () => {

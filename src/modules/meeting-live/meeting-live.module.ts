@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { AdministrationModule } from '../administration/administration.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { HgvisionModule } from '../hgvision/hgvision.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 import { LiveLinkController } from './controllers/live-link.controller.js';
 import { MeetingLiveController } from './controllers/meeting-live.controller.js';
 import { LiveViewerGuard } from './guards/live-viewer.guard.js';
@@ -23,6 +24,7 @@ import { LiveViewLogService } from './services/live-view-log.service.js';
     AuthModule,
     AdministrationModule,
     HgvisionModule,
+    NotificationsModule,
   ],
   controllers: [MeetingLiveController, LiveLinkController],
   providers: [

@@ -39,6 +39,12 @@ interface MeetingRow {
   attendance_status?: string | null;
 }
 
+/** Lượt quét ở máy điểm danh; id = lượt quét có ảnh, null khi không có ảnh. */
+interface KioskRow extends Omit<MeetingRow, 'id'> {
+  id: string | null;
+  kiosk_name: string | null;
+}
+
 interface ConfigRow {
   config_value: string | null;
 }
@@ -127,7 +133,7 @@ const vnDayBounds = (col: string) => `
 /**
  * UserJourneyService (UJN-001) — hành trình khuôn viên của 1 người trong 1 ngày.
  *
- * Ghép 3 KIỂU nguồn (KHÔNG phải 3 camera):
+ * Ghép 3 KIỂU nguồn (KHÔNG phải 3 camera), cùng lượt quét ở máy điểm danh (`attendance_events`):
  *   1. `gate_access_logs`        — xe qua cổng (chỉ log CÓ user_id: hành trình theo NGƯỜI)
  *   2. `iot_device_events`       — có mặt phòng họp qua face (ivss_face_event), GỘP PHIÊN
  *   3. `zone_presence_events`    — hiện diện khu vực, GOM MỌI ZONE của user
@@ -371,6 +377,45 @@ export class UserJourneyService {
     });
   }
 
+  /** Quét ở máy điểm danh: mốc thời gian, không phải khoảng có mặt. Quét lại trong vài phút gộp một dòng. */
+  private groupKioskScans(
+    rows: KioskRow[],
+    gapSeconds: number,
+  ): UserJourneyEventDto[] {
+    const out: UserJourneyEventDto[] = [];
+    let lastMs = 0;
+    for (const r of rows) {
+      const ms = new Date(r.event_time).getTime();
+      const cur = out[out.length - 1];
+      const same =
+        cur?.meetingId === r.meeting_id && cur?.deviceName === r.kiosk_name;
+      if (same && ms - lastMs <= gapSeconds * 1000) {
+        cur.eventCount! += 1;
+        cur.sourceEventId ??= r.id;
+      } else {
+        const status = ATTENDANCE_LABELS[r.attendance_status ?? ''];
+        out.push({
+          time: this.toIso(r.event_time),
+          type: 'meeting',
+          source: 'kiosk',
+          direction: 'session',
+          detail: `Điểm danh họp "${r.meeting_title}" tại ${r.room_name ?? 'phòng không rõ'}${status ? ` — ${status}` : ''}`,
+          zoneName: null,
+          plateNumber: null,
+          roomName: r.room_name,
+          meetingId: r.meeting_id,
+          meetingTitle: r.meeting_title,
+          sourceEventId: r.id,
+          deviceId: null,
+          deviceName: r.kiosk_name,
+          eventCount: 1,
+        });
+      }
+      lastMs = ms;
+    }
+    return out;
+  }
+
   async getUserJourney(
     userId: string,
     date?: string,
@@ -464,6 +509,24 @@ export class UserJourneyService {
       params,
     );
 
+    // ── Máy điểm danh: chỉ khi điểm danh còn hiệu lực, cùng điều kiện với nguồn 2 ──
+    const kioskRows: KioskRow[] = await this.dataSource.manager.query(
+      `SELECT s.id, ae.event_time, r.room_name, m.id::text AS meeting_id, m.title AS meeting_title,
+              a.attendance_status, k.name AS kiosk_name
+         FROM attendance_events ae
+         JOIN meetings m ON m.id = ae.meeting_id AND m.deleted_at IS NULL AND m.status <> 'cancelled'
+         JOIN attendance_records a ON a.id = ae.attendance_record_id
+              AND a.attendance_status NOT IN ('absent', 'invalidated')
+         LEFT JOIN rooms r ON r.id = ae.room_id AND r.deleted_at IS NULL
+         LEFT JOIN attendance_kiosks k ON k.id::text = ae.metadata_json->>'kioskId'
+         LEFT JOIN attendance_kiosk_scans s
+                ON s.kiosk_id = k.id AND s.scanned_at = ae.event_time AND s.user_id = ae.user_id
+               AND s.meeting_id = ae.meeting_id AND s.media_file_id IS NOT NULL
+        WHERE ae.source_type = 'kiosk' AND ae.user_id = $1${vnDayBounds('ae.event_time')}
+        ORDER BY ae.event_time ASC`,
+      params,
+    );
+
     const gateEvents: UserJourneyEventDto[] = gateRows.map((r) => {
       const plate = r.plate_number ?? 'không rõ biển';
       const zone = r.zone_name ?? 'cổng không rõ';
@@ -482,10 +545,11 @@ export class UserJourneyService {
       };
     });
 
-    const meetingEvents = this.groupFaceSessions(
-      meetingRows,
-      await this.getGapThresholdSeconds(),
-    );
+    const gapSeconds = await this.getGapThresholdSeconds();
+    const meetingEvents = [
+      ...this.groupFaceSessions(meetingRows, gapSeconds),
+      ...this.groupKioskScans(kioskRows, gapSeconds),
+    ];
 
     const zoneEvents: UserJourneyEventDto[] = zoneRows.map((r) => {
       const zone = r.zone_name ?? 'khu vực không rõ';

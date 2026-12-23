@@ -16,6 +16,8 @@ export interface UserJourneyEventDto {
    */
   time: string;
   type: UserJourneyEventType;
+  /** 'kiosk' = quét ở máy điểm danh (type='meeting', một mốc giờ, không có endTime/durationMs). */
+  source?: 'kiosk';
   /**
    * gate: enter|leave · zone: appear|disappear · meeting: luôn `'session'`
    * (V2 gộp phiên nên không còn enter/leave lẻ). Null nếu nguồn không ghi.

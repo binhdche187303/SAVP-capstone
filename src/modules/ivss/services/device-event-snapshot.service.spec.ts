@@ -117,7 +117,7 @@ describe('DeviceEventSnapshotService (F-F)', () => {
       ['EMPLOYEE', 'nguoi-khac', false],
       ['MANAGER', 'nguoi-khac', false],
       ['GUARD', 'nguoi-khac', false],
-      ['SYSTEM_ADMIN', 'nguoi-khac', false],
+      ['SYSTEM_ADMIN', 'nguoi-khac', true],
     ])('%s (%s) xem được: %s', async (role, caller, allowed) => {
       wire({ event: [], scan: [scan] });
       roleOf(role);

@@ -19,6 +19,7 @@ describe('UserJourneyService (UJN-001)', () => {
       meeting?: any[];
       zone?: any[];
       config?: any[];
+      kiosk?: any[];
     } = {},
   ): void => {
     captured = [];
@@ -26,6 +27,8 @@ describe('UserJourneyService (UJN-001)', () => {
       captured.push({ sql, params });
       if (sql.includes('FROM users'))
         return Promise.resolve(over.user ?? [{ full_name: 'Bui Van Long' }]);
+      if (sql.includes('FROM attendance_events'))
+        return Promise.resolve(over.kiosk ?? []);
       if (sql.includes('FROM gate_access_logs'))
         return Promise.resolve(over.gate ?? []);
       if (sql.includes('FROM zone_presence_events'))
@@ -113,6 +116,52 @@ describe('UserJourneyService (UJN-001)', () => {
     expect(r.zoneCount).toBe(1);
     expect(r.fullName).toBe('Bui Van Long');
     expect(r.date).toBe('2026-07-29');
+  });
+
+  describe('quét ở máy điểm danh', () => {
+    const scan = (time: string, id: string | null) => ({
+      ...face(time),
+      id,
+      meeting_title: 'Giao ban',
+      attendance_status: 'late',
+      kiosk_name: 'Máy A102',
+    });
+
+    it('là một dòng riêng trong hành trình, có tên máy, ảnh và cuộc họp', async () => {
+      wire({
+        kiosk: [scan('2026-07-29T03:05:00.000Z', 'luot-quet')],
+        meeting: [face('2026-07-29T03:00:00.000Z', 'enter')],
+      });
+      const r = await service.getUserJourney(USER_ID, '2026-07-29');
+      expect(r.meetingCount).toBe(2);
+      expect(r.events[1]).toMatchObject({
+        time: '2026-07-29T03:05:00.000Z',
+        type: 'meeting',
+        source: 'kiosk',
+        detail: 'Điểm danh họp "Giao ban" tại Phòng A102 — Đi trễ',
+        sourceEventId: 'luot-quet',
+        deviceName: 'Máy A102',
+        roomName: 'Phòng A102',
+        meetingTitle: 'Giao ban',
+        eventCount: 1,
+      });
+      expect(r.events[0].source).toBeUndefined();
+    });
+
+    it('quét lại trong vài phút gộp một dòng, giữ ảnh lần đầu; không có ảnh thì để trống', async () => {
+      wire({
+        kiosk: [
+          scan('2026-07-29T03:05:00.000Z', 'luot-quet'),
+          scan('2026-07-29T03:07:00.000Z', null),
+          scan('2026-07-29T05:00:00.000Z', null),
+        ],
+      });
+      const { events } = await service.getUserJourney(USER_ID, '2026-07-29');
+      expect(events.map((e) => [e.eventCount, e.sourceEventId])).toEqual([
+        [2, 'luot-quet'],
+        [1, null],
+      ]);
+    });
   });
 
   it('map đúng field theo từng type (gate có plate, meeting có room+meetingId, zone có zoneName)', async () => {

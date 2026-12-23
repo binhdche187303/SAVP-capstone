@@ -51,8 +51,8 @@ export interface DeviceEventSnapshot {
 // GUARD: bảo vệ xem ảnh xe/khuôn mặt mọi sự kiện cổng (trang Xe vào ra, Trực cổng) — sự kiện
 // ANPR không có userId nên trước đây GUARD luôn bị SELF_ONLY → "Không có ảnh" (2026-11-26).
 const ELEVATED_ROLES = ['SYSTEM_ADMIN', 'BUSINESS_ADMIN', 'MANAGER', 'GUARD'];
-/** Ảnh lúc quét ở máy điểm danh: chỉ quản trị nghiệp vụ và chính người đó. */
-const KIOSK_PHOTO_ROLES = ['BUSINESS_ADMIN'];
+/** Ảnh lúc quét ở máy điểm danh: chỉ quản trị và chính người đó. */
+const KIOSK_PHOTO_ROLES = ['BUSINESS_ADMIN', 'SYSTEM_ADMIN'];
 
 /**
  * DeviceEventSnapshotService (F-F) — đọc ảnh snapshot đã lưu bởi F-B/F-C/F-D

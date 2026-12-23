@@ -1,10 +1,15 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 import { AuditLogSeverity } from '../../administration/entities/audit-log.entity.js';
 import { AuditLogsService } from '../../administration/services/audit-logs.service.js';
+import {
+  NotificationChannel,
+  NotificationType,
+} from '../../notifications/entities/notification.entity.js';
+import { NotificationsService } from '../../notifications/notifications.service.js';
 import { RedisService } from '../../redis/redis.service.js';
 import type { CreateLiveSharesDto } from '../dto/create-live-shares.dto.js';
 import { liveError, liveRedisKey } from '../meeting-live.constants.js';
@@ -70,6 +75,8 @@ const blocked = () =>
 
 @Injectable()
 export class LiveShareService {
+  private readonly logger = new Logger(LiveShareService.name);
+
   constructor(
     private readonly repo: MeetingLiveRepository,
     private readonly access: LiveAccessService,
@@ -77,6 +84,7 @@ export class LiveShareService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly audit: AuditLogsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async create(
@@ -163,7 +171,46 @@ export class LiveShareService {
         recipients: s.recipients,
       });
     }
+    if (dto.kind === 'account')
+      await this.notify(userId, meeting, dto.userIds!);
     return drafts.map((s, i) => ({ id: ids[i], ...s }));
+  }
+
+  /** Báo trên web để người được chia sẻ tự mở, không cần chờ gửi link. Không đưa chuỗi link vào đây. */
+  private async notify(
+    createdBy: string,
+    meeting: LiveMeeting,
+    userIds: string[],
+  ): Promise<void> {
+    const tz = { timeZone: 'Asia/Ho_Chi_Minh' };
+    const hm = (at: Date) =>
+      at.toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+        ...tz,
+      });
+    const day = meeting.startTime.toLocaleDateString('en-GB', tz);
+    const when = `${hm(meeting.startTime)}-${hm(meeting.endTime)} ${day}`;
+    try {
+      await this.notifications.createNotification({
+        notificationType: NotificationType.MEETING_LIVE_SHARED,
+        channel: NotificationChannel.IN_APP,
+        subject: 'Bạn được mời xem trực tiếp cuộc họp',
+        content: [`${meeting.title}, ${when}`, meeting.roomName]
+          .filter(Boolean)
+          .join(', '),
+        relatedEntityType: 'meeting',
+        relatedEntityId: meeting.id,
+        recipientScope: 'user_list',
+        recipientUserIds: userIds,
+        createdBy,
+      });
+    } catch (e) {
+      this.logger.warn(
+        `Không báo được cho người xem live: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
 
   async list(userId: string, meetingId: string): Promise<ShareRow[]> {

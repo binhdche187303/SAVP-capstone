@@ -105,6 +105,64 @@ describe('IvssPresenceQueryService (IPD-001 #41+#42)', () => {
   const dur = async () =>
     (await service.getUserPresence('m1', 'u1', ADMIN_CALLER))!;
 
+  describe('quét ở máy điểm danh', () => {
+    const scan = (hhmm: string) => ({
+      ...ev(hhmm, 'enter'),
+      source: 'kiosk',
+      device_name: 'Máy A107',
+    });
+    const minutes = async () => {
+      const { duration } = await dur();
+      return [duration.durationMs / MIN, duration.method];
+    };
+
+    it('không có lượt ra: tính có mặt từ lúc quét tới hết họp, ghi là ước tính', async () => {
+      wire({ events: [scan('09:10')] });
+      expect(await minutes()).toEqual([50, 'approx']);
+    });
+
+    it('quét trước giờ họp: chỉ tính từ giờ bắt đầu', async () => {
+      wire({ events: [scan('08:45')] });
+      expect(await minutes()).toEqual([60, 'approx']);
+    });
+
+    it('đang họp: chỉ tính tới bây giờ, kể cả khi trạng thái còn là scheduled', async () => {
+      jest.useFakeTimers({ now: new Date(T('09:30')) });
+      try {
+        wire({ events: [scan('09:10')], status: 'scheduled' });
+        expect(await minutes()).toEqual([20, 'approx']);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('camera thấy ra thì dừng, quét lại thì tính tiếp; camera thấy vào giữa chừng không cắt mất', async () => {
+      wire({
+        events: [
+          scan('09:00'),
+          ev('09:10', 'enter'),
+          ev('09:20', 'leave'),
+          scan('09:40'),
+        ],
+      });
+      expect(await minutes()).toEqual([40, 'approx']);
+    });
+
+    it('trả nguồn và tên máy; không có ảnh thì id rỗng', async () => {
+      wire({ events: [{ ...scan('09:10'), id: null }] });
+      expect((await dur()).timeline.events).toEqual([
+        {
+          id: null,
+          at: T('09:10'),
+          direction: 'enter',
+          similarity: null,
+          source: 'kiosk',
+          deviceName: 'Máy A107',
+        },
+      ]);
+    });
+  });
+
   it('enter/leave sạch → 2 segment interval, duration = Σ', async () => {
     wire({
       events: [

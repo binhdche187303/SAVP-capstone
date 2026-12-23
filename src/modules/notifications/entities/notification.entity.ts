@@ -81,6 +81,8 @@ export enum NotificationType {
   // Lý do vắng / trễ / về sớm — gửi tới chủ trì/thư ký; kết quả duyệt gửi lại thành viên
   ATTENDANCE_EXCUSE_SUBMITTED = 'attendance_excuse_submitted',
   ATTENDANCE_EXCUSE_REVIEWED = 'attendance_excuse_reviewed',
+  // Chia sẻ trang live cuộc họp cho tài khoản.
+  MEETING_LIVE_SHARED = 'meeting_live_shared',
   VISITOR_OVERSTAY = 'visitor_overstay',
   VISITOR_MUST_LEAVE = 'visitor_must_leave',
   VISITOR_ZONE_VIOLATION = 'visitor_zone_violation',

@@ -4,11 +4,14 @@ import { AuthzReadRepository } from '../../auth/repositories/authz-read.reposito
 import { MANAGED_DEPARTMENTS_SQL } from '../../../common/utils/department-tree.util';
 
 interface RawEvt {
-  id: string;
+  /** null = lượt quét ở máy điểm danh không có ảnh. */
+  id: string | null;
   event_time: Date | string;
   direction: string | null;
   similarity: string | null;
   sz_uid: string | null;
+  source?: 'camera' | 'kiosk';
+  device_name?: string | null;
 }
 
 interface MeetingAccessEventRow {
@@ -294,10 +297,12 @@ export class IvssPresenceQueryService {
       segments: PresenceSegment[];
       absentGaps: Array<{ start: string; end: string }>;
       events: Array<{
-        id: string;
+        id: string | null;
         at: string;
         direction: string | null;
         similarity: string | null;
+        source?: 'kiosk';
+        deviceName?: string | null;
       }>;
       unmatchedCount: number;
     };
@@ -333,6 +338,10 @@ export class IvssPresenceQueryService {
           at: new Date(e.event_time).toISOString(),
           direction: e.direction,
           similarity: e.similarity, // SEC-01: metadata-only, KHÔNG ảnh
+          ...(e.source === 'kiosk' && {
+            source: e.source,
+            deviceName: e.device_name,
+          }),
         })),
         unmatchedCount,
       },
@@ -481,7 +490,7 @@ export class IvssPresenceQueryService {
               NULL AS zone_id,
               NULL AS zone_name,
               ae.device_id AS camera_id,
-              COALESCE(d2.device_name, ae.metadata_json->>'cameraName') AS camera_name,
+              COALESCE(d2.device_name, k2.name, ae.metadata_json->>'cameraName') AS camera_name,
               (
                 SELECT string_agg(DISTINCT cg2.group_name, ', ' ORDER BY cg2.group_name)
                   FROM camera_group_members cgm2
@@ -492,6 +501,7 @@ export class IvssPresenceQueryService {
          LEFT JOIN users u2 ON u2.id = ae.user_id
          LEFT JOIN rooms r2 ON r2.id = ae.room_id
          LEFT JOIN iot_devices d2 ON d2.id = ae.device_id
+         LEFT JOIN attendance_kiosks k2 ON ae.source_type = 'kiosk' AND k2.id::text = ae.metadata_json->>'kioskId'
         WHERE ae.meeting_id = $1
           AND ae.event_type IN ('check_in', 'check_out')
         ORDER BY event_time DESC
@@ -558,6 +568,8 @@ export class IvssPresenceQueryService {
     }> = [];
     let method: PresenceMethod = 'interval';
     let openEnter: number | null = null;
+    // Quét ở máy điểm danh trong phòng: coi như ở lại tới khi camera thấy ra (cùng cách với trang live).
+    let openIsKiosk = false;
     let clusterStart: number | null = null;
     let clusterLast: number | null = null;
     let lastActivity = 0;
@@ -594,6 +606,7 @@ export class IvssPresenceQueryService {
       const dir = e.direction;
       if (dir === 'enter') {
         flushCluster();
+        if (openEnter !== null && openIsKiosk) continue;
         if (openEnter !== null) {
           // B1: đóng enter cũ tại min(t, openEnter+gap) — KHÔNG kéo tới enter mới.
           const end = Math.max(Math.min(t, openEnter + gapMs), openEnter);
@@ -601,6 +614,8 @@ export class IvssPresenceQueryService {
           method = 'approx';
         }
         openEnter = t;
+        openIsKiosk = e.source === 'kiosk';
+        if (openIsKiosk) method = 'approx';
       } else if (dir === 'leave') {
         if (openEnter !== null) {
           flushCluster();
@@ -625,10 +640,9 @@ export class IvssPresenceQueryService {
 
     if (openEnter !== null) {
       // OQ-3 segment hở.
-      const ended = bound.status !== 'in_progress';
-      const endOrNow = ended ? bound.endMs : Math.min(Date.now(), bound.endMs);
+      const endOrNow = Math.min(Date.now(), bound.endMs);
       const closeAt = Math.max(
-        Math.min(endOrNow, lastActivity + gapMs),
+        openIsKiosk ? endOrNow : Math.min(endOrNow, lastActivity + gapMs),
         openEnter,
       );
       raw.push({ start: openEnter, end: closeAt, source: 'interval' });
@@ -733,13 +747,24 @@ export class IvssPresenceQueryService {
               e.event_time,
               e.payload_json->>'direction'  AS direction,
               e.payload_json->>'similarity' AS similarity,
-              e.payload_json->>'szUid'      AS sz_uid
+              e.payload_json->>'szUid'      AS sz_uid,
+              'camera' AS source,
+              NULL::text AS device_name
          FROM iot_device_events e
         WHERE e.event_type = 'ivss_face_event'
           AND e.meeting_id = $1
           AND e.payload_json->>'userId' = $2
           AND e.payload_json->>'matchState' = 'matched'
-        ORDER BY e.event_time ASC`,
+        UNION ALL
+       -- Quét ở máy điểm danh; id là lượt quét để lấy được ảnh.
+       SELECT s.id, ae.event_time, 'enter', s.score::text, NULL, 'kiosk', k.name
+         FROM attendance_events ae
+         LEFT JOIN attendance_kiosks k ON k.id::text = ae.metadata_json->>'kioskId'
+         LEFT JOIN attendance_kiosk_scans s
+                ON s.kiosk_id = k.id AND s.scanned_at = ae.event_time AND s.user_id = ae.user_id
+               AND s.meeting_id = ae.meeting_id AND s.media_file_id IS NOT NULL
+        WHERE ae.source_type = 'kiosk' AND ae.meeting_id = $1 AND ae.user_id = $2::uuid
+        ORDER BY event_time ASC`,
       [meetingId, userId],
     );
   }
