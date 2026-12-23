@@ -35,6 +35,10 @@ export const PLAYBACK_MAX_WINDOW_MS = 24 * 3600_000;
 /** Tải MP4 tối đa 1 giờ: HGVision ghép file khi tải, khoảng dài rất nặng. */
 export const PLAYBACK_MAX_DOWNLOAD_MS = 3600_000;
 const PLAYBACK_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+/** Đoạn video live giữ lại ngắn để nhiều người cùng xem một camera chỉ tải từ HGVision một lần. */
+const LIVE_SEGMENT_TTL_MS = 10_000;
+const LIVE_SEGMENT_MAX_ENTRIES = 60;
+const LIVE_SEGMENT_MAX_BYTES = 100 * 1024 * 1024;
 
 interface HgSegment {
   start_ms: number;
@@ -93,6 +97,18 @@ export interface CameraOverviewItem {
   } | null;
   /** Path trên BE (đã gồm /api/v1) để FE phát HLS qua proxy; null nếu camera không có live. */
   liveUrl: string | null;
+}
+
+export interface LiveMediaFile {
+  status: number;
+  contentType: string;
+  body: Buffer;
+}
+
+interface LiveSegmentEntry {
+  at: number;
+  bytes: number;
+  value: Promise<LiveMediaFile>;
 }
 
 export interface HgvisionConnectionStatus {
@@ -650,6 +666,85 @@ export class HgvisionCameraService {
     return { status: res.status, contentType: type, body: res.body, headers };
   }
 
+  private readonly liveSegments = new Map<string, LiveSegmentEntry>();
+
+  /**
+   * Video live của ĐÚNG một camera, dùng khi người xem không có quyền camera chung (trang live
+   * cuộc họp). `path` null = playlist gốc; khác null thì phải nằm trong thư mục luồng của camera đó.
+   */
+  async liveMedia(
+    cameraName: string,
+    path: string | null,
+    toProxy: (path: string) => string,
+  ): Promise<LiveMediaFile> {
+    const { upstream, source } = await this.liveSource(cameraName);
+    const target = path ?? upstream;
+    if (path !== null && !isInLiveDir(path, upstream)) {
+      throw new BadRequestException('Đường dẫn media không hợp lệ');
+    }
+    const isPlaylist = (type: string) =>
+      /mpegurl/i.test(type) || /\.m3u8(\?|$)/i.test(target);
+    const load = async (): Promise<LiveMediaFile> => {
+      const res = await this.call(() =>
+        this.client.fetchPublicMedia(target, undefined, source),
+      );
+      const contentType =
+        res.headers.get('content-type') ?? 'application/octet-stream';
+      if (path !== null && !isPlaylist(contentType)) {
+        return { status: res.status, contentType, body: res.body };
+      }
+      const body = res.body.toString('utf8');
+      assertHlsPlaylist(body);
+      return {
+        status: 200,
+        contentType: 'application/vnd.apple.mpegurl',
+        body: Buffer.from(rewritePlaylist(body, target, source, toProxy)),
+      };
+    };
+    if (path === null || isPlaylist('')) return load();
+    return this.cachedLiveSegment(`${source}:${target}`, load);
+  }
+
+  private cachedLiveSegment(
+    key: string,
+    load: () => Promise<LiveMediaFile>,
+  ): Promise<LiveMediaFile> {
+    const now = Date.now();
+    for (const [k, e] of this.liveSegments) {
+      if (now - e.at >= LIVE_SEGMENT_TTL_MS) this.liveSegments.delete(k);
+    }
+    const hit = this.liveSegments.get(key);
+    if (hit) return hit.value;
+
+    const entry: LiveSegmentEntry = { at: now, bytes: 0, value: load() };
+    this.liveSegments.set(key, entry);
+    entry.value.then(
+      (file) => {
+        entry.bytes = file.body.length;
+        this.trimLiveSegments();
+      },
+      () => {
+        if (this.liveSegments.get(key) === entry) this.liveSegments.delete(key);
+      },
+    );
+    return entry.value;
+  }
+
+  private trimLiveSegments(): void {
+    let bytes = 0;
+    for (const e of this.liveSegments.values()) bytes += e.bytes;
+    for (const [k, e] of this.liveSegments) {
+      if (
+        bytes <= LIVE_SEGMENT_MAX_BYTES &&
+        this.liveSegments.size <= LIVE_SEGMENT_MAX_ENTRIES
+      ) {
+        return;
+      }
+      this.liveSegments.delete(k);
+      bytes -= e.bytes;
+    }
+  }
+
   // ───────────── Xem lại (playback) ─────────────
 
   /**
@@ -874,6 +969,42 @@ export function assertMediaPath(path: string): void {
   if (!ok) throw new BadRequestException('Đường dẫn media không hợp lệ');
 }
 
+// eslint-disable-next-line no-control-regex -- cố ý tìm ký tự điều khiển
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+
+/**
+ * `path` có phải file nằm trong thư mục chứa playlist live của camera hay không. Chặn cả các
+ * cách viết mã hóa để thoát thư mục (`%2e%2e`, `%2f`, `%5c`, mã hóa hai lần).
+ */
+export function isInLiveDir(path: string, upstreamPlaylist: string): boolean {
+  // fetch() lặng lẽ bỏ tab/xuống dòng khỏi URL, nên phải chặn chúng rồi mới so đường dẫn.
+  if (CONTROL_CHARS.test(path)) return false;
+  const pathname = path.split('?')[0];
+  const upstream = upstreamPlaylist.split('?')[0];
+  const dir = upstream.slice(0, upstream.lastIndexOf('/') + 1);
+  if (dir.length <= 1 || !pathname.startsWith(dir)) return false;
+  const rest = pathname.slice(dir.length);
+  if (!rest) return false;
+  let decoded: string;
+  let resolved: URL;
+  try {
+    decoded = decodeURIComponent(rest);
+    resolved = new URL(path, 'http://hgvision.local');
+  } catch {
+    return false;
+  }
+  // Đường dẫn mà fetch() thật sự gọi cũng phải còn nằm trong thư mục của camera.
+  const realDir = new URL(dir, 'http://hgvision.local').pathname;
+  return (
+    resolved.host === 'hgvision.local' &&
+    resolved.pathname.startsWith(realDir) &&
+    !decoded.includes('..') &&
+    !/[%\\]/.test(decoded) &&
+    !CONTROL_CHARS.test(decoded) &&
+    !/%2f/i.test(rest)
+  );
+}
+
 /**
  * Xác định luồng live của camera. HGVision (OpenAPI) trả `live_hls_path` là TÊN path trên
  * MediaMTX (vd `afcd30ac-…` hoặc `…_sub`), không phải URL ⇒ phát qua HGVISION_HLS_BASE_URL
@@ -917,13 +1048,14 @@ export function rewritePlaylist(
   body: string,
   playlistPath: string,
   source: MediaSource = 'api',
+  toProxy: (path: string) => string = (path) =>
+    `${API_PREFIX}/hgvision/stream?path=${encodeURIComponent(path)}${source === 'hls' ? '&src=hls' : ''}`,
 ): string {
   const base = new URL(playlistPath, 'http://hg.local');
-  const src = source === 'hls' ? '&src=hls' : '';
   const proxied = (uri: string) => {
     const u = new URL(uri, base);
     if (u.host !== 'hg.local') return uri; // URL ngoài: giữ nguyên, không proxy
-    return `${API_PREFIX}/hgvision/stream?path=${encodeURIComponent(u.pathname + u.search)}${src}`;
+    return toProxy(u.pathname + u.search);
   };
   return body
     .split(/\r?\n/)

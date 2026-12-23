@@ -8,9 +8,10 @@ const ROOM_A114 = 'f9b2f435-6cea-4aa5-a6e3-898d10b58d40';
 describe('MeetingAttendanceReconcileService', () => {
   let calls: Array<{ sql: string; params: unknown[] }>;
   let sightings: Array<Record<string, unknown>>;
-  let existing: Array<{ id: string }>;
+  let existing: Array<Record<string, unknown>>;
   let meetings: Array<Record<string, unknown>>;
   let servedRows: Array<Record<string, unknown>>;
+  let insertRows: Array<{ id: string }>;
   let service: MeetingAttendanceReconcileService;
 
   const start = new Date('2026-12-18T08:30:00.000Z'); // 15:30 VN
@@ -21,6 +22,7 @@ describe('MeetingAttendanceReconcileService', () => {
     sightings = [];
     existing = [];
     servedRows = [];
+    insertRows = [{ id: 'rec-1' }];
     meetings = [
       {
         id: 'm-a102',
@@ -43,13 +45,17 @@ describe('MeetingAttendanceReconcileService', () => {
       if (sql.includes('FROM meetings m')) return Promise.resolve(meetings);
       if (sql.includes('FROM meeting_participants mp'))
         return Promise.resolve(sightings);
-      if (sql.startsWith('SELECT id FROM attendance_records'))
+      if (sql.startsWith('SELECT id, check_in_method'))
         return Promise.resolve(existing);
       if (sql.includes('INSERT INTO attendance_records'))
-        return Promise.resolve([{ id: 'rec-1' }]);
+        return Promise.resolve(insertRows);
       return Promise.resolve([]);
     });
-    const dataSource = { manager: { query } } as unknown as DataSource;
+    const dataSource = {
+      manager: { query },
+      transaction: (cb: (m: { query: typeof query }) => unknown) =>
+        cb({ query }),
+    } as unknown as DataSource;
     const config = {
       get: jest.fn((_k: string, def?: unknown) => def),
     } as unknown as ConfigService;
@@ -108,6 +114,81 @@ describe('MeetingAttendanceReconcileService', () => {
     expect(inserted()).toHaveLength(0);
     const upd = calls.find((c) => c.sql.includes('UPDATE attendance_records'))!;
     expect(upd.sql).not.toMatch(/attendance_status|is_late/);
+  });
+
+  describe('bản ghi do máy điểm danh tạo, camera định danh muộn', () => {
+    const seenAt = (hhmm: string) => {
+      const at = new Date(`2026-12-18T${hhmm}:00Z`);
+      sightings = [
+        { user_id: 'u1', first_at: at, last_at: at, device_id: 'bridge' },
+      ];
+    };
+    const kioskRecord = (over: Record<string, unknown> = {}) => {
+      existing = [
+        {
+          id: 'rec-9',
+          check_in_method: 'kiosk',
+          check_in_time: new Date('2026-12-18T08:41:00Z'),
+          attendance_status: 'late',
+          verified_by: null,
+          ...over,
+        },
+      ];
+    };
+    const moved = () =>
+      calls.filter(
+        (c) =>
+          c.sql.includes('UPDATE attendance_records') &&
+          c.sql.includes('check_in_time ='),
+      );
+
+    it('camera thấy trước giờ họp → dời giờ vào, hết trễ', async () => {
+      seenAt('08:27');
+      kioskRecord();
+      await service.reconcile();
+      expect(moved().map((c) => c.params)).toEqual([
+        ['rec-9', new Date('2026-12-18T08:27:00Z'), false, 0, 'present'],
+      ]);
+    });
+
+    it('camera thấy sớm hơn nhưng vẫn quá ân hạn → trễ ít hơn', async () => {
+      seenAt('08:38');
+      kioskRecord();
+      await service.reconcile();
+      expect(moved()[0].params).toEqual([
+        'rec-9',
+        new Date('2026-12-18T08:38:00Z'),
+        true,
+        8,
+        'late',
+      ]);
+    });
+
+    it.each([
+      ['camera thấy muộn hơn máy', '08:43', {}],
+      ['đã sửa tay', '08:27', { verified_by: 'u9' }],
+      ['bản ghi của camera', '08:27', { check_in_method: 'door_camera' }],
+      ['đã về sớm', '08:27', { attendance_status: 'left_early' }],
+    ])('%s → giữ nguyên giờ vào', async (_ten, time, over) => {
+      seenAt(time);
+      kioskRecord(over);
+      await service.reconcile();
+      expect(moved()).toEqual([]);
+    });
+  });
+
+  it('máy điểm danh vừa ghi trước → không đếm, không thêm sự kiện', async () => {
+    sightings = [
+      { user_id: 'u1', first_at: start, last_at: start, device_id: 'bridge' },
+    ];
+    insertRows = [];
+    expect((await service.reconcile()).created).toBe(0);
+    expect(
+      calls.some((c) => c.sql.includes('INSERT INTO attendance_events')),
+    ).toBe(false);
+    expect(calls.some((c) => c.sql.includes('pg_advisory_xact_lock'))).toBe(
+      true,
+    );
   });
 
   it('phòng không có camera nào gắn → bỏ qua, không truy vấn hành trình', async () => {

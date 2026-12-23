@@ -357,7 +357,10 @@ export class HgvisionClient {
     range?: string,
     source: MediaSource = 'api',
   ): Promise<{ status: number; headers: Headers; body: Buffer }> {
-    if (!path.startsWith('/') || path.startsWith('//')) {
+    // fetch() bỏ tab/xuống dòng khỏi URL: ".<tab>." sẽ thành ".." và lọt qua mọi bước kiểm tra trước đó.
+    // eslint-disable-next-line no-control-regex -- cố ý tìm ký tự điều khiển
+    const hasControlChar = /[\x00-\x1f\x7f]/.test(path);
+    if (!path.startsWith('/') || path.startsWith('//') || hasControlChar) {
       throw new HgvisionError('Đường dẫn media không hợp lệ.', 400);
     }
     const base = source === 'hls' ? this.deps.hlsBaseUrl : this.deps.baseUrl;

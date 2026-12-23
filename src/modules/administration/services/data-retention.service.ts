@@ -12,6 +12,7 @@ export const SNAPSHOT_ENTITY_TYPES = [
   'anpr_device_event',
   'camera_face_event',
   'crowd_alert_snapshot',
+  'attendance_kiosk_scan', // ảnh lúc quét ở máy điểm danh
 ] as const;
 
 export interface RetentionPolicy {

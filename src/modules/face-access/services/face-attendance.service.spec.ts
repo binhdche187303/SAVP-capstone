@@ -74,6 +74,7 @@ describe('FaceAttendanceService (FAT-001)', () => {
 
   beforeEach(async () => {
     dsMock = { manager: { query: jest.fn() } };
+    dsMock.transaction = (cb: (m: any) => unknown) => cb(dsMock.manager);
     wsMock = { emitToRoom: jest.fn() };
     watchlistMock = {
       checkPersonWatchlist: jest.fn().mockResolvedValue(undefined),
@@ -95,13 +96,27 @@ describe('FaceAttendanceService (FAT-001)', () => {
 
   afterEach(() => jest.clearAllMocks());
 
+  it('máy điểm danh vừa ghi trước → không thêm sự kiện, không báo lại', async () => {
+    const base = router();
+    dsMock.manager.query.mockImplementation((sql: string) =>
+      sql.includes('INSERT INTO attendance_records')
+        ? Promise.resolve([])
+        : base(sql),
+    );
+    await service.onVerify(input());
+    expect(
+      calls(dsMock.manager.query, 'INSERT INTO attendance_events'),
+    ).toHaveLength(0);
+    expect(wsMock.emitToRoom).not.toHaveBeenCalled();
+  });
+
   it('AC-001 happy đúng giờ: INSERT present + event check_in', async () => {
     dsMock.manager.query.mockImplementation(router());
     await service.onVerify(input());
     const ins = calls(dsMock.manager.query, 'INSERT INTO attendance_records');
     expect(ins.length).toBe(1);
     // params: [meetingId,userId,verifyTime,isLate,lateMinutes,status]
-    expect(ins[0][1]).toEqual([
+    expect(ins[0][1].slice(0, 6)).toEqual([
       'm1',
       'u1',
       input().verifyTime,

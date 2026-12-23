@@ -55,6 +55,8 @@ import { CameraGroupsModule } from './modules/camera-groups/camera-groups.module
 import { DeviceAlertModule } from './modules/device-alert/device-alert.module';
 import { SearchModule } from './modules/search/search.module';
 import { GuestAccessModule } from './modules/guest-access/guest-access.module';
+import { MeetingLiveModule } from './modules/meeting-live/meeting-live.module';
+import { AttendanceKioskModule } from './modules/attendance-kiosk/attendance-kiosk.module';
 import { VisitorsModule } from './modules/visitors/visitors.module';
 import { VisitorHooksModule } from './modules/visitors/visitor-hooks.module';
 
@@ -150,6 +152,8 @@ void loadDevModule; // suppress unused warning
     DeviceAlertModule, // Camera online → offline → security_alerts device_error + thông báo SA/BA
     SearchModule, // SRCH-01: tìm kiếm tổng hợp đa nguồn (zone/device/vehicle/user/meeting)
     GuestAccessModule,
+    MeetingLiveModule,
+    AttendanceKioskModule, // máy điểm danh đặt tại phòng họp
     // GLA-001: khách ngoài công ty truy cập live-meeting qua magic link + OTP
     VisitorsModule, // VIS-BE-001 — gate bằng VISITORS_ENABLED (mặc định tắt)
     VisitorHooksModule, // cầu nối ivss/face-access → phân hệ Khách (token VISITOR_FACE_EVENT_HOOK)

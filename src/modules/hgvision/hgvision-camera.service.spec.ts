@@ -5,6 +5,7 @@ import { HgvisionClient, HgvisionError } from './hgvision.client';
 import {
   assertHlsPlaylist,
   assertMediaPath,
+  isInLiveDir,
   maskUrlCredentials,
   resolveLiveSource,
   HgvisionCameraService,
@@ -349,5 +350,118 @@ describe('helpers', () => {
     expect(() => toUpstreamPath('http://evil:1/x.m3u8', base)).toThrow(
       BadRequestException,
     );
+  });
+});
+
+describe('isInLiveDir (luồng live /abc/index.m3u8)', () => {
+  const inDir = (p: string) => isInLiveDir(p, '/abc/index.m3u8');
+
+  it.each(['/abc/seg1.mp4', '/abc/video1_stream.m3u8?session=1', '/abc/a%20b.mp4'])(
+    'cho %s',
+    (p) => expect(inDir(p)).toBe(true),
+  );
+
+  it.each([
+    '/abcd/seg1.mp4',
+    '/other/seg1.mp4',
+    '/abc/../other/x.mp4',
+    '/abc/%2e%2e/other/x.mp4',
+    '/abc/%252e%252e/x.mp4',
+    '/abc/..%2fother/x.mp4',
+    '/abc\\..\\x.mp4',
+    '/abc/%5c..%5cx.mp4',
+    '//evil.com/abc/x.mp4',
+    'http://evil.com/abc/x.mp4',
+    '/api/playback/playlist?camera_name=x',
+    '/api/recording/1',
+    '/abc/%zz',
+    // fetch() bỏ tab/xuống dòng trước khi đọc đường dẫn nên ".<tab>." thành "..".
+    '/abc/.\t./other/x.mp4',
+    '/abc/.\n./other/x.mp4',
+    '/abc/.\r./other/x.mp4',
+    '/abc/.%09./other/x.mp4',
+    '/\t/evil.com/abc/x.mp4',
+    '/abc/x\0.mp4',
+    '/abc/',
+    '',
+  ])('chặn %p', (p) => expect(inDir(p)).toBe(false));
+
+  it('luồng nằm ở gốc thì không cho file nào (không xác định được thư mục riêng)', () =>
+    expect(isInLiveDir('/seg.mp4', '/index.m3u8')).toBe(false));
+});
+
+describe('liveMedia: video của đúng một camera', () => {
+  const toProxy = (p: string) => `/xem?path=${encodeURIComponent(p)}`;
+  const playlist = {
+    status: 200,
+    headers: new Headers({ 'content-type': 'application/vnd.apple.mpegurl' }),
+    body: Buffer.from('#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\nseg7.mp4\n'),
+  };
+  const segment = {
+    status: 200,
+    headers: new Headers({ 'content-type': 'video/mp4' }),
+    body: Buffer.from('video'),
+  };
+  const mk = (fetchPublicMedia: jest.Mock) => {
+    const client = mkClient({
+      listCameras: jest.fn().mockResolvedValue([
+        { camera_name: 'Cam A', status: 'Online', live_hls_path: 'abc' },
+      ]),
+      fetchPublicMedia,
+    });
+    return { client, svc: mkSvc(client) };
+  };
+
+  it('playlist gốc: viết lại mọi URI bằng toProxy', async () => {
+    const { svc, client } = mk(jest.fn().mockResolvedValue(playlist));
+    const out = await svc.liveMedia('Cam A', null, toProxy);
+    expect(client.fetchPublicMedia).toHaveBeenCalledWith(
+      '/abc/index.m3u8',
+      undefined,
+      'hls',
+    );
+    expect(out.contentType).toBe('application/vnd.apple.mpegurl');
+    expect(out.body.toString()).toBe(
+      '#EXTM3U\n#EXT-X-MAP:URI="/xem?path=%2Fabc%2Finit.mp4"\n/xem?path=%2Fabc%2Fseg7.mp4\n',
+    );
+  });
+
+  it('path ngoài thư mục của camera → 400, không gọi HGVision', async () => {
+    const { svc, client } = mk(jest.fn());
+    await expect(
+      svc.liveMedia('Cam A', '/khac/seg.mp4', toProxy),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(client.fetchPublicMedia).not.toHaveBeenCalled();
+  });
+
+  it('nhiều người cùng xem: một đoạn chỉ tải từ HGVision một lần', async () => {
+    const { svc, client } = mk(jest.fn().mockResolvedValue(segment));
+    const get = () => svc.liveMedia('Cam A', '/abc/seg7.mp4', toProxy);
+    const [a, b] = await Promise.all([get(), get()]);
+    await get();
+    expect(client.fetchPublicMedia).toHaveBeenCalledTimes(1);
+    expect(a.body.equals(b.body)).toBe(true);
+  });
+
+  it('playlist không được giữ lại (đổi liên tục)', async () => {
+    const { svc, client } = mk(jest.fn().mockResolvedValue(playlist));
+    await svc.liveMedia('Cam A', null, toProxy);
+    await svc.liveMedia('Cam A', null, toProxy);
+    expect(client.fetchPublicMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it('đoạn tải lỗi không bị giữ lại', async () => {
+    const { svc } = mk(
+      jest
+        .fn()
+        .mockRejectedValueOnce(new HgvisionError('x', 500))
+        .mockResolvedValue(segment),
+    );
+    await expect(
+      svc.liveMedia('Cam A', '/abc/seg7.mp4', toProxy),
+    ).rejects.toMatchObject({ status: 502 });
+    await expect(
+      svc.liveMedia('Cam A', '/abc/seg7.mp4', toProxy),
+    ).resolves.toMatchObject({ status: 200, contentType: 'video/mp4' });
   });
 });

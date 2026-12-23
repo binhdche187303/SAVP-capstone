@@ -86,6 +86,10 @@ export const envValidationSchema = Joi.object({
   // AUTH_REFRESH_TOKEN_SECRET (ranh giới bảo mật cốt lõi: khách không đi qua
   // JwtAuthGuard nội bộ). Xem spec/features/guest-access/feat-external-guest-live-meeting-access.
   GUEST_TOKEN_SECRET: Joi.string().min(16).required(),
+  // Ký token xem live cuộc họp bằng link + mật khẩu. Để trống: chỉ link mật khẩu bị tắt.
+  MEETING_LIVE_TOKEN_SECRET: Joi.string().min(16).allow('').optional(),
+  // Máy điểm danh: điểm khớp khuôn mặt tối thiểu (0..1) để ghi điểm danh.
+  KIOSK_MIN_MATCH_SCORE: Joi.number().min(0.3).max(1).default(0.6),
   GUEST_ACCESS_OTP_TTL_SECONDS: Joi.number().integer().default(600),
   GUEST_ACCESS_OTP_MAX_RESENDS: Joi.number().integer().default(3),
   GUEST_ACCESS_OTP_RESEND_WINDOW_SECONDS: Joi.number().integer().default(300),

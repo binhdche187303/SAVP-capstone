@@ -296,6 +296,14 @@ describe('HgvisionClient — camera / định danh', () => {
     await expect(mk().findFace('U9')).resolves.toBeNull();
   });
 
+  it.each(['/abc/.\t./other/x.mp4', '/abc/.\n./x.mp4', '/abc/.\r./x.mp4', '/\t/evil/x'])(
+    'fetchPublicMedia chặn ký tự điều khiển trong path %j (fetch sẽ bỏ chúng và ghép thành ".." hoặc "//")',
+    async (p) => {
+      await expect(mk().fetchPublicMedia(p)).rejects.toBeInstanceOf(HgvisionError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
   it('fetchPublicMedia chặn path không bắt đầu bằng / hoặc //host', async () => {
     await expect(mk().fetchPublicMedia('//evil/x')).rejects.toBeInstanceOf(
       HgvisionError,

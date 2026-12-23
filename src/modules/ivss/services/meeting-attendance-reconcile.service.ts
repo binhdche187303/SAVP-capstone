@@ -4,6 +4,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { loadRoomChannels } from '../utils/room-channels.util.js';
 import { getAttendanceLateGraceMinutes } from '../../attendance/utils/get-late-grace-minutes.util.js';
+import { insertAttendanceOnce } from '../../attendance/utils/insert-attendance-once.util.js';
 
 const DEFAULT_LOOKBACK_HOURS = 48;
 const DEFAULT_EARLY_MINUTES = 15;
@@ -13,6 +14,14 @@ interface MeetingRow {
   room_id: string;
   start_time: Date | string;
   effective_end: Date | string;
+}
+
+interface ExistingRow {
+  id: string;
+  check_in_method: string;
+  check_in_time: Date | string | null;
+  attendance_status: string;
+  verified_by: string | null;
 }
 
 interface SightingRow {
@@ -34,7 +43,8 @@ interface SightingRow {
  * 5 phút cho các cuộc họp trong DEFAULT_LOOKBACK_HOURS giờ, idempotent:
  * - chỉ TẠO bản ghi khi người đó chưa có bản ghi nào cho cuộc họp;
  * - bản ghi đã có (camera trực tiếp / sửa tay / có lý do) giữ nguyên trạng thái, chỉ nới
- *   first/last_detected_at.
+ *   first/last_detected_at. Ngoại lệ: bản ghi do máy điểm danh tạo mà camera đã thấy người đó
+ *   sớm hơn (định danh muộn) thì dời giờ vào về giờ camera thấy, trừ khi đã có người sửa tay.
  *
  * Camera ↔ phòng: `ivss.channel_room_map` (cùng nguồn luồng trực tiếp) + phòng phụ
  * `iot_devices.metadata_json.served_room_ids` của camera gắn phòng chính.
@@ -156,8 +166,16 @@ export class MeetingAttendanceReconcileService {
     for (const s of sightings) {
       const firstAt = new Date(s.first_at);
       const lastAt = new Date(s.last_at);
-      const existing: Array<{ id: string }> = await m.query(
-        `SELECT id FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 LIMIT 1`,
+      const isLate = firstAt.getTime() > start.getTime() + grace * 60_000;
+      const lateMinutes = isLate
+        ? Math.max(
+            0,
+            Math.round((firstAt.getTime() - start.getTime()) / 60_000),
+          )
+        : 0;
+      const existing: ExistingRow[] = await m.query(
+        `SELECT id, check_in_method, check_in_time, attendance_status, verified_by
+           FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 LIMIT 1`,
         [mt.id, s.user_id],
       );
       if (existing[0]?.id) {
@@ -169,37 +187,33 @@ export class MeetingAttendanceReconcileService {
             WHERE id = $1`,
           [existing[0].id, firstAt, lastAt],
         );
+        if (seenBeforeKiosk(existing[0], firstAt)) {
+          await m.query(
+            `UPDATE attendance_records
+                SET check_in_time = $2, is_late = $3, late_minutes = $4, attendance_status = $5,
+                    updated_at = now()
+              WHERE id = $1 AND verified_by IS NULL`,
+            [
+              existing[0].id,
+              firstAt,
+              isLate,
+              lateMinutes,
+              isLate ? 'late' : 'present',
+            ],
+          );
+        }
         continue;
       }
 
-      const isLate = firstAt.getTime() > start.getTime() + grace * 60_000;
-      const lateMinutes = isLate
-        ? Math.max(
-            0,
-            Math.round((firstAt.getTime() - start.getTime()) / 60_000),
-          )
-        : 0;
-      const inserted: Array<{ id: string }> = await m.query(
-        `INSERT INTO attendance_records
-           (meeting_id, user_id, check_in_method, attendance_source,
-            check_in_time, first_detected_at, last_detected_at,
-            is_present, is_late, late_minutes, attendance_status)
-         SELECT $1::uuid, $2::uuid, 'door_camera', 'camera', $3::timestamptz, $3::timestamptz,
-                $7::timestamptz, true, $4::boolean, $5::int, $6::varchar
-          WHERE NOT EXISTS (
-            SELECT 1 FROM attendance_records WHERE meeting_id = $1::uuid AND user_id = $2::uuid)
-         RETURNING id`,
-        [
-          mt.id,
-          s.user_id,
-          firstAt,
-          isLate,
-          lateMinutes,
-          isLate ? 'late' : 'present',
-          lastAt,
-        ],
-      );
-      const recordId = inserted[0]?.id;
+      const recordId = await insertAttendanceOnce(this.dataSource, {
+        meetingId: mt.id,
+        userId: s.user_id,
+        method: 'door_camera',
+        at: firstAt,
+        lastSeenAt: lastAt,
+        isLate,
+        lateMinutes,
+      });
       if (!recordId) continue;
       created++;
       await m.query(
@@ -239,4 +253,15 @@ export class MeetingAttendanceReconcileService {
     const v = this.configService.get<unknown>(key, def);
     return v === true || v === 'true';
   }
+}
+
+/** Máy điểm danh ghi, chưa ai sửa tay, mà camera đã thấy người đó sớm hơn. */
+function seenBeforeKiosk(record: ExistingRow, firstAt: Date): boolean {
+  return (
+    record.check_in_method === 'kiosk' &&
+    !record.verified_by &&
+    ['present', 'late'].includes(record.attendance_status) &&
+    !!record.check_in_time &&
+    firstAt.getTime() < new Date(record.check_in_time).getTime()
+  );
 }

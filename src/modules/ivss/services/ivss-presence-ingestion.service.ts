@@ -13,6 +13,7 @@ import { StorageService } from '../../storage/storage.service.js';
 import { RestrictedZoneIntrusionService } from '../../restricted-zone/services/restricted-zone-intrusion.service.js';
 import { saveEventSnapshot } from '../../../common/utils/save-event-snapshot.util.js';
 import { getAttendanceLateGraceMinutes } from '../../attendance/utils/get-late-grace-minutes.util.js';
+import { insertAttendanceOnce } from '../../attendance/utils/insert-attendance-once.util.js';
 import {
   IVSS_CHANNEL_PRESENCE_ZONE_MAP_KEY,
   type PresenceSkippedReason,
@@ -999,26 +1000,16 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
           [recordId, input.eventTime],
         );
       } else {
-        const status = isLate ? 'late' : 'present';
-        const inserted: Array<{ id: string }> =
-          await this.dataSource.manager.query(
-            `INSERT INTO attendance_records
-               (meeting_id, user_id, check_in_method, attendance_source,
-                check_in_time, first_detected_at, last_detected_at,
-                is_present, is_late, late_minutes, attendance_status)
-             VALUES ($1,$2,'door_camera','camera',$3,$3,$3,true,$4,$5,$6)
-             RETURNING id`,
-            [
-              input.meetingId,
-              input.userId,
-              input.eventTime,
-              isLate,
-              lateMinutes,
-              status,
-            ],
-          );
-        recordId = inserted?.[0]?.id;
-        if (!recordId) return;
+        const insertedId = await insertAttendanceOnce(this.dataSource, {
+          meetingId: input.meetingId,
+          userId: input.userId,
+          method: 'door_camera',
+          at: input.eventTime,
+          isLate,
+          lateMinutes,
+        });
+        if (!insertedId) return; // luồng khác vừa ghi người này
+        recordId = insertedId;
         eventType = 'check_in';
       }
 

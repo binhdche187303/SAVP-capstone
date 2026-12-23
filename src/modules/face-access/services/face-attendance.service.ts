@@ -11,6 +11,7 @@ import {
 } from '../../../common/ports/visitor-face-event-hook.js';
 import { WebsocketService } from '../../websocket/websocket.service.js';
 import { PersonWatchlistCheckService } from '../../alerts/services/person-watchlist-check.service.js';
+import { insertAttendanceOnce } from '../../attendance/utils/insert-attendance-once.util.js';
 import {
   getAttendanceEarlyLeaveMinutes,
   getAttendanceLateGraceMinutes,
@@ -171,18 +172,16 @@ export class FaceAttendanceService implements FaceVerifyHook {
         [recordId, verifyTime],
       );
     } else {
-      const status = isLate ? 'late' : 'present';
-      const inserted: Array<{ id: string }> =
-        await this.dataSource.manager.query(
-          `INSERT INTO attendance_records
-             (meeting_id, user_id, check_in_method, attendance_source,
-              check_in_time, first_detected_at, last_detected_at,
-              is_present, is_late, late_minutes, attendance_status)
-           VALUES ($1,$2,'door_camera','camera',$3,$3,$3,true,$4,$5,$6)
-           RETURNING id`,
-          [meetingId, userId, verifyTime, isLate, lateMinutes, status],
-        );
-      recordId = inserted[0].id;
+      const insertedId = await insertAttendanceOnce(this.dataSource, {
+        meetingId,
+        userId,
+        method: 'door_camera',
+        at: verifyTime,
+        isLate,
+        lateMinutes,
+      });
+      if (!insertedId) return; // luồng khác vừa ghi người này
+      recordId = insertedId;
       eventType = 'check_in';
     }
 
