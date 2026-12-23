@@ -63,6 +63,31 @@ describe('HgvisionClient', () => {
     expect(client.grantedScopes).toEqual(['history:read', 'faces:read']);
   });
 
+  it.each([
+    ['thang 0..100', [87.4, 0.8], [0.874, 0.008]],
+    ['thang 0..1', [0.874, 0.31], [0.874, 0.31]],
+  ])('điểm tìm khuôn mặt luôn quy về 0..1 (%s)', async (_, sent, expected) => {
+    fetchMock.mockResolvedValueOnce(tokenRes()).mockResolvedValueOnce(
+      json(200, {
+        total_faces: 1,
+        faces: [
+          {
+            matches: sent.map((score, i) => ({ face_ident: `CB0${i}`, score })),
+          },
+        ],
+      }),
+    );
+
+    const { matches } = await client.searchFace({
+      data: Buffer.from('x'),
+      contentType: 'image/jpeg',
+      filename: 'a.jpg',
+    });
+
+    expect(matches.map((m) => m.faceIdent)).toEqual(['CB00', 'CB01']);
+    matches.forEach((m, i) => expect(m.score).toBeCloseTo(expected[i], 6));
+  });
+
   it('dùng lại token còn hạn', async () => {
     fetchMock
       .mockResolvedValueOnce(tokenRes())

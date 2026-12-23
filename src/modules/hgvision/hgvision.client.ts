@@ -595,6 +595,8 @@ export class HgvisionClient {
         score: Number(m.score ?? 0),
       }))
       .sort((a, b) => b.score - a.score);
+    // HGVision có bản trả điểm thang 0..100. Xét theo điểm cao nhất, vì 0.8 trong thang đó là 0,8%.
+    if (matches[0]?.score > 1) matches.forEach((m) => (m.score /= 100));
     return { faceCount, matches };
   }
 
