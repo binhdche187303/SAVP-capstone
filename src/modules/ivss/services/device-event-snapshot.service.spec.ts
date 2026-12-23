@@ -23,6 +23,10 @@ describe('DeviceEventSnapshotService (F-F)', () => {
         remote_image_path?: string | null;
         remote_plate_image_path?: string | null;
       }>;
+      scan?: Array<{
+        snapshot_file_id: string | null;
+        owner_user_id: string;
+      }>;
       media?: Array<{
         storage_key: string;
         mime_type: string;
@@ -37,6 +41,8 @@ describe('DeviceEventSnapshotService (F-F)', () => {
             { snapshot_file_id: MEDIA_ID, owner_user_id: 'owner-1' },
           ],
         );
+      if (sql.includes('FROM attendance_kiosk_scans'))
+        return Promise.resolve(over.scan ?? []);
       if (sql.includes('FROM media_files'))
         return Promise.resolve(
           over.media ?? [
@@ -97,6 +103,38 @@ describe('DeviceEventSnapshotService (F-F)', () => {
       service.getSnapshot(EVENT_ID, ADMIN_CALLER),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(storageMock.downloadFile).not.toHaveBeenCalled();
+  });
+
+  describe('ảnh lúc quét ở máy điểm danh', () => {
+    const scan = { snapshot_file_id: MEDIA_ID, owner_user_id: 'owner-1' };
+    const get = (callerId: string, kind?: 'plate' | 'body') =>
+      service.getSnapshot(EVENT_ID, callerId, kind);
+    const denied = { response: { error: { code: 'SELF_ONLY' } } };
+
+    it.each([
+      ['BUSINESS_ADMIN', 'admin-1', true],
+      ['EMPLOYEE', 'owner-1', true],
+      ['EMPLOYEE', 'nguoi-khac', false],
+      ['MANAGER', 'nguoi-khac', false],
+      ['GUARD', 'nguoi-khac', false],
+      ['SYSTEM_ADMIN', 'nguoi-khac', false],
+    ])('%s (%s) xem được: %s', async (role, caller, allowed) => {
+      wire({ event: [], scan: [scan] });
+      roleOf(role);
+      if (allowed) {
+        expect((await get(caller)).buffer).toEqual(Buffer.from('IMG'));
+        expect((await get(caller, 'body')).buffer).toEqual(Buffer.from('IMG'));
+      } else await expect(get(caller)).rejects.toMatchObject(denied);
+    });
+
+    it('ảnh đã xóa hoặc hỏi ảnh biển số → NotFoundException', async () => {
+      wire({ event: [], scan: [{ ...scan, snapshot_file_id: null }] });
+      await expect(get('owner-1')).rejects.toBeInstanceOf(NotFoundException);
+      wire({ event: [], scan: [scan] });
+      await expect(get('owner-1', 'plate')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
   });
 
   it('event tồn tại nhưng snapshot_file_id null → NotFoundException', async () => {

@@ -340,15 +340,23 @@ export class AttendancePenaltyReportService {
     const events = items.length ? await this.dataSource.query(
       `SELECT ae.id::text AS id, ae.user_id::text AS "userId", ae.event_time AS "eventTime",
               CASE WHEN ae.event_type = 'check_out' THEN 'leave' ELSE 'enter' END AS direction,
-              'attendance' AS source, fe.snapshot_event_id AS "snapshotEventId",
+              CASE WHEN ae.source_type = 'kiosk' THEN 'kiosk' ELSE 'attendance' END AS source,
+              COALESCE(fe.snapshot_event_id, ks.id) AS "snapshotEventId",
               COALESCE(ac.id, ae.device_id)::text AS "deviceId",
               CASE WHEN ac.id IS NOT NULL THEN ac.device_code WHEN acn.camera_name IS NOT NULL THEN NULL
                    ELSE ad.device_code END AS "deviceCode",
               CASE WHEN ac.id IS NOT NULL THEN COALESCE(NULLIF(ac.device_name, ''), acn.camera_name)
                    WHEN acn.camera_name IS NOT NULL THEN acn.camera_name
-                   ELSE COALESCE(NULLIF(ad.device_name, ''), NULLIF(ae.metadata_json->>'cameraName', '')) END AS "deviceName"
+                   ELSE COALESCE(k.name, NULLIF(ad.device_name, ''), NULLIF(ae.metadata_json->>'cameraName', '')) END AS "deviceName"
          FROM attendance_events ae
          LEFT JOIN iot_devices ad ON ad.id = ae.device_id
+         -- Quét ở máy điểm danh: tên máy và ảnh của đúng lượt quét đó.
+         LEFT JOIN attendance_kiosks k ON ae.source_type = 'kiosk' AND k.id::text = ae.metadata_json->>'kioskId'
+         LEFT JOIN LATERAL (
+           SELECT s.id::text AS id FROM attendance_kiosk_scans s
+            WHERE s.kiosk_id = k.id AND s.scanned_at = ae.event_time AND s.user_id = ae.user_id
+              AND s.meeting_id = ae.meeting_id AND s.media_file_id IS NOT NULL
+            LIMIT 1) ks ON true
          -- Điểm danh bằng camera: gắn lượt nhận diện gốc gần nhất (±2 phút) để lấy ảnh + camera.
          LEFT JOIN LATERAL (
            SELECT CASE WHEN ${hasImage('src')} THEN src.id::text END AS snapshot_event_id,

@@ -51,6 +51,8 @@ export interface DeviceEventSnapshot {
 // GUARD: bảo vệ xem ảnh xe/khuôn mặt mọi sự kiện cổng (trang Xe vào ra, Trực cổng) — sự kiện
 // ANPR không có userId nên trước đây GUARD luôn bị SELF_ONLY → "Không có ảnh" (2026-11-26).
 const ELEVATED_ROLES = ['SYSTEM_ADMIN', 'BUSINESS_ADMIN', 'MANAGER', 'GUARD'];
+/** Ảnh lúc quét ở máy điểm danh: chỉ quản trị nghiệp vụ và chính người đó. */
+const KIOSK_PHOTO_ROLES = ['BUSINESS_ADMIN'];
 
 /**
  * DeviceEventSnapshotService (F-F) — đọc ảnh snapshot đã lưu bởi F-B/F-C/F-D
@@ -93,7 +95,8 @@ export class DeviceEventSnapshotService {
          FROM iot_device_events WHERE id = $1 LIMIT 1`,
       [eventId],
     );
-    const event = eventRows[0];
+    const kioskScan = eventRows[0] ? null : await this.kioskScan(eventId);
+    const event = eventRows[0] ?? kioskScan;
     // Ảnh lưu trên máy (khuôn mặt) dùng cho 'full' và làm dự phòng cho 'body' (sự kiện cũ/replay
     // không có đường dẫn HGVision, chỉ có file lưu) — biển số thì không.
     const snapshotFileId = kind === 'plate' ? null : event?.snapshot_file_id;
@@ -111,7 +114,8 @@ export class DeviceEventSnapshotService {
 
     const { roles } =
       await this.authzRepo.getEffectiveRolesAndPermissions(callerId);
-    const isElevated = roles.some((r) => ELEVATED_ROLES.includes(r));
+    const allowedRoles = kioskScan ? KIOSK_PHOTO_ROLES : ELEVATED_ROLES;
+    const isElevated = roles.some((r) => allowedRoles.includes(r));
     if (!isElevated && event.owner_user_id !== callerId) {
       throw new ForbiddenException({
         success: false,
@@ -163,6 +167,17 @@ export class DeviceEventSnapshotService {
       mimeType: media.mime_type,
       fileName: media.file_name,
     };
+  }
+
+  /** eventId cũng có thể là một lượt quét ở máy điểm danh (lịch sử ra/vào cuộc họp dùng chung khung xem ảnh). */
+  private async kioskScan(scanId: string): Promise<EventRow | null> {
+    const rows: EventRow[] = await this.dataSource.manager.query(
+      `SELECT media_file_id AS snapshot_file_id, user_id::text AS owner_user_id,
+              NULL AS remote_image_path, NULL AS remote_plate_image_path
+         FROM attendance_kiosk_scans WHERE id = $1`,
+      [scanId],
+    );
+    return rows[0] ?? null;
   }
 
   /**
