@@ -144,8 +144,8 @@ export class MeetingAttendanceReconcileService {
     const start = new Date(mt.start_time);
     const end = new Date(mt.effective_end);
 
-    // Lượt thấy trong cửa sổ VÀO SỚM mà lúc đó phòng đang có cuộc họp khác ⇒ thuộc cuộc họp
-    // đang diễn ra (mirror resolveMeeting ưu tiên cuộc họp đã bắt đầu), không tính cho cuộc sau.
+    // Lượt thấy trong cửa sổ VÀO SỚM mà lúc đó phòng đang có cuộc họp khác cũng mời người này ⇒
+    // thuộc cuộc họp đang diễn ra (mirror resolveMeeting), không tính cho cuộc sau.
     const sightings: SightingRow[] = await m.query(
       `SELECT mp.user_id::text AS user_id,
               min(e.event_time) AS first_at,
@@ -168,7 +168,9 @@ export class MeetingAttendanceReconcileService {
                AND o.deleted_at IS NULL AND o.status <> 'cancelled'
                AND e.event_time < $2::timestamptz
                AND e.event_time >= o.start_time
-               AND e.event_time <= COALESCE(o.actual_end_time, o.end_time))
+               AND e.event_time <= COALESCE(o.actual_end_time, o.end_time)
+               AND EXISTS (SELECT 1 FROM meeting_participants op
+                            WHERE op.meeting_id = o.id AND op.user_id = mp.user_id))
         GROUP BY mp.user_id`,
       [mt.id, start, end, earlyMin, channels, mt.room_id],
     );

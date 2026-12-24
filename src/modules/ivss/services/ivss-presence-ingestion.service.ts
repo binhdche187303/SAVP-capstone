@@ -180,7 +180,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       );
       let effectiveRoomId = roomId;
       let meetingId = roomId
-        ? await this.resolveMeeting(roomId, eventTime, evt.allowHistorical === true)
+        ? await this.resolveMeeting(roomId, eventTime, userId, evt.allowHistorical === true)
         : null;
 
       // Task B: direction ưu tiên channel-direction-map (camera nào thấy mặt) →
@@ -1119,7 +1119,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
 
       let fallback: { roomId: string; meetingId: string; isParticipant: boolean } | null = null;
       for (const extraRoomId of extraRoomIds) {
-        const mId = await this.resolveMeeting(extraRoomId, eventTime, allowHistorical);
+        const mId = await this.resolveMeeting(extraRoomId, eventTime, userId, allowHistorical);
         if (!mId) continue;
         let isPart = false;
         if (userId) {
@@ -1143,9 +1143,14 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
     }
   }
 
+  /**
+   * Cuộc họp của phòng tại thời điểm camera thấy. Hai cuộc họp sát nhau thì cùng nằm trong khung
+   * giờ (cuộc sau được đến sớm): lấy cuộc họp có mời người này trước, rồi mới tới cuộc đang diễn ra.
+   */
   private async resolveMeeting(
     roomId: string,
     eventTime: Date,
+    userId: string | null,
     allowHistorical = false,
   ): Promise<string | null> {
     const earlyMin = await this.getEarlyCheckinMinutes();
@@ -1153,15 +1158,18 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       ? ['scheduled', 'in_progress', 'completed']
       : ['scheduled', 'in_progress'];
     const rows: IdRow[] = await this.dataSource.manager.query(
-      `SELECT id FROM meetings
-       WHERE room_id = $1 AND status = ANY($4::text[])
-         AND $2 BETWEEN (start_time - ($3 * interval '1 minute')) AND end_time
-         AND deleted_at IS NULL
+      `SELECT m.id FROM meetings m
+         LEFT JOIN meeting_participants mp
+                ON mp.meeting_id = m.id AND mp.user_id = $5::uuid
+       WHERE m.room_id = $1 AND m.status = ANY($4::text[])
+         AND $2 BETWEEN (m.start_time - ($3 * interval '1 minute')) AND m.end_time
+         AND m.deleted_at IS NULL
        ORDER BY
-         CASE WHEN $2 >= start_time THEN 0 ELSE 1 END ASC,
-         start_time ASC
+         (mp.user_id IS NOT NULL) DESC,
+         CASE WHEN $2 >= m.start_time THEN 0 ELSE 1 END ASC,
+         m.start_time ASC
        LIMIT 1`,
-      [roomId, eventTime, earlyMin, allowedStatuses],
+      [roomId, eventTime, earlyMin, allowedStatuses, userId],
     );
     return rows[0]?.id ?? null;
   }

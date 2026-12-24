@@ -229,6 +229,16 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
     expect(p.meetingId).toBe(MEETING_UUID);
   });
 
+  it('một phòng có hai cuộc họp trong khung giờ → hỏi cuộc họp có mời người đó trước, rồi mới tới cuộc đang diễn ra', async () => {
+    wire();
+    await service.onFaceEvent(evt());
+    const { sql, params } = captured.find((c) => c.sql.includes('FROM meetings'))!;
+    expect(params[4]).toBe('u1');
+    const invited = sql.indexOf('mp.user_id IS NOT NULL');
+    expect(invited).toBeGreaterThan(sql.indexOf('ORDER BY'));
+    expect(invited).toBeLessThan(sql.indexOf('CASE WHEN $2 >= m.start_time'));
+  });
+
   describe('camera kiêm nhiều phòng (served_room_ids)', () => {
     const ROOM2 = '44444444-4444-4444-8444-444444444444';
     const MEETING2 = '55555555-5555-4555-8555-555555555555';
@@ -1009,7 +1019,7 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
       wire();
       await service.onFaceEvent(evt({ utc: nowIso() }));
       const q = captured.find((c) => c.sql.includes('FROM meetings'))!;
-      expect(q.sql).toContain("BETWEEN (start_time - ($3 * interval '1 minute')) AND end_time");
+      expect(q.sql).toContain("BETWEEN (m.start_time - ($3 * interval '1 minute')) AND m.end_time");
       expect(q.params[2]).toBe(15);
       expect(q.sql).toContain('deleted_at IS NULL');
     });

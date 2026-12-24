@@ -267,6 +267,13 @@ describe('MeetingAttendanceReconcileService', () => {
     expect(q.sql).toMatch(/o\.room_id/);
   });
 
+  it('cuộc họp đang diễn ra không mời người đó → lượt đến sớm vẫn tính cho cuộc họp sau', async () => {
+    await service.reconcile();
+    const sql = calls.find((c) => c.sql.includes('FROM meeting_participants mp'))!.sql;
+    const other = sql.slice(sql.indexOf('SELECT 1 FROM meetings o'));
+    expect(other).toContain('op.meeting_id = o.id AND op.user_id = mp.user_id');
+  });
+
   it('camera phục vụ thêm phòng phụ (served_room_ids) → kênh của camera đó cũng tính cho phòng phụ', async () => {
     servedRows = [{ room_id: ROOM_A102, served_room_ids: [ROOM_A114] }];
     meetings = [
