@@ -163,6 +163,80 @@ describe('IvssPresenceQueryService (IPD-001 #41+#42)', () => {
     });
   });
 
+  describe('hướng hiển thị của camera gắn phòng', () => {
+    const ROOM = '11111111-1111-4111-8111-111111111111';
+    const cam = (hhmm: string, direction: string, channel_id: string) => ({
+      ...ev(hhmm, direction),
+      source: 'camera',
+      channel_id,
+    });
+    // Kênh 18 là camera hành lang gán cho phòng; hướng 'leave' của nó là luồng đi trong tòa nhà.
+    const wireRoom = (events: any[]) => {
+      wire({ events });
+      const base = dsMock.manager.query.getMockImplementation();
+      dsMock.manager.query.mockImplementation((sql: string, p: unknown[]) => {
+        if (sql.includes('ivss.channel_room_map'))
+          return Promise.resolve([{ config_json: { '18': ROOM, '19': ROOM } }]);
+        if (sql.includes('FROM meetings WHERE id') && !sql.includes('host_id'))
+          return Promise.resolve([
+            {
+              start_time: T('09:00'),
+              end_time: T('10:00'),
+              status: 'in_progress',
+              room_id: ROOM,
+            },
+          ]);
+        return base(sql, p);
+      });
+    };
+    const directions = async () =>
+      (await dur()).timeline.events.map((e) => e.direction);
+
+    it('lần đầu thấy ở camera hướng ra → vào phòng, số phút giữ nguyên', async () => {
+      wireRoom([cam('09:00', 'leave', '18')]);
+      expect(await directions()).toEqual(['enter']);
+      expect((await dur()).duration.durationMs).toBe(2 * MIN);
+    });
+
+    it('các lần sau chỉ là ghi nhận, dù camera hướng vào hay ra', async () => {
+      wireRoom([
+        cam('09:00', 'enter', '19'),
+        cam('09:10', 'leave', '18'),
+        cam('09:20', 'enter', '19'),
+      ]);
+      expect(await directions()).toEqual(['enter', 'seen', 'seen']);
+    });
+
+    it('đã quét ở máy điểm danh trước đó → camera chỉ là ghi nhận', async () => {
+      wireRoom([
+        { ...ev('09:00', 'enter'), source: 'kiosk', device_name: 'Máy A107' },
+        cam('09:05', 'leave', '18'),
+      ]);
+      expect(await directions()).toEqual(['enter', 'seen']);
+    });
+
+    it('camera không gắn phòng giữ hướng vào/ra của nó', async () => {
+      wireRoom([cam('09:00', 'enter', '5'), cam('09:30', 'leave', '5')]);
+      expect(await directions()).toEqual(['enter', 'leave']);
+    });
+
+    it('nhật ký vào/ra cuộc họp: truyền kênh của phòng để lượt camera chỉ là ghi nhận', async () => {
+      wireRoom([]);
+      const base = dsMock.manager.query.getMockImplementation();
+      dsMock.manager.query.mockImplementation((sql: string, p: unknown[]) =>
+        sql.includes('SELECT user_id') && sql.includes('meeting_participants')
+          ? Promise.resolve([{ user_id: 'u1' }])
+          : base(sql, p),
+      );
+      await service.getMeetingAccessEvents('m1', 'u1');
+      const [sql, params] = dsMock.manager.query.mock.calls.find((c: any[]) =>
+        c[0].includes('UNION ALL'),
+      );
+      expect(sql).toMatch(/channelId' = ANY\(\$2::text\[\]\)\s+THEN 'seen'/);
+      expect(params).toEqual(['m1', ['18', '19']]);
+    });
+  });
+
   it('enter/leave sạch → 2 segment interval, duration = Σ', async () => {
     wire({
       events: [

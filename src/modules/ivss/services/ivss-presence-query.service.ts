@@ -2,6 +2,7 @@ import { Injectable, Logger, ForbiddenException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
 import { MANAGED_DEPARTMENTS_SQL } from '../../../common/utils/department-tree.util';
+import { loadChannelsOfRoom } from '../utils/room-channels.util.js';
 
 interface RawEvt {
   /** null = lượt quét ở máy điểm danh không có ảnh. */
@@ -12,6 +13,7 @@ interface RawEvt {
   sz_uid: string | null;
   source?: 'camera' | 'kiosk';
   device_name?: string | null;
+  channel_id?: string | null;
 }
 
 interface MeetingAccessEventRow {
@@ -33,6 +35,7 @@ interface BoundRow {
   start_time: Date | string;
   end_time: Date | string;
   status: string;
+  room_id?: string | null;
 }
 interface ParticipantRow {
   user_id: string;
@@ -68,6 +71,7 @@ interface Bound {
   startMs: number;
   endMs: number;
   status: string;
+  roomId: string | null;
 }
 
 const DEFAULT_GAP_SECONDS = 120;
@@ -322,6 +326,10 @@ export class IvssPresenceQueryService {
 
     const session = this.buildSession(events, bound, gapMs);
     const presentRatio = this.ratio(session.durationMs, bound);
+    const shown = this.shownDirections(
+      events,
+      await loadChannelsOfRoom(this.dataSource.manager, bound.roomId),
+    );
 
     return {
       duration: {
@@ -333,10 +341,10 @@ export class IvssPresenceQueryService {
       timeline: {
         segments: session.segments,
         absentGaps: this.absentGaps(session.segments, bound),
-        events: events.map((e) => ({
+        events: events.map((e, i) => ({
           id: e.id, // dùng chung GET /ivss/device-events/:eventId/snapshot (Room Access Logs)
           at: new Date(e.event_time).toISOString(),
-          direction: e.direction,
+          direction: shown[i],
           similarity: e.similarity, // SEC-01: metadata-only, KHÔNG ảnh
           ...(e.source === 'kiosk' && {
             source: e.source,
@@ -452,12 +460,19 @@ export class IvssPresenceQueryService {
       }
     }
 
+    const roomChannels = await loadChannelsOfRoom(
+      this.dataSource.manager,
+      bound.roomId,
+    );
     const rows: MeetingAccessEventRow[] = await this.dataSource.manager.query(
       `SELECT e.id,
               e.event_time,
               NULLIF(e.payload_json->>'userId', '')::uuid AS user_id,
               u.full_name,
-              e.payload_json->>'direction' AS direction,
+              -- Camera gắn phòng: hướng cấu hình là luồng đi trong tòa nhà ⇒ chỉ "ghi nhận";
+              -- vào/ra phòng lấy từ mốc điểm danh ở nhánh dưới.
+              CASE WHEN e.payload_json->>'channelId' = ANY($2::text[])
+                   THEN 'seen' ELSE e.payload_json->>'direction' END AS direction,
               e.payload_json->>'matchState' AS match_state,
               e.payload_json->>'similarity' AS similarity,
               r.room_name,
@@ -506,7 +521,7 @@ export class IvssPresenceQueryService {
           AND ae.event_type IN ('check_in', 'check_out')
         ORDER BY event_time DESC
         LIMIT 200`,
-      [meetingId],
+      [meetingId, roomChannels],
     );
 
     return {
@@ -529,6 +544,26 @@ export class IvssPresenceQueryService {
         isUnmatched: typeof r.match_state === 'string' && r.match_state.startsWith('unmatched'),
       })),
     };
+  }
+
+  /**
+   * Hướng để HIỂN THỊ. Camera gắn phòng (trong phòng + hành lang) có hướng cấu hình là luồng đi
+   * trong tòa nhà, không phải ra/vào phòng họp ⇒ lần đầu thấy người này là vào phòng, các lần sau
+   * chỉ là ghi nhận. Không đổi cách tính thời gian có mặt (buildSession dùng hướng gốc).
+   */
+  private shownDirections(
+    events: RawEvt[],
+    roomChannels: string[],
+  ): Array<string | null> {
+    return events.map((e, i) =>
+      e.source === 'kiosk' ||
+      !e.channel_id ||
+      !roomChannels.includes(e.channel_id)
+        ? e.direction
+        : i === 0
+          ? 'enter'
+          : 'seen',
+    );
   }
 
   // ── CORE: buildSession (B1/B2/B3 + interval/cluster/hở + dedup) ──────────
@@ -725,7 +760,8 @@ export class IvssPresenceQueryService {
     const rows: BoundRow[] = await this.dataSource.manager.query(
       `SELECT COALESCE(actual_start_time, start_time) AS start_time,
               COALESCE(actual_end_time, end_time) AS end_time,
-              status
+              status,
+              room_id
          FROM meetings WHERE id = $1 LIMIT 1`,
       [meetingId],
     );
@@ -735,6 +771,7 @@ export class IvssPresenceQueryService {
       startMs: new Date(m.start_time).getTime(),
       endMs: new Date(m.end_time).getTime(),
       status: m.status,
+      roomId: m.room_id ?? null,
     };
   }
 
@@ -749,7 +786,8 @@ export class IvssPresenceQueryService {
               e.payload_json->>'similarity' AS similarity,
               e.payload_json->>'szUid'      AS sz_uid,
               'camera' AS source,
-              NULL::text AS device_name
+              NULL::text AS device_name,
+              e.payload_json->>'channelId' AS channel_id
          FROM iot_device_events e
         WHERE e.event_type = 'ivss_face_event'
           AND e.meeting_id = $1
@@ -757,7 +795,7 @@ export class IvssPresenceQueryService {
           AND e.payload_json->>'matchState' = 'matched'
         UNION ALL
        -- Quét ở máy điểm danh; id là lượt quét để lấy được ảnh.
-       SELECT s.id, ae.event_time, 'enter', s.score::text, NULL, 'kiosk', k.name
+       SELECT s.id, ae.event_time, 'enter', s.score::text, NULL, 'kiosk', k.name, NULL
          FROM attendance_events ae
          LEFT JOIN attendance_kiosks k ON k.id::text = ae.metadata_json->>'kioskId'
          LEFT JOIN attendance_kiosk_scans s
