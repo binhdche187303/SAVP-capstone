@@ -20,13 +20,13 @@ describe('HgvisionGateHeadingService: thử lại ô tô chưa rõ hướng', ()
     );
     return { service, query, getObjectTrajectory, applyHeading };
   };
-  const row = { id: 'e1', object_id: 'o1', channel: '31' };
+  const row = { id: 'e1', object_id: 'o1', channel: '35', camera: 'Gate2A-1', tries: 0 };
 
   it('có quỹ đạo đầy đủ thì ghi chiều', async () => {
     const t = make([row], toward);
     await t.service.retry();
     expect(t.getObjectTrajectory).toHaveBeenCalledWith('o1');
-    expect(t.applyHeading).toHaveBeenCalledWith('e1', 31, 'toward');
+    expect(t.applyHeading).toHaveBeenCalledWith('e1', 35, 'toward');
   });
 
   it('vẫn chưa rõ thì đếm số lần thử, chỉ thử có giới hạn', async () => {
@@ -37,6 +37,35 @@ describe('HgvisionGateHeadingService: thử lại ô tô chưa rõ hướng', ()
     expect(upd[0]).toContain('headingTries');
     expect(upd[1]).toEqual(['e1']);
     expect(t.query.mock.calls[0][0]).toContain('headingTries');
+  });
+
+  describe('hết lượt thử mà vẫn không rõ', () => {
+    const last = { ...row, channel: '31', camera: 'Gate2-1', tries: 2 };
+
+    it('Gate2-1: ghi theo chiều đa số của ô tô và đánh dấu là theo đa số', async () => {
+      const t = make([last], new Error('404'));
+      await t.service.retry();
+      expect(t.applyHeading).toHaveBeenCalledWith('e1', 31, 'toward', true);
+    });
+
+    it('Gate2-1 nhưng còn lượt thử: chưa ghi', async () => {
+      const t = make([{ ...last, tries: 1 }], new Error('404'));
+      await t.service.retry();
+      expect(t.applyHeading).not.toHaveBeenCalled();
+    });
+
+    it('camera khác: để nguyên không rõ', async () => {
+      const t = make([{ ...row, tries: 2 }], new Error('404'));
+      await t.service.retry();
+      expect(t.applyHeading).not.toHaveBeenCalled();
+    });
+
+    it('lượt đã hết lượt thử từ trước: ghi luôn, không hỏi HGVision nữa', async () => {
+      const t = make([{ ...last, tries: 3 }], toward);
+      await t.service.retry();
+      expect(t.getObjectTrajectory).not.toHaveBeenCalled();
+      expect(t.applyHeading).toHaveBeenCalledWith('e1', 31, 'toward', true);
+    });
   });
 
   it('không dùng HGVision thì không làm gì', async () => {

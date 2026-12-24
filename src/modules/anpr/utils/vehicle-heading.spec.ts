@@ -2,6 +2,7 @@ import {
   gateDirectionOf,
   headingFromTrajectory,
   readsRearPlateOnly,
+  usualCarHeading,
 } from './vehicle-heading.js';
 
 const track = (n: number, f: (k: number) => { y: number; s: number }) =>
@@ -49,6 +50,11 @@ describe('gateDirectionOf: hướng nhìn của camera + hướng đi của xe',
     expect(gateDirectionOf('seen', 'away')).toBe('seen');
     expect(gateDirectionOf(undefined, 'away')).toBe('seen');
   });
+});
+
+it('chỉ Gate2-1 và Gate2-4 có hướng quen thuộc của ô tô; camera khác không đoán', () => {
+  expect(['Gate2-1', ' gate2-4 '].map(usualCarHeading)).toEqual(['toward', 'toward']);
+  expect(['Gate2-2', 'Gate2-3', 'Gate2A-1', '', null].map(usualCarHeading)).toEqual([null, null, null, null, null]);
 });
 
 it('xe máy, xe đạp chỉ có biển sau', () => {

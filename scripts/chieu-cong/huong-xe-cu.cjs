@@ -1,13 +1,14 @@
 // Điền hướng đi (lại gần / đi xa camera) cho các lượt Ô TÔ cũ ở cổng, đọc từ quỹ đạo HGVision.
 // Chỉ thêm payload.heading + hgObjectId, chưa đổi chiều vào/ra: chạy xong thì chạy sua.sql để tính lại.
 // Xe máy chỉ có biển sau nên chiều theo hướng nhìn của camera đã đúng, không cần xét.
+// Không còn quỹ đạo thì để yên, trừ làn ô tô gần như chỉ đi một chiều (Gate2-1, Gate2-4): lấy theo đa số.
 // Chạy trong thư mục BE, sau npm run build: node scripts/chieu-cong/huong-xe-cu.cjs   (NGAY=14)
 const path = require('path');
 const ROOT = path.join(__dirname, '..', '..');
 require('dotenv').config({ path: path.join(ROOT, '.env'), quiet: true });
 const { Client } = require('pg');
 const { HgvisionClient } = require(path.join(ROOT, 'dist/modules/hgvision/hgvision.client.js'));
-const { headingFromTrajectory } = require(path.join(ROOT, 'dist/modules/anpr/utils/vehicle-heading.js'));
+const { headingFromTrajectory, usualCarHeading } = require(path.join(ROOT, 'dist/modules/anpr/utils/vehicle-heading.js'));
 const { normalizePlate } = require(path.join(ROOT, 'dist/modules/anpr/utils/normalize-plate.js'));
 
 const DAYS = Number(process.env.NGAY) || 14;
@@ -67,9 +68,9 @@ async function main() {
     const found = [];
     let failed = 0;
     await pool(groups.values(), 4, async (g) => {
-      const s = (stat[g.camera] ??= { 'Lại gần': 0, 'Đi xa': 0, 'Không rõ': 0 });
+      const s = (stat[g.camera] ??= { 'Lại gần': 0, 'Đi xa': 0, 'Theo đa số': 0, 'Không rõ': 0 });
       let objects = [];
-      try { objects = await historyOf(g.camera, g.from); } catch { failed++; }
+      try { objects = await historyOf(g.camera, g.from); } catch { failed++; s['Không rõ'] += g.rows.length; return; }
       for (const r of g.rows) {
         const best = objects
           .filter((o) => normalizePlate(o.lp_text) === r.plate)
@@ -78,8 +79,9 @@ async function main() {
         const heading = best && best.gap <= MAX_GAP
           ? await hg.getObjectTrajectory(best.id).then((t) => headingFromTrajectory(t?.points)).catch(() => null)
           : null;
-        s[heading === 'toward' ? 'Lại gần' : heading === 'away' ? 'Đi xa' : 'Không rõ']++;
-        if (heading) found.push({ id: r.id, heading, object: best.id });
+        const usual = heading ? null : usualCarHeading(g.camera);
+        s[heading === 'toward' ? 'Lại gần' : heading === 'away' ? 'Đi xa' : usual ? 'Theo đa số' : 'Không rõ']++;
+        if (heading || usual) found.push({ id: r.id, heading: heading || usual, object: best?.id, usual: usual ? true : undefined });
       }
     });
     console.table(stat);
@@ -87,8 +89,8 @@ async function main() {
 
     const done = await db.query(
       `UPDATE iot_device_events e
-          SET payload_json = e.payload_json || jsonb_build_object('heading', x.heading, 'hgObjectId', x.object)
-         FROM jsonb_to_recordset($1::jsonb) AS x(id uuid, heading text, object text)
+          SET payload_json = e.payload_json || jsonb_strip_nulls(jsonb_build_object('heading', x.heading, 'hgObjectId', x.object, 'headingUsual', x.usual))
+         FROM jsonb_to_recordset($1::jsonb) AS x(id uuid, heading text, object text, usual boolean)
         WHERE e.id = x.id AND e.payload_json->>'heading' IS NULL`, [JSON.stringify(found)]);
     console.log(`Đã điền hướng cho ${done.rowCount} lượt. Tiếp theo chạy sua.sql để tính lại chiều vào/ra.`);
   } finally {

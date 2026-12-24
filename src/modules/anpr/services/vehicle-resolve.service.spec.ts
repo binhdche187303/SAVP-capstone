@@ -615,7 +615,7 @@ describe('VehicleResolveService (VRE-001 / UC5)', () => {
         late([row]);
         await service.applyHeading('evt9', 5, 'toward');
         const upd = captured.find((c) => c.sql.includes("= 'unknown'"))!;
-        expect(upd.params).toEqual(['evt9', 'enter', 'toward']);
+        expect(upd.params).toEqual(['evt9', 'enter', 'toward', false]);
         expect(gateMock.writeGateLog).toHaveBeenCalledWith(
           expect.objectContaining({
             direction: 'enter',
@@ -625,6 +625,14 @@ describe('VehicleResolveService (VRE-001 / UC5)', () => {
             userId: 'u1',
           }),
         );
+      });
+
+      it('ghi theo chiều đa số thì đánh dấu lại', async () => {
+        late([row]);
+        await service.applyHeading('evt9', 5, 'toward', true);
+        const upd = captured.find((c) => c.sql.includes("= 'unknown'"))!;
+        expect(upd.params[3]).toBe(true);
+        expect(upd.sql).toContain('headingUsual');
       });
 
       it('lượt đã có chiều thì không ghi lại', async () => {

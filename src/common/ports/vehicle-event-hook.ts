@@ -50,11 +50,15 @@ export interface VehicleEvent {
 
 export interface VehicleEventHandlerPort {
   onVehicleEvent(evt: VehicleEvent): Promise<void>;
-  /** Lượt xe đã ghi mà lúc đó chưa rõ hướng, nay đã biết: ghi chiều và bổ sung lượt qua cổng. */
+  /**
+   * Lượt xe đã ghi mà lúc đó chưa rõ hướng, nay đã biết: ghi chiều và bổ sung lượt qua cổng.
+   * `usual` = không đọc được quỹ đạo, lấy theo chiều đa số của làn đó.
+   */
   applyHeading?(
     eventId: string,
     channelId: number,
     heading: 'toward' | 'away',
+    usual?: boolean,
   ): Promise<void>;
 }
 

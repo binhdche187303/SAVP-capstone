@@ -338,6 +338,7 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
     eventId: string,
     channelId: number,
     heading: VehicleHeading,
+    usual = false,
   ): Promise<void> {
     const zoneId = (await this.getChannelZoneMap())[String(channelId)];
     const facing = (await this.getChannelDirectionMap())[String(channelId)];
@@ -354,9 +355,10 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
             SET payload_json = payload_json || jsonb_build_object(
                   'gateDirection', $2::text, 'heading', $3::text,
                   'gateLogSkipped', NULLIF(payload_json->>'gateLogSkipped', 'direction_seen'))
+                || CASE WHEN $4::boolean THEN '{"headingUsual": true}'::jsonb ELSE '{}'::jsonb END
           WHERE id = $1 AND payload_json->>'heading' = 'unknown'
         RETURNING id, event_time, device_id, payload_json`,
-        [eventId, direction, heading],
+        [eventId, direction, heading, usual],
       ),
     );
     if (!row || row.payload_json.gateLogSkipped) return;

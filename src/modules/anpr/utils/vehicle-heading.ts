@@ -56,6 +56,24 @@ export function readsRearPlateOnly(vehicleType: string | null | undefined): bool
 }
 
 /**
+ * Làn mà ô tô gần như chỉ đi một chiều (đo trên 14 ngày, tháng 12/2026: Gate2-1 806/811 xe lại
+ * gần, Gate2-4 1040/1072). Chỉ dùng khi không đọc được quỹ đạo. Xoay camera hoặc đổi làn thì phải
+ * đo lại.
+ */
+const USUAL_CAR_HEADING: Record<string, VehicleHeading> = {
+  'gate2-1': 'toward',
+  'gate2-4': 'toward',
+};
+
+export const USUAL_CAR_CAMERAS = Object.keys(USUAL_CAR_HEADING);
+
+export function usualCarHeading(
+  camera: string | null | undefined,
+): VehicleHeading | null {
+  return USUAL_CAR_HEADING[(camera ?? '').trim().toLowerCase()] ?? null;
+}
+
+/**
  * Camera cổng thấy xe đi cả hai chiều. `ivss.channel_direction_map` của nó cho biết camera nhìn
  * về đâu: 'leave' = ra ngoài trường, 'enter' = vào trong. Xe đi xa là đi theo hướng nhìn đó.
  */

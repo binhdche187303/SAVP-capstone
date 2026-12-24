@@ -4,7 +4,11 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { VEHICLE_EVENT_HANDLER } from '../../common/ports/vehicle-event-hook.js';
 import type { VehicleEventHandlerPort } from '../../common/ports/vehicle-event-hook.js';
-import { headingFromTrajectory } from '../anpr/utils/vehicle-heading.js';
+import {
+  headingFromTrajectory,
+  USUAL_CAR_CAMERAS,
+  usualCarHeading,
+} from '../anpr/utils/vehicle-heading.js';
 import { HgvisionClient } from './hgvision.client.js';
 import { HGVISION_CLIENT } from './hgvision.constants.js';
 
@@ -14,7 +18,7 @@ const BATCH = 40;
 /**
  * Ô tô vừa được đọc biển khi mới vào khung hình thì quỹ đạo còn ngắn, chưa biết lại gần hay đi
  * xa. Đợi xe đi hết khung hình rồi đọc lại, tối đa MAX_TRIES lần; vẫn không rõ thì để nguyên
- * 'unknown', không đoán.
+ * 'unknown', trừ làn mà ô tô gần như chỉ đi một chiều (usualCarHeading).
  */
 @Injectable()
 export class HgvisionGateHeadingService {
@@ -39,28 +43,53 @@ export class HgvisionGateHeadingService {
     }
     this.running = true;
     try {
-      const rows: Array<{ id: string; object_id: string; channel: string }> =
-        await this.dataSource.manager.query(
-          `SELECT id, payload_json->>'hgObjectId' AS object_id, payload_json->>'channelId' AS channel
+      const rows: Array<{
+        id: string;
+        object_id: string;
+        channel: string;
+        camera: string | null;
+        tries: number;
+      }> = await this.dataSource.manager.query(
+        `SELECT * FROM (
+           SELECT id, event_time, payload_json->>'hgObjectId' AS object_id, payload_json->>'channelId' AS channel,
+                  COALESCE((payload_json->>'headingTries')::int, 0) AS tries,
+                  (SELECT c.key FROM system_configs s, jsonb_each_text(s.config_json) c
+                    WHERE s.config_key = 'hgvision.camera_channel_map' AND s.is_active
+                      AND c.value = payload_json->>'channelId' LIMIT 1) AS camera
              FROM iot_device_events
             WHERE event_type = 'ivss_vehicle_event'
-              AND event_time BETWEEN now() - interval '2 hours' AND now() - interval '45 seconds'
+              AND event_time BETWEEN now() - interval '1 day' AND now() - interval '45 seconds'
               AND payload_json->>'heading' = 'unknown'
-              AND payload_json->>'hgObjectId' <> ''
-              AND COALESCE((payload_json->>'headingTries')::int, 0) < ${MAX_TRIES}
-            ORDER BY event_time
-            LIMIT ${BATCH}`,
-        );
+              AND payload_json->>'hgObjectId' <> '') e
+          WHERE (tries < ${MAX_TRIES} AND event_time > now() - interval '2 hours')
+             OR lower(trim(camera)) = ANY($1::text[])
+          ORDER BY event_time
+          LIMIT ${BATCH}`,
+        [USUAL_CAR_CAMERAS],
+      );
       for (const r of rows) {
-        const heading = await this.client
-          .getObjectTrajectory(r.object_id)
-          .then((t) => headingFromTrajectory(t?.points))
-          .catch(() => null);
+        const heading =
+          r.tries < MAX_TRIES
+            ? await this.client
+                .getObjectTrajectory(r.object_id)
+                .then((t) => headingFromTrajectory(t?.points))
+                .catch(() => null)
+            : null;
         if (heading) {
           await this.vehicleHandler.applyHeading?.(
             r.id,
             Number(r.channel),
             heading,
+          );
+          continue;
+        }
+        const usual = usualCarHeading(r.camera);
+        if (usual && r.tries + 1 >= MAX_TRIES) {
+          await this.vehicleHandler.applyHeading?.(
+            r.id,
+            Number(r.channel),
+            usual,
+            true,
           );
           continue;
         }
