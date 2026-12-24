@@ -16,6 +16,11 @@ import { VEHICLE_EVENT_HANDLER } from '../../common/ports/vehicle-event-hook.js'
 import type { VehicleEventHandlerPort } from '../../common/ports/vehicle-event-hook.js';
 import { HgvisionClient } from './hgvision.client.js';
 import type { HgvisionHistoryObject } from './hgvision.client.js';
+import {
+  headingFromTrajectory,
+  readsRearPlateOnly,
+  type VehicleHeading,
+} from '../anpr/utils/vehicle-heading.js';
 import { HGVISION_CLIENT } from './hgvision.constants.js';
 import { PersonWatchlistCheckService } from '../alerts/services/person-watchlist-check.service.js';
 import { FACE_MAPPING_SOURCE } from './hgvision-face-sync.service.js';
@@ -235,6 +240,8 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
       vehicleEvt.remoteImagePath = obj.object_image_path || undefined;
       vehicleEvt.remotePlateImagePath = obj.lp_image_path || undefined;
       if (replay) vehicleEvt.allowHistorical = true;
+      vehicleEvt.hgObjectId = obj.object_id;
+      vehicleEvt.readHeading = () => this.readHeading(obj);
       // Biển nằm trong control-list → tải ảnh về lưu làm bằng chứng (HGVision có thể xóa ảnh cũ).
       if (await this.isControlListed(vehicleEvt.plateNumber)) {
         vehicleEvt.imageBase64 = await this.loadVehicleImage(obj);
@@ -242,6 +249,22 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
       await this.dispatch(obj, () =>
         this.vehicleHandler.onVehicleEvent(vehicleEvt),
       );
+    }
+  }
+
+  /** Hướng đi của xe so với camera; quỹ đạo thiếu hoặc lỗi → null, job thử lại sau. */
+  private async readHeading(
+    obj: HgvisionHistoryObject,
+  ): Promise<VehicleHeading | null> {
+    if (readsRearPlateOnly(obj.object_type)) return 'away';
+    try {
+      const t = await this.client.getObjectTrajectory(
+        obj.object_id,
+        obj.camera_id,
+      );
+      return headingFromTrajectory(t?.points);
+    } catch {
+      return null;
     }
   }
 

@@ -523,6 +523,118 @@ describe('VehicleResolveService (VRE-001 / UC5)', () => {
   });
 
   // ── B4 (GAW-001 / UC-105): writer gate log ──
+  describe('camera cổng thấy xe đi cả hai chiều: chiều theo từng xe', () => {
+    const utc = () => new Date().toISOString();
+    const car = (heading: 'toward' | 'away' | null, over = {}) =>
+      evt({
+        eventAction: undefined,
+        utc: utc(),
+        hgObjectId: 'obj-1',
+        readHeading: jest.fn().mockResolvedValue(heading),
+        ...over,
+      });
+    const written = () => gateMock.writeGateLog.mock.calls[0]?.[0]?.direction;
+
+    it('camera hướng ra ngoài: xe lại gần là vào, xe đi xa là ra', async () => {
+      wire({ ...GATE, dirMap: { '5': 'leave' } });
+      await service.onVehicleEvent(car('toward'));
+      expect(written()).toBe('enter');
+      expect(payloadOf()).toMatchObject({
+        gateDirection: 'enter',
+        heading: 'toward',
+        hgObjectId: 'obj-1',
+      });
+      expect(payloadOf().readHeading).toBeUndefined();
+    });
+
+    it('camera hướng vào trong: xe lại gần là ra và được ghép cặp', async () => {
+      wire(GATE);
+      await service.onVehicleEvent(car('toward'));
+      expect(written()).toBe('leave');
+      expect(pairMock.pairForLeaveLog).toHaveBeenCalledWith('gl1');
+    });
+
+    it('không rõ hướng: vẫn lưu lượt xe, không ghi vào/ra', async () => {
+      wire(GATE);
+      await service.onVehicleEvent(car(null));
+      expect(payloadOf()).toMatchObject({
+        gateDirection: 'seen',
+        heading: 'unknown',
+        gateLogSkipped: 'direction_seen',
+      });
+      expect(gateMock.writeGateLog).not.toHaveBeenCalled();
+    });
+
+    it('đọc hướng bị lỗi: coi là không rõ, không mất lượt xe', async () => {
+      wire(GATE);
+      await service.onVehicleEvent(
+        car(null, { readHeading: jest.fn().mockRejectedValue(new Error('x')) }),
+      );
+      expect(payloadOf().heading).toBe('unknown');
+    });
+
+    it('lượt đã ghi rồi hoặc camera không phải cổng: không hỏi HGVision', async () => {
+      wire();
+      const a = car('away');
+      await service.onVehicleEvent(a);
+      expect(a.readHeading).not.toHaveBeenCalled();
+      expect(payloadOf().heading).toBeUndefined();
+
+      wire(GATE);
+      const base = dsMock.manager.query.getMockImplementation();
+      dsMock.manager.query.mockImplementation((sql: string, params: any[]) =>
+        sql.includes("payload_json->'rawReads' ?")
+          ? Promise.resolve([{ id: 'da-co' }])
+          : base(sql, params),
+      );
+      const b = car('away');
+      await service.onVehicleEvent(b);
+      expect(b.readHeading).not.toHaveBeenCalled();
+    });
+
+    describe('biết hướng muộn (applyHeading)', () => {
+      const late = (rows: unknown[]) => {
+        wire({ ...GATE, dirMap: { '5': 'leave' } });
+        const base = dsMock.manager.query.getMockImplementation();
+        dsMock.manager.query.mockImplementation((sql: string, params: any[]) => {
+          if (sql.includes("payload_json->>'heading' = 'unknown'")) {
+            captured.push({ sql, params });
+            return Promise.resolve([rows, rows.length]);
+          }
+          return base(sql, params);
+        });
+      };
+      const row = {
+        id: 'evt9',
+        event_time: new Date('2026-12-24T09:06:46Z'),
+        device_id: 'bridge1',
+        payload_json: { channelId: 5, plateNumber: '51A00001', plateRaw: '51A-000.01' },
+      };
+
+      it('ghi chiều vào lượt xe và bổ sung lượt qua cổng', async () => {
+        late([row]);
+        await service.applyHeading('evt9', 5, 'toward');
+        const upd = captured.find((c) => c.sql.includes("= 'unknown'"))!;
+        expect(upd.params).toEqual(['evt9', 'enter', 'toward']);
+        expect(gateMock.writeGateLog).toHaveBeenCalledWith(
+          expect.objectContaining({
+            direction: 'enter',
+            eventId: 'evt9',
+            accessTime: row.event_time,
+            plateNumber: '51A00001',
+            userId: 'u1',
+          }),
+        );
+      });
+
+      it('lượt đã có chiều thì không ghi lại', async () => {
+        late([]);
+        await service.applyHeading('evt9', 5, 'toward');
+        expect(gateMock.writeGateLog).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   describe('gate log writer (GAW-001)', () => {
     // utc gần "now" để parseUtc KHÔNG fallback (utcFallback=false).
     const nowIso = () => new Date().toISOString();

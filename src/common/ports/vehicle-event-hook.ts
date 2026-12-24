@@ -37,12 +37,25 @@ export interface VehicleEvent {
   /** HGVision: lần đầu / lần cuối thấy đối tượng (ISO-8601). */
   firstSeenAt?: string;
   lastSeenAt?: string;
+  /** HGVision: mã đối tượng, để đọc lại quỹ đạo của xe. */
+  hgObjectId?: string;
+  /**
+   * HGVision: đọc hướng đi của xe so với camera ('toward' lại gần, 'away' đi xa, null không rõ).
+   * Có hàm này thì chiều vào/ra tính theo từng xe, không theo hướng cố định của camera.
+   */
+  readHeading?: () => Promise<'toward' | 'away' | null>;
   /** Replay lịch sử (HGVISION_REPLAY_HISTORY_ENABLED): giữ `utc` gốc dù lệch > 1h. */
   allowHistorical?: boolean;
 }
 
 export interface VehicleEventHandlerPort {
   onVehicleEvent(evt: VehicleEvent): Promise<void>;
+  /** Lượt xe đã ghi mà lúc đó chưa rõ hướng, nay đã biết: ghi chiều và bổ sung lượt qua cổng. */
+  applyHeading?(
+    eventId: string,
+    channelId: number,
+    heading: 'toward' | 'away',
+  ): Promise<void>;
 }
 
 /** Injection token cho handler event vehicle. */

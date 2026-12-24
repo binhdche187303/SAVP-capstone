@@ -15,6 +15,8 @@ import {
   type GateLogSkippedReason,
 } from '../constants/gate-writer.constant.js';
 import { isSimilarPlate } from '../utils/plate-similarity.js';
+import { gateDirectionOf, type VehicleHeading } from '../utils/vehicle-heading.js';
+import { returnedRows } from '../../../common/utils/pg-result.util.js';
 
 /** F-D: subfolder storage cho snapshot ảnh sự kiện ANPR. */
 const SNAPSHOT_FOLDER = 'anpr-snapshots';
@@ -127,9 +129,26 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
       const zoneMap = await this.getChannelZoneMap();
       const zoneId = zoneMap[String(evt.channelId)] ?? null;
       let gateDirection: Direction = direction;
+      let heading: VehicleHeading | 'unknown' | null = null;
       if (zoneId) {
         const dirMap = await this.getChannelDirectionMap();
         gateDirection = dirMap[String(evt.channelId)] ?? direction;
+        if (evt.readHeading) {
+          // Lượt đã ghi (quét lại lịch sử sau khởi động) thì khỏi hỏi quỹ đạo.
+          if (
+            await this.isAlreadyRecorded(
+              this.dataSource.manager,
+              evt.channelId,
+              evt.plateNumber,
+              eventTime,
+            )
+          ) {
+            return;
+          }
+          const read = await evt.readHeading().catch(() => null);
+          heading = read ?? 'unknown';
+          gateDirection = gateDirectionOf(gateDirection, read);
+        }
       }
 
       // Skip biết-TRƯỚC INSERT (QĐ-10): zone_unmapped → bad_utc → direction_seen → plate_too_long.
@@ -180,6 +199,8 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
         ...(evt.confidence !== undefined && { confidence: evt.confidence }),
         ...(evt.firstSeenAt && { firstSeenAt: evt.firstSeenAt }),
         ...(evt.lastSeenAt && { lastSeenAt: evt.lastSeenAt }),
+        ...(evt.hgObjectId && { hgObjectId: evt.hgObjectId }),
+        ...(heading && { heading }),
       };
 
       // RACE FIX (bằng chứng thật production 2026-08-08): 2 event cùng biển/channel,
@@ -288,42 +309,17 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
       if (preSkip || !zoneId || !eventId) return;
 
       // seen đã bị chặn (preSkip='direction_seen') ⇒ ở đây chỉ enter|leave.
-      const gateDir: 'enter' | 'leave' =
-        gateDirection === 'leave' ? 'leave' : 'enter';
-      // Biển rỗng sau chuẩn hoá → NULL (vẫn ghi, B′ không bảo vệ — QC-1/A.5).
-      const plateForGate = evt.plateNumber === '' ? null : evt.plateNumber;
-
-      const result = await this.gateAccessLogService.writeGateLog({
+      await this.writeGate({
         zoneId,
-        direction: gateDir,
+        direction: gateDirection === 'leave' ? 'leave' : 'enter',
         accessTime: eventTime, // QC-8: TỪ evt.utc (parseUtc), KHÔNG now().
         deviceId,
         eventId,
-        userId,
-        vehicleRegistrationId: resolved?.vehicleRegistrationId ?? null,
-        plateNumber: plateForGate,
-        metadata: { channelId: evt.channelId, plateRaw: evt.plateRaw },
+        resolved,
+        plateNumber: evt.plateNumber,
+        plateRaw: evt.plateRaw,
+        channelId: evt.channelId,
       });
-
-      if (!result.written) {
-        // zone_not_gate / duplicate: biết SAU khi gọi zones → UPDATE bổ sung (QC-7/A.4).
-        await this.markGateLogSkipped(eventId, result.skipReason);
-        return;
-      }
-
-      // QĐ-8: pairing tx RIÊNG (không manager), try/catch NUỐT — KHÔNG kéo rollback gate log.
-      // Chỉ leave kích hoạt ghép (enter chờ leave của nó — FR-07).
-      if (gateDir === 'leave') {
-        try {
-          await this.gateLogPairingService.pairForLeaveLog(result.logId);
-        } catch (e) {
-          this.logger.error(
-            `gate-log pairing failed (logId=${result.logId}): ${
-              e instanceof Error ? e.message : 'unknown'
-            }`,
-          );
-        }
-      }
     } catch (e) {
       // NotThrow — webhook UC4 always-ack. SEC-01: chỉ metadata, KHÔNG imageBase64.
       this.logger.error(
@@ -331,6 +327,95 @@ export class VehicleResolveService implements VehicleEventHandlerPort {
           e instanceof Error ? e.message : 'unknown'
         }`,
       );
+    }
+  }
+
+  /**
+   * Ô tô mà lúc ghi chưa đủ quỹ đạo để biết hướng (payload.heading = 'unknown'): ghi chiều và bổ
+   * sung lượt qua cổng. Điều kiện nằm trong câu UPDATE nên gọi lại không ghi hai lần.
+   */
+  async applyHeading(
+    eventId: string,
+    channelId: number,
+    heading: VehicleHeading,
+  ): Promise<void> {
+    const zoneId = (await this.getChannelZoneMap())[String(channelId)];
+    const facing = (await this.getChannelDirectionMap())[String(channelId)];
+    const direction = gateDirectionOf(facing, heading);
+    if (!zoneId || direction === 'seen') return;
+    const [row] = returnedRows<{
+      id: string;
+      event_time: Date;
+      device_id: string | null;
+      payload_json: Record<string, unknown>;
+    }>(
+      await this.dataSource.manager.query(
+        `UPDATE iot_device_events
+            SET payload_json = payload_json || jsonb_build_object(
+                  'gateDirection', $2::text, 'heading', $3::text,
+                  'gateLogSkipped', NULLIF(payload_json->>'gateLogSkipped', 'direction_seen'))
+          WHERE id = $1 AND payload_json->>'heading' = 'unknown'
+        RETURNING id, event_time, device_id, payload_json`,
+        [eventId, direction, heading],
+      ),
+    );
+    if (!row || row.payload_json.gateLogSkipped) return;
+    const plateNumber = String(row.payload_json.plateNumber ?? '');
+    await this.writeGate({
+      zoneId,
+      direction,
+      accessTime: new Date(row.event_time),
+      deviceId: row.device_id,
+      eventId,
+      resolved: await this.resolveUserByPlate(plateNumber),
+      plateNumber,
+      plateRaw: String(row.payload_json.plateRaw ?? ''),
+      channelId,
+    });
+  }
+
+  private async writeGate(g: {
+    zoneId: string;
+    direction: 'enter' | 'leave';
+    accessTime: Date;
+    deviceId: string | null;
+    eventId: string;
+    resolved: ResolvedVehicle | null;
+    plateNumber: string;
+    plateRaw: string;
+    channelId: number;
+  }): Promise<void> {
+    const result = await this.gateAccessLogService.writeGateLog({
+      zoneId: g.zoneId,
+      direction: g.direction,
+      accessTime: g.accessTime,
+      deviceId: g.deviceId,
+      eventId: g.eventId,
+      userId: g.resolved?.userId ?? null,
+      vehicleRegistrationId: g.resolved?.vehicleRegistrationId ?? null,
+      // Biển rỗng sau chuẩn hoá → NULL (vẫn ghi, B′ không bảo vệ — QC-1/A.5).
+      plateNumber: g.plateNumber === '' ? null : g.plateNumber,
+      metadata: { channelId: g.channelId, plateRaw: g.plateRaw },
+    });
+
+    if (!result.written) {
+      // zone_not_gate / duplicate: biết SAU khi gọi zones → UPDATE bổ sung (QC-7/A.4).
+      await this.markGateLogSkipped(g.eventId, result.skipReason);
+      return;
+    }
+
+    // QĐ-8: pairing tx RIÊNG (không manager), try/catch NUỐT — KHÔNG kéo rollback gate log.
+    // Chỉ leave kích hoạt ghép (enter chờ leave của nó — FR-07).
+    if (g.direction === 'leave') {
+      try {
+        await this.gateLogPairingService.pairForLeaveLog(result.logId);
+      } catch (e) {
+        this.logger.error(
+          `gate-log pairing failed (logId=${result.logId}): ${
+            e instanceof Error ? e.message : 'unknown'
+          }`,
+        );
+      }
     }
   }
 

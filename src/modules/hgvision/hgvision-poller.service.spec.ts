@@ -16,6 +16,7 @@ describe('HgvisionPollerService', () => {
   let controlListRows: unknown[] = [];
   let searchHistory: jest.Mock;
   let fetchImageBase64: jest.Mock;
+  let getObjectTrajectory: jest.Mock;
   let onFaceEvent: jest.Mock;
   let onVehicleEvent: jest.Mock;
   let provider: string;
@@ -31,6 +32,9 @@ describe('HgvisionPollerService', () => {
     searchHistory = jest.fn();
     controlListRows = [];
     fetchImageBase64 = jest.fn().mockResolvedValue('QUJD');
+    getObjectTrajectory = jest.fn().mockResolvedValue({
+      points: [0, 1, 2, 3, 4].map((k) => ({ timestamp: k, x: 0, y: 100 + 40 * k, w: 50 + 20 * k, h: 50 + 20 * k })),
+    });
     onFaceEvent = jest.fn().mockResolvedValue(undefined);
     onVehicleEvent = jest.fn().mockResolvedValue(undefined);
     provider = 'hgvision';
@@ -64,13 +68,45 @@ describe('HgvisionPollerService', () => {
       },
     } as unknown as DataSource;
     service = new HgvisionPollerService(
-      { searchHistory, fetchImageBase64 } as unknown as HgvisionClient,
+      { searchHistory, fetchImageBase64, getObjectTrajectory } as unknown as HgvisionClient,
       { onFaceEvent },
       { onVehicleEvent },
       dataSource,
       config,
       watchlist as any,
     );
+  });
+
+  describe('hướng đi của xe', () => {
+    const seen = async (object_type: string) => {
+      searchHistory.mockResolvedValue({
+        total: 1, page: 1, page_size: 100,
+        data: [{ object_id: 'xe 1', camera_id: 'Phong C401', object_type, lp_text: '51A00001',
+          first_timestamp: Math.floor(Date.now() / 1000) - 5 }],
+      });
+      service.onModuleInit();
+      await service.tick();
+      return onVehicleEvent.mock.calls[0][0];
+    };
+
+    it('ô tô: đọc quỹ đạo HGVision, chỉ khi cần tới', async () => {
+      const e = await seen('car');
+      expect(e.hgObjectId).toBe('xe 1');
+      expect(getObjectTrajectory).not.toHaveBeenCalled();
+      expect(await e.readHeading()).toBe('toward');
+      expect(getObjectTrajectory).toHaveBeenCalledWith('xe 1', 'Phong C401');
+    });
+
+    it('xe máy chỉ có biển sau: luôn là đi xa, không cần quỹ đạo', async () => {
+      expect(await (await seen('motorbike')).readHeading()).toBe('away');
+      expect(getObjectTrajectory).not.toHaveBeenCalled();
+    });
+
+    it('HGVision không có quỹ đạo: không rõ', async () => {
+      const e = await seen('car');
+      getObjectTrajectory.mockRejectedValue(new Error('404'));
+      expect(await e.readHeading()).toBeNull();
+    });
   });
 
   afterEach(() => {

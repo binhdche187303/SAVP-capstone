@@ -1,5 +1,7 @@
 -- Đặt lại chiều vào/ra của camera cổng, rồi sửa các lượt đã ghi sai và ghép lại cặp vào - ra.
 -- Thêm camera hoặc đổi chiều: sửa danh sách ở bảng "muon" rồi chạy lại; chạy nhiều lần vẫn ra cùng kết quả.
+-- Bảng "muon" là hướng camera nhìn: leave = ra ngoài trường, enter = vào trong. Xe đi xa camera đi theo
+-- hướng đó; xe đã biết là lại gần (payload.heading = 'toward') thì ngược lại; 'unknown' thì để yên.
 -- Hoàn tác: hoan-tac.sql (trả về trạng thái trước lần chạy đầu tiên).
 \set ON_ERROR_STOP on
 \timing off
@@ -23,6 +25,9 @@ BEGIN
   IF thieu IS NOT NULL THEN RAISE EXCEPTION 'Không tìm thấy đúng một kênh cho: %. Chưa thay đổi gì.', thieu; END IF;
 END $$;
 
+CREATE FUNCTION pg_temp.chieu_xe(nhin text, huong text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN huong IS DISTINCT FROM 'toward' THEN nhin WHEN nhin = 'enter' THEN 'leave' ELSE 'enter' END $$;
+
 \echo '1/4. Chiều đang đặt và chiều đúng'
 SELECT m.cam AS "Camera", m.kenh AS "Kênh",
        CASE s.config_json->>m.kenh WHEN 'enter' THEN 'vào' WHEN 'leave' THEN 'ra' ELSE coalesce(s.config_json->>m.kenh, '-') END AS "Đang đặt",
@@ -45,12 +50,13 @@ SELECT pg_sleep(40) \g /dev/null
 BEGIN;
 CREATE TABLE IF NOT EXISTS chieu_cong_truoc_su_kien(id uuid PRIMARY KEY, direction text, gate_direction text);
 CREATE TEMP TABLE sk ON COMMIT PRESERVE ROWS AS
-  SELECT e.id, e.event_type, e.event_time, m.chieu
+  SELECT e.id, e.event_type, e.event_time, pg_temp.chieu_xe(m.chieu, e.payload_json->>'heading') AS chieu
     FROM iot_device_events e
     JOIN muon m ON CASE WHEN nullif(trim(e.payload_json->>'cameraName'), '') IS NOT NULL
                         THEN lower(trim(e.payload_json->>'cameraName')) = lower(m.cam)
                         ELSE e.payload_json->>'channelId' = m.kenh END
-   WHERE (e.event_type = 'ivss_vehicle_event' AND e.payload_json->>'gateDirection' IS DISTINCT FROM m.chieu)
+   WHERE (e.event_type = 'ivss_vehicle_event' AND e.payload_json->>'heading' IS DISTINCT FROM 'unknown'
+          AND e.payload_json->>'gateDirection' IS DISTINCT FROM pg_temp.chieu_xe(m.chieu, e.payload_json->>'heading'))
       OR (e.event_type = 'ivss_face_event' AND e.payload_json->>'direction' IS DISTINCT FROM m.chieu);
 INSERT INTO chieu_cong_truoc_su_kien
   SELECT e.id, e.payload_json->>'direction', e.payload_json->>'gateDirection' FROM iot_device_events e JOIN sk USING (id)
@@ -66,13 +72,13 @@ BEGIN;
 LOCK TABLE gate_access_logs IN SHARE ROW EXCLUSIVE MODE;
 CREATE TABLE IF NOT EXISTS chieu_cong_truoc_luot(id uuid PRIMARY KEY, direction text, paired_log_id uuid, duration_seconds int);
 CREATE TEMP TABLE doi AS
-  SELECT l.id, l.user_id, l.zone_id, l.plate_number, l.access_time, m.chieu
+  SELECT l.id, l.user_id, l.zone_id, l.plate_number, l.access_time, pg_temp.chieu_xe(m.chieu, e.payload_json->>'heading') AS chieu
     FROM gate_access_logs l
     LEFT JOIN iot_device_events e ON e.id = l.event_id
     JOIN muon m ON CASE WHEN nullif(trim(e.payload_json->>'cameraName'), '') IS NOT NULL
                         THEN lower(trim(e.payload_json->>'cameraName')) = lower(m.cam)
                         ELSE coalesce(e.payload_json->>'channelId', l.metadata_json->>'channelId') = m.kenh END
-   WHERE l.direction <> m.chieu;
+   WHERE l.direction <> pg_temp.chieu_xe(m.chieu, e.payload_json->>'heading');
 -- Cùng biển, cùng cổng, cùng giây đã có lượt chiều kia: giữ nguyên, vì hệ thống không cho hai lượt trùng nhau.
 CREATE TEMP TABLE bo_qua AS
   SELECT d.id FROM doi d JOIN gate_access_logs x

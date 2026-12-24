@@ -9,6 +9,7 @@ import { HgvisionClient } from './hgvision.client.js';
 import { HGVISION_CLIENT } from './hgvision.constants.js';
 import { ZonesModule } from '../zones/zones.module.js';
 import { HgvisionPollerService } from './hgvision-poller.service.js';
+import { HgvisionGateHeadingService } from './hgvision-gate-heading.service.js';
 import { HgvisionCountingPollerService } from './hgvision-counting-poller.service.js';
 import { HgvisionEventMediaService } from './hgvision-event-media.service.js';
 import { HgvisionCameraService } from './hgvision-camera.service.js';
@@ -54,6 +55,7 @@ import { NotificationsModule } from '../notifications/notifications.module.js';
         }),
     },
     HgvisionPollerService,
+    HgvisionGateHeadingService,
     HgvisionCountingPollerService,
     HgvisionEventMediaService,
     HgvisionCameraService,
