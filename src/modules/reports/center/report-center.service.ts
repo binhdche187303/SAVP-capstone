@@ -113,7 +113,7 @@ export class ReportCenterService {
       zones,
       gates,
       buildings,
-      rooms: rooms.map((r: { id: string; name: string }) => ({ id: r.id, name: r.name })),
+      rooms: rooms.map((r: { id: string; name: string; site_name: string | null }) => ({ id: r.id, name: r.name, building: r.site_name })),
       purposes,
       semesters,
       subjects,

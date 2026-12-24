@@ -2,6 +2,7 @@ import { filterValues } from '../../../common/utils/filter-selection.js';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ShortCache } from '../../../common/utils/short-cache.util.js';
+import type { CameraOption } from '../../../common/utils/camera-option.js';
 import { normalizePlate } from '../utils/normalize-plate.js';
 import type { ListVehicleHistoryQueryDto } from '../dto/list-vehicle-history-query.dto.js';
 import {
@@ -176,7 +177,7 @@ const CAMERA_NAME_SQL = `COALESCE((SELECT camera.camera_name
 @Injectable()
 export class VehicleHistoryService {
   private readonly counts = new ShortCache<CountRow[]>(10_000);
-  private readonly cameraNames = new ShortCache<string[]>(60_000);
+  private readonly cameras = new ShortCache<CameraOption[]>(60_000);
 
   constructor(private readonly dataSource: DataSource) {}
 
@@ -222,17 +223,19 @@ export class VehicleHistoryService {
   }
 
   /** Tất cả camera đã gán cổng (kể cả 0 lượt), cộng camera trong lịch sử cổng. */
-  listCameraNames(): Promise<string[]> {
-    return this.cameraNames.get('', () => this.loadCameraNames());
+  listCameras(): Promise<CameraOption[]> {
+    return this.cameras.get('', () => this.loadCameras());
   }
 
-  private async loadCameraNames(): Promise<string[]> {
-    const rows: Array<{ camera_name: string }> =
+  /** Khu vực của camera: theo cấu hình kênh, rồi tới thiết bị, cuối cùng mới theo lượt xe cũ. */
+  private async loadCameras(): Promise<CameraOption[]> {
+    const rows: Array<{ camera_name: string; zone_ids: string[] }> =
       await this.dataSource.manager.query(
         `WITH configured_cameras AS (
            ${CHANNEL_CAMERA_SQL}
          ), inventory_cameras AS (
-           SELECT COALESCE(mapped.camera_name, NULLIF(device.device_name, '')) AS camera_name
+           SELECT COALESCE(mapped.camera_name, NULLIF(device.device_name, '')) AS camera_name,
+                  gate_zone.id AS zone_id
              FROM iot_devices device
              JOIN zones gate_zone ON gate_zone.id = device.zone_id
               AND gate_zone.zone_type = 'gate' AND gate_zone.deleted_at IS NULL
@@ -245,34 +248,40 @@ export class VehicleHistoryService {
                 ORDER BY camera.camera_name LIMIT 1
              ) mapped ON true
             WHERE device.device_type IN ('ip_camera', 'security_camera', 'door_camera', 'anpr_camera', 'face_camera', 'room_camera')
-         )
-         SELECT DISTINCT camera_name FROM (
+         ), gate_cameras AS (
            -- Kênh đã gán cổng: luôn hiện, không yêu cầu có sự kiện xe.
-           SELECT camera.camera_name FROM configured_cameras camera
+           SELECT camera.camera_name, gate_zone.id AS zone_id, 1 AS source FROM configured_cameras camera
              JOIN system_configs gate_map ON gate_map.config_key = 'ivss.channel_zone_map' AND gate_map.is_active = true
              JOIN zones gate_zone ON gate_zone.id::text = gate_map.config_json->>camera.mapped_channel
               AND gate_zone.zone_type = 'gate' AND gate_zone.deleted_at IS NULL
            UNION
            -- Camera gán trực tiếp khu vực cổng, kể cả chưa có ánh xạ kênh.
-           SELECT camera_name FROM inventory_cameras
+           SELECT camera_name, zone_id, 2 FROM inventory_cameras
            UNION
            -- Giữ khả năng lọc camera trong dữ liệu cũ tại cổng.
-           SELECT COALESCE(camera.camera_name, NULLIF(anpr_device.device_name, '')) AS camera_name
-             FROM (SELECT DISTINCT seen.channel, seen.device_id FROM (
+           SELECT COALESCE(camera.camera_name, NULLIF(anpr_device.device_name, '')) AS camera_name,
+                  COALESCE(history.zone_id, anpr_device.zone_id), 3
+             FROM (SELECT DISTINCT seen.channel, seen.device_id, seen.zone_id FROM (
           ${vehicleArms(
-            `DISTINCT ${CHANNEL_SQL} AS channel, iot_device_events.device_id`,
+            `DISTINCT ${CHANNEL_SQL} AS channel, iot_device_events.device_id, iot_device_events.zone_id`,
             '',
             `${NOT_PEDESTRIAN_SQL} AND ${GATE_CAMERA_SQL}`,
           )}
              ) seen) history
              LEFT JOIN configured_cameras camera ON camera.mapped_channel = history.channel
              LEFT JOIN iot_devices anpr_device ON anpr_device.id = history.device_id
-         ) gate_cameras
-         WHERE camera_name IS NOT NULL
-         ORDER BY camera_name`,
+         )
+         SELECT ranked.camera_name,
+                COALESCE(array_agg(DISTINCT ranked.zone_id::text)
+                  FILTER (WHERE ranked.zone_id IS NOT NULL AND ranked.source = ranked.best), '{}') AS zone_ids
+           FROM (SELECT gate_cameras.*,
+                        MIN(source) FILTER (WHERE zone_id IS NOT NULL) OVER (PARTITION BY camera_name) AS best
+                   FROM gate_cameras WHERE camera_name IS NOT NULL) ranked
+          GROUP BY ranked.camera_name
+          ORDER BY ranked.camera_name`,
         [...VEHICLE_EVENT_TYPES],
       );
-    return rows.map((r) => r.camera_name);
+    return rows.map((r) => ({ name: r.camera_name, zoneIds: r.zone_ids }));
   }
 
   /** Điều kiện chung của câu trang và câu đếm: from/to/direction/plateNumber(normalized). Bind index tiếp nối. */

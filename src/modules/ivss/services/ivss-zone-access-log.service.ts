@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import type { CameraOption } from '../../../common/utils/camera-option.js';
 import type {
   ZoneAccessLogEventDto,
   ZoneAccessLogResponseDto,
@@ -309,11 +310,22 @@ export class IvssZoneAccessLogService {
   }
 
   /** Tên camera trong hgvision.camera_channel_map (mục "Tùy chỉnh" của Tìm gần đây). */
-  async listCameraNames(): Promise<string[]> {
-    const rows: Array<{ camera_name: string }> =
+  async listCameras(): Promise<CameraOption[]> {
+    const rows: Array<{ camera_name: string; zone_ids: string[] }> =
       await this.dataSource.manager.query(
-        `SELECT DISTINCT cm.camera_name FROM (${CAMERA_MAP_SQL}) cm ORDER BY cm.camera_name`,
+        `SELECT cm.camera_name,
+                COALESCE(array_agg(DISTINCT z.id::text) FILTER (WHERE z.id IS NOT NULL), '{}') AS zone_ids
+           FROM (${CAMERA_MAP_SQL}) cm
+           LEFT JOIN (
+             SELECT zone_map.channel, zone_map.zone_id
+               FROM system_configs sc
+               CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) zone_map(channel, zone_id)
+              WHERE sc.config_key IN ('ivss.channel_presence_zone_map', 'ivss.channel_zone_map') AND sc.is_active = true
+           ) channel_zone ON channel_zone.channel = cm.channel
+           LEFT JOIN zones z ON z.id::text = channel_zone.zone_id AND z.deleted_at IS NULL
+          GROUP BY cm.camera_name
+          ORDER BY cm.camera_name`,
       );
-    return rows.map((r) => r.camera_name);
+    return rows.map((r) => ({ name: r.camera_name, zoneIds: r.zone_ids }));
   }
 }

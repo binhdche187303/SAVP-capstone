@@ -52,6 +52,16 @@ describe('VehicleRegistrationController (VPR-001 / UC1)', () => {
     );
   });
 
+  it('camera của bộ lọc: data vẫn là danh sách tên, khu vực của từng camera nằm ở meta', async () => {
+    historyService.listCameras = jest.fn().mockResolvedValue([
+      { name: 'Gate1-1', zoneIds: ['z1'] },
+      { name: 'Gate2-1', zoneIds: ['z2'] },
+    ]);
+    const r = await controller.historyCameras();
+    expect(r.data).toEqual(['Gate1-1', 'Gate2-1']);
+    expect(r.meta).toEqual({ zoneIds: { 'Gate1-1': ['z1'], 'Gate2-1': ['z2'] } });
+  });
+
   it('USER route: register với @CurrentUser().userId (KHÔNG body user_id) + envelope 201 shape', async () => {
     const r = await controller.registerOwn(
       { userId: 'u-jwt' },

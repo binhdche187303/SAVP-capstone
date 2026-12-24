@@ -526,12 +526,15 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
       expect(r.events[0].cameraName).toBe('T1-3');
     });
 
-    it('listCameraNames: trả tên camera trong map', async () => {
+    it('listCameras: trả tên camera trong map kèm khu vực của từng camera', async () => {
       dsMock.manager.query.mockResolvedValue([
-        { camera_name: 'G-1' },
-        { camera_name: 'T1-3' },
+        { camera_name: 'G-1', zone_ids: ['z1'] },
+        { camera_name: 'T1-3', zone_ids: [] },
       ]);
-      await expect(service.listCameraNames()).resolves.toEqual(['G-1', 'T1-3']);
+      await expect(service.listCameras()).resolves.toEqual([
+        { name: 'G-1', zoneIds: ['z1'] },
+        { name: 'T1-3', zoneIds: [] },
+      ]);
       expect(dsMock.manager.query.mock.calls[0][0]).toContain(
         'hgvision.camera_channel_map',
       );

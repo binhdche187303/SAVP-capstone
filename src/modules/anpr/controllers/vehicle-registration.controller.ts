@@ -43,6 +43,7 @@ import { toVehicleRegistrationResponse } from '../dto/vehicle-registration-respo
 import { toAdminVehicleRegistrationResponse } from '../dto/admin-vehicle-registration-response.dto.js';
 import { VehicleUnknownService } from '../services/vehicle-unknown.service.js';
 import { VehicleHistoryService } from '../services/vehicle-history.service.js';
+import { cameraOptionsResponse } from '../../../common/utils/camera-option.js';
 import { AllowPartnerAccount } from '../../../common/decorators/allow-partner-account.decorator.js';
 
 const REGISTER_PIPE = new ValidationPipe({ whitelist: true, transform: true });
@@ -106,8 +107,12 @@ export class VehicleRegistrationController {
       'Danh sách tên camera HGVision có lượt xe (dùng cho bộ lọc Camera)',
   })
   async historyCameras() {
-    const items = await this.vehicleHistoryService.listCameraNames();
-    return { success: true, message: 'Cameras retrieved', data: items };
+    const cameras = await this.vehicleHistoryService.listCameras();
+    return {
+      success: true,
+      message: 'Cameras retrieved',
+      ...cameraOptionsResponse(cameras),
+    };
   }
 
   // ADMIN: TẤT CẢ lượt ra/vào (matched + unmatched) — admin-gated.

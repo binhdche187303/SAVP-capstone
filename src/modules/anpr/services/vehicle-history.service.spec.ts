@@ -508,15 +508,15 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
     }
   });
 
-  describe('listCameraNames (bộ lọc Camera dùng tên HGVision)', () => {
+  describe('listCameras (bộ lọc Camera dùng tên HGVision)', () => {
     it('hiện camera đã gán cổng kể cả 0 lượt, dùng cùng tên nguồn với lịch sử', async () => {
       wire([
-        { camera_name: 'Cong 1 huong ra' },
-        { camera_name: 'Cong 1 huong vao' },
+        { camera_name: 'Cong 1 huong ra', zone_ids: ['z1'] },
+        { camera_name: 'Cong 1 huong vao', zone_ids: [] },
       ]);
-      await expect(service.listCameraNames()).resolves.toEqual([
-        'Cong 1 huong ra',
-        'Cong 1 huong vao',
+      await expect(service.listCameras()).resolves.toEqual([
+        { name: 'Cong 1 huong ra', zoneIds: ['z1'] },
+        { name: 'Cong 1 huong vao', zoneIds: [] },
       ]);
       const c = captured[0];
       expect(c.sql).toContain("'hgvision.camera_channel_map'");
@@ -534,7 +534,7 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
 
     it('camera options, số đếm và danh sách dùng chung điều kiện cổng và cách lấy tên', async () => {
       wire([]);
-      await service.listCameraNames();
+      await service.listCameras();
       const cameraSql = captured[0].sql;
       await service.listAll(q({ cameraName: ['Gate2A-3', 'Cong 1 huong vao'] }));
       const countSql = countCall()!.sql;

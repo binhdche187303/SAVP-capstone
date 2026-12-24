@@ -13,6 +13,8 @@ export interface CameraGroupRow {
   description: string | null;
   zone_id: string | null;
   zone_name: string | null;
+  /** Khu vực của nhóm và của các camera trong nhóm. */
+  zone_ids: string[];
   purpose: string | null;
   device_count: number;
   offline_count: number;
@@ -23,6 +25,7 @@ export interface CameraGroupRow {
 const GROUP_SELECT = `
   SELECT g.id, g.group_code, g.group_name, g.description, g.created_at, g.updated_at,
          g.zone_id, z.zone_name, g.purpose,
+         array_remove(array_agg(DISTINCT d.zone_id::text) || g.zone_id::text, NULL) AS zone_ids,
          COUNT(d.id)::int AS device_count,
          COUNT(d.id) FILTER (WHERE d.status = 'offline')::int AS offline_count
     FROM camera_groups g

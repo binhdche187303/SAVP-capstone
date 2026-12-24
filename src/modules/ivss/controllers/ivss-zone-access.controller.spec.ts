@@ -104,9 +104,17 @@ describe('IvssZoneAccessController (Zone Access Log — đường B, FIX 2026-08
     );
   });
 
-  it('cameras: trả danh sách tên camera', async () => {
-    svc.listCameraNames = jest.fn().mockResolvedValue(['G-1', 'T1-3']);
+  it('cameras: data là danh sách tên, khu vực của từng camera nằm ở meta', async () => {
+    svc.listCameras = jest.fn().mockResolvedValue([
+      { name: 'G-1', zoneIds: ['z1'] },
+      { name: 'T1-3', zoneIds: [] },
+    ]);
     const r = await controller.cameras();
-    expect(r).toEqual({ success: true, message: 'Camera list retrieved', data: ['G-1', 'T1-3'] });
+    expect(r).toEqual({
+      success: true,
+      message: 'Camera list retrieved',
+      data: ['G-1', 'T1-3'],
+      meta: { zoneIds: { 'G-1': ['z1'], 'T1-3': [] } },
+    });
   });
 });

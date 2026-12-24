@@ -12,6 +12,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
+import { cameraOptionsResponse } from '../../../common/utils/camera-option.js';
 import { IvssZoneAccessLogService } from '../services/ivss-zone-access-log.service.js';
 import { QueryZoneAccessLogDto } from '../dto/query-zone-access-log.dto.js';
 
@@ -56,8 +57,8 @@ export class IvssZoneAccessController {
   @Get('zones/access-log/cameras')
   @ApiOperation({ summary: 'Danh sách tên camera HGVision để lọc nhật ký ra/vào khu vực' })
   async cameras() {
-    const data = await this.zoneAccessLogService.listCameraNames();
-    return { success: true, message: 'Camera list retrieved', data };
+    const cameras = await this.zoneAccessLogService.listCameras();
+    return { success: true, message: 'Camera list retrieved', ...cameraOptionsResponse(cameras) };
   }
 
   /** Tổng quan trang Quản lý khu vực (2026-12-10): ra/vào của TẤT CẢ khu vực, mỗi event mang tên/tòa/tầng. */
