@@ -1,4 +1,5 @@
 import { RoomUtilizationRateRepository } from '../repositories/room-utilization-rate.repository';
+import { EFFECTIVE_ROOM_USAGES_CTE } from '../repositories/room-analytics-scope';
 
 describe('RoomUtilizationRateRepository', () => {
   let repo: RoomUtilizationRateRepository;
@@ -58,6 +59,16 @@ describe('RoomUtilizationRateRepository', () => {
       const sql = mockQuery.mock.calls[0][0] as string;
       expect(sql).toContain('id = ANY(');
     });
+  });
+
+  it('giờ dùng thật tính cả cuộc họp VPĐT không có lượt đặt phòng', async () => {
+    mockQuery.mockResolvedValue([{ cnt: 1 }]);
+    await repo.getPeriodAggregate(null, undefined, '2026-06-01', '2026-06-30');
+    const actualSql = mockQuery.mock.calls
+      .map((call) => String(call[0]))
+      .find((sql) => sql.includes('AS actual_minutes'));
+    expect(actualSql).toContain(EFFECTIVE_ROOM_USAGES_CTE);
+    expect(actualSql).toContain('FROM effective_room_usages rbu');
   });
 
   describe('getPeriodAggregate', () => {

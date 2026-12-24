@@ -105,13 +105,25 @@ export class EventsGateway
     } else {
       this.logger.log('EventsGateway initialized — WebSocket server ready.');
     }
-    void server;
+    // Xác thực TRƯỚC khi kết nối mở: trình duyệt gửi `*:subscribe` ngay khi kết nối, trong khi Nest không
+    // chờ handleConnection() xong mới nhận tin ⇒ xác thực ở đó thì yêu cầu đầu tiên hay bị từ chối.
+    server.use(async (socket, next) => {
+      const data = socket.data as { identity?: SocketIdentity | null };
+      try {
+        data.identity = await this.resolveIdentity(socket);
+      } catch (error) {
+        data.identity = null;
+        this.logger.warn(`[WS] Không xác thực được kết nối: ${(error as Error).message}`);
+      }
+      next();
+    });
   }
 
   async handleConnection(client: Socket): Promise<void> {
     this.logger.debug(`[WS] Client connected: ${client.id}`);
-    const identity = await this.resolveIdentity(client);
-    (client.data as { identity?: SocketIdentity | null }).identity = identity;
+    const data = client.data as { identity?: SocketIdentity | null };
+    if (data.identity === undefined) data.identity = await this.resolveIdentity(client);
+    const identity = data.identity;
     // Client có thể đã rớt trong lúc chờ xác thực; đừng đếm kết nối đã đóng.
     if (client.connected) {
       this.ccuService?.trackSocketConnect(client.id, identity);

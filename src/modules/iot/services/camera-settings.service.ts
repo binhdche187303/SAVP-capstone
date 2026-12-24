@@ -1,3 +1,4 @@
+import { currentAuditIp } from '../../../common/utils/audit-request-context.js';
 import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -71,9 +72,9 @@ export class CameraSettingsService {
     metadata: Record<string, unknown>,
   ): Promise<void> {
     await this.dataSource.query(
-      `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-       VALUES ($1, $2, 'iot_devices', $3, 'info', $4::jsonb)`,
-      [userId, actionType, deviceId, JSON.stringify(metadata)],
+      `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+       VALUES ($1, $2, 'iot_devices', $3, 'info', $4::jsonb, $5)`,
+      [userId, actionType, deviceId, JSON.stringify(metadata), currentAuditIp()],
     );
   }
 

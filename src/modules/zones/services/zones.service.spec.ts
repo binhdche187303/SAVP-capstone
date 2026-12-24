@@ -61,7 +61,11 @@ describe('ZonesService (ZNC-001 / UC-90)', () => {
         query: jest.fn(),
       },
     };
-    dataSource = { createQueryRunner: jest.fn(() => queryRunner) };
+    dataSource = {
+      createQueryRunner: jest.fn(() => queryRunner),
+      // Kênh camera đang trỏ tới khu vực (dùng khi xóa).
+      query: jest.fn().mockResolvedValue([]),
+    };
     auditRepo = {
       logZoneCreation: jest.fn(),
       logZoneUpdate: jest.fn(),
@@ -1317,6 +1321,23 @@ describe('ZonesService (ZNC-001 / UC-90)', () => {
       expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
       expect(queryRunner.manager.softDelete).not.toHaveBeenCalled();
       expect(auditRepo.logZoneDeletion).not.toHaveBeenCalled();
+    });
+
+    it('409 ZONE_HAS_CHANNELS khi còn kênh camera trỏ tới: báo rõ số kênh, không xóa', async () => {
+      repo.findOne.mockResolvedValueOnce(makeZone());
+      iotDevicesService.countByZoneId.mockResolvedValue(0);
+      dataSource.query.mockResolvedValue([{ channel: '3' }, { channel: '4' }]);
+
+      await expect(service.remove('z1', 'u1')).rejects.toMatchObject({
+        response: {
+          code: 'ZONE_HAS_CHANNELS',
+          message:
+            'Kênh camera 3, 4 đang gán vào khu vực này. Hãy đổi khu vực cho các kênh đó ở Cấu hình hệ thống trước khi xóa.',
+          details: { channels: ['3', '4'] },
+        },
+      });
+      expect(dataSource.query.mock.calls[0][1]).toEqual(['z1']);
+      expect(queryRunner.manager.softDelete).not.toHaveBeenCalled();
     });
 
     // Case 5 — crux OQ-1 (vế KHÔNG chặn theo log)

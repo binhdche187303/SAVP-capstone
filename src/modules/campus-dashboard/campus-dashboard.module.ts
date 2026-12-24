@@ -3,7 +3,6 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module.js';
 import { KpiRollupModule } from '../kpi-rollup/kpi-rollup.module.js';
 import { ZoneEntity } from '../zones/entities/zone.entity.js';
-import { ZonePresenceEventEntity } from '../zones/entities/zone-presence-event.entity.js';
 import { GateAccessLogEntity } from '../zones/entities/gate-access-log.entity.js';
 import { IoTDeviceEntity } from '../iot/entities/iot-device.entity.js';
 import { UserEntity } from '../accounts/entities/user.entity.js';
@@ -46,7 +45,6 @@ import { CampusMapController } from './controllers/campus-map.controller.js';
     KpiRollupModule,
     TypeOrmModule.forFeature([
       ZoneEntity,
-      ZonePresenceEventEntity,
       GateAccessLogEntity,
       IoTDeviceEntity,
       UserEntity,

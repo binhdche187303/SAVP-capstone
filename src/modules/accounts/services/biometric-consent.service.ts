@@ -1,3 +1,4 @@
+import { currentAuditIp } from '../../../common/utils/audit-request-context.js';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { BIOMETRIC_TERMS_VERSION } from '../../../common/constants/biometric-consent.constants';
@@ -202,9 +203,9 @@ export class BiometricConsentService {
     data: Record<string, unknown>,
   ) {
     await m.query(
-      `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, new_value_json, severity)
-       VALUES ($1, $2, 'user', $1, $3::jsonb, 'info')`,
-      [userId, action, JSON.stringify(data)],
+      `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, new_value_json, severity, ip_address)
+       VALUES ($1, $2, 'user', $1, $3::jsonb, 'info', $4)`,
+      [userId, action, JSON.stringify(data), currentAuditIp()],
     );
   }
 }

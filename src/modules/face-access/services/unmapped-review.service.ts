@@ -1,3 +1,4 @@
+import { currentAuditIp } from '../../../common/utils/audit-request-context.js';
 import {
   Injectable,
   Logger,
@@ -238,8 +239,8 @@ export class UnmappedReviewService {
 
     // 5. Audit (hành động admin nhạy cảm).
     await this.dataSource.manager.query(
-      `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-       VALUES ($1,'face.unmapped.map','device_user_mapping',$2,'info',$3)`,
+      `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+       VALUES ($1,'face.unmapped.map','device_user_mapping',$2,'info',$3,$4)`,
       [
         adminId,
         mappingId,
@@ -249,6 +250,7 @@ export class UnmappedReviewService {
           userId: dto.userId,
           meetingId: dto.meetingId,
         }),
+        currentAuditIp(),
       ],
     );
 

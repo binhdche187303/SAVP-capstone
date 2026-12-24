@@ -30,6 +30,8 @@ export class ScheduleEventDto {
   /** Lịch tuần UEL: UNIT | SCHOOL_LEADERSHIP | SCHOOL_OTHER. */
   calendarType?: string;
   externalSource?: string | null;
+  /** Địa điểm ghi trên VPĐT, dùng khi cuộc họp không gắn phòng (họp ngoài trường). */
+  externalLocation?: string | null;
 
   constructor(data: ScheduleEventDto) {
     this.meetingId = data.meetingId;
@@ -48,5 +50,6 @@ export class ScheduleEventDto {
     this.isPast = data.isPast;
     this.calendarType = data.calendarType;
     this.externalSource = data.externalSource ?? null;
+    this.externalLocation = data.externalLocation ?? null;
   }
 }

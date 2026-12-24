@@ -459,6 +459,29 @@ export class ZonesService {
       });
     }
 
+    // Bản đồ kênh camera (Cấu hình hệ thống) cũng là cấu hình đang sống: xóa khu vực khi kênh còn trỏ
+    // tới thì lượt nhận diện của kênh đó mất khu vực.
+    const channels: Array<{ channel: string }> = await this.dataSource.query(
+      `SELECT DISTINCT m.channel
+         FROM system_configs sc
+        CROSS JOIN LATERAL jsonb_each_text(
+          CASE WHEN jsonb_typeof(sc.config_json) = 'object' THEN sc.config_json ELSE '{}'::jsonb END
+        ) m(channel, zone_id)
+        WHERE sc.config_key IN ('ivss.channel_presence_zone_map', 'ivss.channel_zone_map')
+          AND sc.is_active = true AND lower(m.zone_id) = lower($1)`,
+      [id],
+    );
+    if (channels.length > 0) {
+      const ids = channels
+        .map((c) => c.channel)
+        .sort((a, b) => Number(a) - Number(b));
+      throw new ConflictException({
+        code: 'ZONE_HAS_CHANNELS',
+        message: `Kênh camera ${ids.join(', ')} đang gán vào khu vực này. Hãy đổi khu vực cho các kênh đó ở Cấu hình hệ thống trước khi xóa.`,
+        details: { channels: ids },
+      });
+    }
+
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();

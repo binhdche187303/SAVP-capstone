@@ -14,6 +14,8 @@ export class DetailMeetingDto {
   /** 'VPDT' = lịch đồng bộ từ VPĐT (chỉ đọc). */
   externalSource?: string | null;
   externalEventId?: string | null;
+  /** Địa điểm ghi trên VPĐT, dùng khi cuộc họp không gắn phòng (họp ngoài trường). */
+  externalLocation?: string | null;
   reminders?: Array<{ channel: string; minutes: number }>;
   /** Lần đổi lịch VPĐT gần nhất (chỉ các trường đổi); null nếu chưa đổi. */
   lastScheduleChange?: {
@@ -36,6 +38,7 @@ export class DetailMeetingDto {
     this.attendanceEnabled = data.attendanceEnabled ?? true;
     this.externalSource = data.externalSource ?? null;
     this.externalEventId = data.externalEventId ?? null;
+    this.externalLocation = data.externalLocation ?? null;
     this.reminders = data.reminders ?? [];
     this.lastScheduleChange = data.lastScheduleChange ?? null;
   }

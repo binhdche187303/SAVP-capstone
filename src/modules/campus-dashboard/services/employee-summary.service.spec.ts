@@ -84,5 +84,7 @@ describe('EmployeeSummaryService (CDB-RS-001)', () => {
     expect(result.meetingsToday).toBe(3);
     const sql = dataSourceMock.query.mock.calls[0][0] as string;
     expect(sql).toContain("m.status <> 'cancelled'");
+    // Họp nhiều ngày bắt đầu từ hôm qua vẫn là cuộc họp của hôm nay.
+    expect(sql).toContain('m.end_time > $2');
   });
 });

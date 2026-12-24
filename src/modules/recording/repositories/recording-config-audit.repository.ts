@@ -1,3 +1,4 @@
+import { currentAuditIp } from '../../../common/utils/audit-request-context.js';
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 
@@ -18,14 +19,15 @@ export class RecordingConfigAuditRepository {
   ): Promise<void> {
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, $2, 'recording_configs', $3, 'info', $4::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, $2, 'recording_configs', $3, 'info', $4::jsonb, $5)
       `,
       [
         params.userId,
         params.action,
         params.configId,
         params.changes ? JSON.stringify(params.changes) : null,
+        currentAuditIp(),
       ],
     );
   }

@@ -124,6 +124,7 @@ import {
   BackgroundJobStatus,
 } from '../../administration/entities/background-job.entity.js';
 import { expandDepartmentIds } from '../../../common/utils/department-tree.util';
+import { NOTE_VISIBILITY_SQL } from '../utils/note-visibility.sql.js';
 
 export interface AuthUser {
   userId: string;
@@ -1901,8 +1902,7 @@ export class LiveMeetingService {
 
           if (lockedMeeting.status !== MeetingStatus.IN_PROGRESS) {
             effectiveDecision = 'rejected';
-            rejectionReason =
-              'Cuộc họp không còn ở trạng thái đang diễn ra';
+            rejectionReason = 'Cuộc họp không còn ở trạng thái đang diễn ra';
           } else {
             const currentBooking = await em
               .createQueryBuilder(RoomBookingEntity, 'rb')
@@ -2017,7 +2017,8 @@ export class LiveMeetingService {
               }
             } else {
               effectiveDecision = 'rejected';
-              rejectionReason = 'Không tìm thấy lượt đặt phòng đang hiệu lực cho cuộc họp';
+              rejectionReason =
+                'Không tìm thấy lượt đặt phòng đang hiệu lực cho cuộc họp';
             }
           }
         }
@@ -2151,7 +2152,7 @@ export class LiveMeetingService {
     meetingId: string,
     authUser: AuthUser,
     clientContext: ClientContext,
-    options: { canEndAny?: boolean } = {},
+    options: { canEndAny?: boolean; atScheduledEnd?: boolean } = {},
   ): Promise<EndMeetingResponseDto> {
     // ── Step 1: Load meeting ──
     const meeting = await this.dataSource.getRepository(MeetingEntity).findOne({
@@ -2216,6 +2217,7 @@ export class LiveMeetingService {
       MeetingEventSourceType.MANUAL,
       authUser.userId,
       clientContext,
+      options.atScheduledEnd,
     );
 
     // ── Step 5b: Gỡ face khỏi thiết bị NGAY khi meeting completed (best-effort,
@@ -2459,6 +2461,7 @@ export class LiveMeetingService {
           row.id,
           { userId: row.organizer_id },
           systemContext,
+          { atScheduledEnd: true },
         );
         completed++;
       } catch (e: unknown) {
@@ -2491,6 +2494,7 @@ export class LiveMeetingService {
     sourceType: MeetingEventSourceType,
     actorUserId: string | null,
     clientContext: ClientContext,
+    atScheduledEnd = false,
   ): Promise<Date> {
     try {
       return await this.dataSource.transaction(async (em) => {
@@ -2527,7 +2531,13 @@ export class LiveMeetingService {
         this.validateMeetingCanEnd(lockedMeeting);
 
         const now = new Date();
-        const actualEndTime = now;
+        // Tự đóng theo lịch thì giờ kết thúc thật là giờ theo lịch (như actual_start_time lúc tự
+        // bắt đầu): cuộc họp đồng bộ muộn hoặc máy chủ vừa bật lại có thể đóng trễ hàng giờ, lấy
+        // lúc đóng thì người đi ngang phòng sau giờ họp bị tính là đến trễ.
+        const actualEndTime =
+          atScheduledEnd && lockedMeeting.endTime < now
+            ? lockedMeeting.endTime
+            : now;
         const isEarlyEnd = actualEndTime < originalEndTime;
 
         // 3. UPDATE meetings
@@ -2555,7 +2565,7 @@ export class LiveMeetingService {
         const event = em.create(MeetingEventEntity, {
           meetingId,
           eventType: MeetingEventType.MEETING_ENDED,
-          eventTime: now,
+          eventTime: actualEndTime,
           actorUserId,
           sourceType,
           description: 'Phiên họp kết thúc',
@@ -2831,7 +2841,9 @@ export class LiveMeetingService {
     }
     if (query.departmentId) {
       participantQuery.andWhere('u.departmentId IN (:...departmentIds)', {
-        departmentIds: await expandDepartmentIds(this.dataSource, [query.departmentId]),
+        departmentIds: await expandDepartmentIds(this.dataSource, [
+          query.departmentId,
+        ]),
       });
     }
 
@@ -3714,7 +3726,6 @@ export class LiveMeetingService {
     meetingId: string,
     userId: string,
   ): Promise<boolean> {
-
     const count = await em
       .createQueryBuilder(MeetingParticipantEntity, 'mp')
       .where('mp.meetingId = :meetingId', { meetingId })
@@ -3737,7 +3748,6 @@ export class LiveMeetingService {
     dto,
     authUser: AuthUser,
   ): Promise<any> {
-
     const currentUserId = authUser.userId;
 
     // Sanitize content (NFR-005)
@@ -3929,27 +3939,11 @@ export class LiveMeetingService {
       participantIds.map((p) => p.userId).filter(Boolean),
     );
 
-    // Raw SQL conditions for visibility_level logic
-    qb.andWhere(
-      '(mn.authorId = :currentUserId' +
-        ' OR mn.visibilityLevel = ' +
-        'public_internal' +
-        ' OR (mn.visibilityLevel = ' +
-        'participants' +
-        ' AND mn.authorId = ANY(:participantIds))' +
-        ' OR (mn.visibilityLevel = ' +
-        'department' +
-        ' AND :departmentId IS NOT NULL AND' +
-        '     EXISTS (SELECT 1 FROM users u WHERE u.id = mn.authorId AND u.departmentId = :departmentId))' +
-        ' OR (mn.visibilityLevel = ' +
-        'private' +
-        ' AND mn.authorId = :currentUserId))',
-      {
-        currentUserId,
-        participantIds: [...participantUserIdSet],
-        departmentId: currentUser?.departmentId || null,
-      },
-    );
+    qb.andWhere(NOTE_VISIBILITY_SQL, {
+      currentUserId,
+      participantIds: [...participantUserIdSet],
+      departmentId: currentUser?.departmentId || null,
+    });
 
     // Always filter out soft-deleted notes (BR-010, FR-016)
     qb.andWhere('mn.deletedAt IS NULL');

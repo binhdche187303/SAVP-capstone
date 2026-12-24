@@ -75,8 +75,8 @@ describe('GateAccessReportDataService', () => {
     });
 
     const [sql, params] = mockManagerQuery.mock.calls[0];
-    expect(sql).toContain('u.department_id = $3');
-    expect(params).toContain('dept-1');
+    expect(sql).toContain('u.department_id IN (WITH RECURSIVE');
+    expect(params[2]).toEqual(['dept-1']);
   });
 
   it('LEFT JOINs users (not INNER) so rows without user_id are not dropped by the join itself', async () => {

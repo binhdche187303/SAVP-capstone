@@ -1,3 +1,9 @@
+import { CHANNEL_ZONE_SQL } from '../utils/channel-zone.sql.js';
+import {
+  FACE_EVENT_TYPE,
+  KNOWN_FACE_SQL,
+  STRANGER_FACE_SQL,
+} from '../utils/face-event.sql.js';
 import { realCameraJoin, realCameraSelect } from '../utils/real-camera.sql.js';
 import {
   BadRequestException,
@@ -69,7 +75,6 @@ const CAMERA_MAP_SQL = `SELECT m.camera_name, m.channel
            CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) m(camera_name, channel)
           WHERE sc.config_key = 'hgvision.camera_channel_map' AND sc.is_active = true`;
 
-const FACE_EVENT_TYPE = 'ivss_face_event';
 /** Múi giờ nghiệp vụ — dùng cho CẢ mặc định `date` lẫn biên ngày trong SQL. */
 const BUSINESS_TIMEZONE = 'Asia/Ho_Chi_Minh';
 const DEFAULT_PAGE = 1;
@@ -199,12 +204,8 @@ export class IvssZoneAccessLogService {
     // phản ánh cả ngày, nếu đếm trong trang thì số liệu vô nghĩa khi phân trang.
     const countRows: CountRow[] = await this.dataSource.manager.query(
       `SELECT COUNT(*)::text AS total,
-              COUNT(*) FILTER (
-                WHERE e.payload_json->>'matchState' = 'matched'
-              )::text AS matched,
-              COUNT(*) FILTER (
-                WHERE e.payload_json->>'matchState' LIKE 'unmatched%'
-              )::text AS unmatched
+              COUNT(*) FILTER (WHERE ${KNOWN_FACE_SQL})::text AS matched,
+              COUNT(*) FILTER (WHERE ${STRANGER_FACE_SQL})::text AS unmatched
          ${fromSql}
          ${whereSql}`,
       filterParams,
@@ -216,9 +217,9 @@ export class IvssZoneAccessLogService {
     // chỉ danh sách + tổng phân trang bị lọc theo `status`.
     const statusSql =
       options.status === 'matched'
-        ? ` AND e.payload_json->>'matchState' = 'matched'`
+        ? ` AND ${KNOWN_FACE_SQL}`
         : options.status === 'stranger'
-          ? ` AND e.payload_json->>'matchState' LIKE 'unmatched%'`
+          ? ` AND ${STRANGER_FACE_SQL}`
           : '';
     const total =
       options.status === 'matched'
@@ -317,10 +318,12 @@ export class IvssZoneAccessLogService {
                 COALESCE(array_agg(DISTINCT z.id::text) FILTER (WHERE z.id IS NOT NULL), '{}') AS zone_ids
            FROM (${CAMERA_MAP_SQL}) cm
            LEFT JOIN (
+             SELECT cz.channel, cz.zone_id::text AS zone_id FROM (${CHANNEL_ZONE_SQL}) cz
+              UNION
              SELECT zone_map.channel, zone_map.zone_id
                FROM system_configs sc
                CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) zone_map(channel, zone_id)
-              WHERE sc.config_key IN ('ivss.channel_presence_zone_map', 'ivss.channel_zone_map') AND sc.is_active = true
+              WHERE sc.config_key = 'ivss.channel_zone_map' AND sc.is_active = true
            ) channel_zone ON channel_zone.channel = cm.channel
            LEFT JOIN zones z ON z.id::text = channel_zone.zone_id AND z.deleted_at IS NULL
           GROUP BY cm.camera_name

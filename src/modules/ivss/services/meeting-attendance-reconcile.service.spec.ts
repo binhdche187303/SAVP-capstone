@@ -43,7 +43,7 @@ describe('MeetingAttendanceReconcileService', () => {
       if (sql.includes('attendance.late_grace_minutes'))
         return Promise.resolve([{ config_value: '5' }]);
       if (sql.includes('FROM meetings m')) return Promise.resolve(meetings);
-      if (sql.includes('FROM meeting_participants mp'))
+      if (sql.includes('JOIN iot_device_events e'))
         return Promise.resolve(sightings);
       if (sql.startsWith('SELECT id, check_in_method'))
         return Promise.resolve(existing);
@@ -81,7 +81,7 @@ describe('MeetingAttendanceReconcileService', () => {
     expect(ins.params.slice(3, 6)).toEqual([false, 0, 'present']);
     // kênh của đúng phòng họp
     const q = calls.find((c) =>
-      c.sql.includes('FROM meeting_participants mp'),
+      c.sql.includes('JOIN iot_device_events e'),
     )!;
     expect(q.params).toContainEqual(['21']);
   });
@@ -220,7 +220,7 @@ describe('MeetingAttendanceReconcileService', () => {
     it('không lấy lượt đã được tính cho một cuộc họp khác của chính người đó', async () => {
       await service.reconcile();
       const q = calls.find((c) =>
-        c.sql.includes('FROM meeting_participants mp'),
+        c.sql.includes('JOIN iot_device_events e'),
       )!;
       expect(q.sql).toMatch(
         /FILTER \(\s*WHERE e\.meeting_id IS NULL\s+OR e\.payload_json->>'matchState' IS DISTINCT FROM 'matched'\s*\)/,
@@ -254,14 +254,14 @@ describe('MeetingAttendanceReconcileService', () => {
     const r = await service.reconcile();
     expect(r).toEqual({ meetings: 0, created: 0 });
     expect(
-      calls.some((c) => c.sql.includes('FROM meeting_participants mp')),
+      calls.some((c) => c.sql.includes('JOIN iot_device_events e')),
     ).toBe(false);
   });
 
   it('lượt thấy trong cửa sổ vào sớm nhưng đang có cuộc họp khác cùng phòng → không tính cho cuộc họp sau', async () => {
     await service.reconcile();
     const q = calls.find((c) =>
-      c.sql.includes('FROM meeting_participants mp'),
+      c.sql.includes('JOIN iot_device_events e'),
     )!;
     expect(q.sql).toMatch(/NOT EXISTS/);
     expect(q.sql).toMatch(/o\.room_id/);
@@ -269,9 +269,23 @@ describe('MeetingAttendanceReconcileService', () => {
 
   it('cuộc họp đang diễn ra không mời người đó → lượt đến sớm vẫn tính cho cuộc họp sau', async () => {
     await service.reconcile();
-    const sql = calls.find((c) => c.sql.includes('FROM meeting_participants mp'))!.sql;
+    const sql = calls.find((c) => c.sql.includes('JOIN iot_device_events e'))!.sql;
     const other = sql.slice(sql.indexOf('SELECT 1 FROM meetings o'));
     expect(other).toContain('op.meeting_id = o.id AND op.user_id = mp.user_id');
+  });
+
+  it('cuộc họp cũ hơn khoảng nhìn lại nhưng vừa được nhập, đổi giờ hoặc thêm người → vẫn đối soát', async () => {
+    await service.reconcile(48);
+
+    const { sql, params } = calls.find((c) => c.sql.includes('FROM meetings m'))!;
+    const flat = sql.replace(/\s+/g, ' ');
+    expect(params).toEqual([15, 48]);
+    expect(flat).toContain(
+      "OR m.id IN (SELECT mp.meeting_id FROM meeting_participants mp WHERE mp.created_at >= now() - ($2 * interval '1 hour'))",
+    );
+    expect(flat).toContain(
+      "OR m.id IN (SELECT me.meeting_id FROM meeting_events me WHERE me.event_type = 'vpdt_schedule_changed' AND me.event_time >= now() - ($2 * interval '1 hour'))",
+    );
   });
 
   it('camera phục vụ thêm phòng phụ (served_room_ids) → kênh của camera đó cũng tính cho phòng phụ', async () => {
@@ -286,7 +300,7 @@ describe('MeetingAttendanceReconcileService', () => {
     ];
     await service.reconcile();
     const q = calls.find((c) =>
-      c.sql.includes('FROM meeting_participants mp'),
+      c.sql.includes('JOIN iot_device_events e'),
     )!;
     expect((q.params.find(Array.isArray) as string[]).sort()).toEqual([
       '21',

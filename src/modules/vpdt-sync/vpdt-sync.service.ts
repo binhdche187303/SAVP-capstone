@@ -6,7 +6,10 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+import { getAttendanceLateGraceMinutes } from '../attendance/utils/get-late-grace-minutes.util.js';
+import { realignAttendance } from '../attendance/utils/realign-attendance.util.js';
 import { VpdtApiClient } from './vpdt-api.client.js';
 import { mapVpdtEvent, organizerKeyOf, roomKeyOf, type VpdtMappedEvent } from './vpdt-sync.mapper.js';
 
@@ -64,6 +67,7 @@ export class VpdtSyncService {
   constructor(
     private readonly dataSource: DataSource,
     @Inject(VPDT_API_CLIENT) private readonly client: VpdtApiClient,
+    private readonly config: ConfigService,
   ) {}
 
   get configured(): boolean {
@@ -288,6 +292,8 @@ export class VpdtSyncService {
         // 'scheduled' thì hiện "đang diễn ra" trước giờ, hoặc nằm mãi ở 'completed'.
         // (Vế phải của SET đọc giá trị cũ nên start_time ở đây là giờ trước khi dời.)
         const moved = `status IN ('in_progress', 'completed') AND start_time <> $4 AND $4 > now()`;
+        // VPĐT kéo dài cuộc họp vừa tự đóng tới giờ chưa tới ⇒ họp vẫn đang diễn ra.
+        const extended = `status = 'completed' AND end_time <> $5 AND $4 <= now() AND $5 > now()`;
         await tx.query(
           `UPDATE meetings SET title = $2, room_id = $3, start_time = $4, end_time = $5, calendar_type = $6,
                   attendee_composition = $7, external_updated_at = $8, external_location = $9,
@@ -295,9 +301,13 @@ export class VpdtSyncService {
                   secretary_id = CASE WHEN $13 THEN $14::uuid ELSE secretary_id END, external_synced_at = now(), updated_at = now(),
                   status = CASE WHEN $11 THEN 'cancelled'
                                 WHEN status = 'cancelled' THEN 'scheduled'
-                                WHEN ${moved} THEN 'scheduled' ELSE status END,
-                  actual_start_time = CASE WHEN ${moved} THEN NULL ELSE actual_start_time END,
-                  actual_end_time = CASE WHEN ${moved} THEN NULL ELSE actual_end_time END,
+                                WHEN ${moved} THEN 'scheduled'
+                                WHEN ${extended} THEN 'in_progress' ELSE status END,
+                  actual_start_time = CASE WHEN ${moved} THEN NULL
+                                           WHEN actual_start_time = start_time THEN $4 ELSE actual_start_time END,
+                  actual_end_time = CASE WHEN ${moved} THEN NULL
+                                         WHEN ${extended} THEN NULL
+                                         WHEN actual_end_time = end_time THEN $5 ELSE actual_end_time END,
                   cancellation_reason = CASE WHEN $11 THEN 'Huỷ trên VPĐT'
                                              WHEN status = 'cancelled' THEN NULL ELSE cancellation_reason END
             WHERE id = $1`,
@@ -309,6 +319,13 @@ export class VpdtSyncService {
         );
         r.updated++;
         await this.recordScheduleChange(tx, existing, m, roomId, organizerId);
+        const old = { start: new Date(existing.start_time), end: new Date(existing.end_time) };
+        if (+old.start !== +m.startTime || +old.end !== +m.endTime) {
+          await realignAttendance(
+            tx, meetingId, old, { start: m.startTime, end: m.endTime },
+            await getAttendanceLateGraceMinutes(tx, this.config),
+          );
+        }
       }
 
       // Thành viên: thêm người mới; gỡ người không còn trong VPĐT nếu chưa có điểm danh.

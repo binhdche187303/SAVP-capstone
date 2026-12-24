@@ -1,4 +1,5 @@
 import { RoomUsageDashboardRepository } from '../repositories/room-usage-dashboard.repository';
+import { EFFECTIVE_ROOM_USAGES_CTE } from '../repositories/room-analytics-scope';
 
 describe('RoomUsageDashboardRepository', () => {
   let repo: RoomUsageDashboardRepository;
@@ -102,6 +103,16 @@ describe('RoomUsageDashboardRepository', () => {
     });
   });
 
+  it('giờ dùng thật và biểu đồ nhiệt tính cả cuộc họp VPĐT không có lượt đặt phòng', async () => {
+    mockQuery.mockResolvedValue([]);
+    await repo.getActualAggregate(baseParams);
+    await repo.getRoomUsagesRaw('r1', '2026-06-01', '2026-06-30');
+    for (const [sql] of mockQuery.mock.calls) {
+      expect(sql).toContain(EFFECTIVE_ROOM_USAGES_CTE);
+      expect(sql).toContain('FROM effective_room_usages rbu');
+    }
+  });
+
   describe('getActualAggregate', () => {
     it('queries SUM of actual/presence durations from room_booking_usages', async () => {
       mockQuery.mockResolvedValue([{ room_id: 'r1', actual_minutes: 90 }]);
@@ -154,6 +165,20 @@ describe('RoomUsageDashboardRepository', () => {
       const sql = mockQuery.mock.calls[0][0] as string;
       expect(sql).toContain('SELECT');
       expect(sql).toContain('rb.room_id = $1');
+    });
+
+    it('giờ thực tế lấy cả của cuộc họp VPĐT không có lượt đặt phòng', async () => {
+      mockQuery.mockResolvedValue([]);
+      await repo.getRoomMeetingsList('r1', '2026-06-01', '2026-06-30');
+      const sql = mockQuery.mock.calls[0][0] as string;
+      expect(sql).toContain(EFFECTIVE_ROOM_USAGES_CTE);
+      expect(sql).toContain('LEFT JOIN effective_room_usages rbu');
+      expect(sql).toContain('rbu.meeting_id = rb.meeting_id');
+      // Cuộc họp đổi phòng có hai lượt đặt: mỗi lượt chỉ ghép với giờ dùng của chính nó.
+      expect(sql).toContain('rbu.booking_id IS NOT DISTINCT FROM rb.booking_id');
+      expect(sql).toContain(
+        'COALESCE(rbu.actual_start_time, rbu.first_presence_at) AS "actualStartTime"',
+      );
     });
   });
 

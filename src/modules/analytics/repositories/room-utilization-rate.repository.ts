@@ -2,6 +2,7 @@ import type { FilterSelection } from '../../../common/utils/filter-selection';
 import { RoomType } from '../../rooms/entities/room.entity';
 import {
   EFFECTIVE_ROOM_BOOKINGS_CTE,
+  EFFECTIVE_ROOM_USAGES_CTE,
   filterRoomAnalyticsScope,
 } from './room-analytics-scope';
 import { Injectable, Logger } from '@nestjs/common';
@@ -110,41 +111,30 @@ export class RoomUtilizationRateRepository {
       };
     }
 
-    const bookedConditions: string[] = [];
-    const conditions: string[] = [
-      "rb.status IN ('approved', 'active', 'completed', 'released')",
-      'm.deleted_at IS NULL',
-    ];
+    // Dùng cho cả hai câu dưới: giờ đặt và giờ dùng thật phải cùng phạm vi phòng, cùng kỳ.
+    const conditions: string[] = [];
     const values: unknown[] = [];
     let idx = 1;
 
     if (scopeRoomIds !== null) {
-      bookedConditions.push(`rb.room_id = ANY($${idx}::uuid[])`);
-      conditions.push(`rb.room_id = ANY($${idx}::uuid[])`);
+      conditions.push(`room_id = ANY($${idx}::uuid[])`);
       values.push(scopeRoomIds);
       idx++;
     }
 
     if (roomIdFilter) {
-      bookedConditions.push(`rb.room_id = $${idx}`);
-      conditions.push(`rb.room_id = $${idx}`);
+      conditions.push(`room_id = $${idx}`);
       values.push(roomIdFilter);
       idx++;
     }
 
     const fromIdx = idx;
     const toIdx = idx + 1;
-    bookedConditions.push(
-      `rb.reserved_start_time >= ($${fromIdx} || ' 00:00:00+07')::timestamptz`,
-    );
-    bookedConditions.push(
-      `rb.reserved_start_time <= ($${toIdx} || ' 23:59:59.999+07')::timestamptz`,
+    conditions.push(
+      `reserved_start_time >= ($${fromIdx} || ' 00:00:00+07')::timestamptz`,
     );
     conditions.push(
-      `rb.reserved_start_time >= ($${fromIdx} || ' 00:00:00+07')::timestamptz`,
-    );
-    conditions.push(
-      `rb.reserved_start_time <= ($${toIdx} || ' 23:59:59.999+07')::timestamptz`,
+      `reserved_start_time <= ($${toIdx} || ' 23:59:59.999+07')::timestamptz`,
     );
     values.push(from, to);
 
@@ -152,12 +142,13 @@ export class RoomUtilizationRateRepository {
       WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
       SELECT SUM(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 60)::double precision AS booked_minutes
       FROM effective_room_bookings rb
-      WHERE ${bookedConditions.join(' AND ')}
+      WHERE ${conditions.join(' AND ')}
     `;
     const bookedRows = await this.dataSource.query(bookedSql, values);
     const bookedMinutesSum = bookedRows?.[0]?.booked_minutes ?? 0;
 
     const actualSql = `
+      WITH ${EFFECTIVE_ROOM_USAGES_CTE}
       SELECT SUM(
         CASE
           WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL
@@ -173,9 +164,7 @@ export class RoomUtilizationRateRepository {
           ELSE NULL
         END
       )::double precision AS actual_minutes
-      FROM room_booking_usages rbu
-      INNER JOIN room_bookings rb ON rb.id = rbu.booking_id
-      INNER JOIN meetings m ON m.id = rb.meeting_id
+      FROM effective_room_usages rbu
       WHERE ${conditions.join(' AND ')}
         AND (
           (rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL) OR

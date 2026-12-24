@@ -2,6 +2,7 @@ import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { RoomType } from '../../rooms/entities/room.entity';
 import {
   EFFECTIVE_ROOM_BOOKINGS_CTE,
+  EFFECTIVE_ROOM_USAGES_CTE,
   filterRoomAnalyticsScope,
 } from './room-analytics-scope';
 import { filterValues, type FilterSelection } from '../../../common/utils/filter-selection.js';
@@ -148,14 +149,15 @@ export class RoomUsageDashboardRepository {
   async getActualAggregate(
     params: RoomUsageQueryParams,
   ): Promise<Map<string, { actualMinutes: number; hasActualData: boolean }>> {
-    const scope = this.buildScopeWhere(params, 'rb', 'r');
+    const scope = this.buildScopeWhere(params, 'rbu', 'r');
     const fromIdx = scope.values.length + 1;
     const toIdx = scope.values.length + 2;
 
     // Overlap: booking_usage contributes if its parent booking overlaps [from, to] period
     const sql = `
+      WITH ${EFFECTIVE_ROOM_USAGES_CTE}
       SELECT
-        rb.room_id AS room_id,
+        rbu.room_id AS room_id,
         SUM(
           CASE
             WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL
@@ -169,20 +171,16 @@ export class RoomUsageDashboardRepository {
                    )) / 60)
           END
         )::double precision AS actual_minutes
-      FROM room_booking_usages rbu
-      INNER JOIN room_bookings rb ON rb.id = rbu.booking_id
-      INNER JOIN rooms r ON r.id = rb.room_id
-      INNER JOIN meetings m ON m.id = rb.meeting_id
-      WHERE rb.status IN ('approved', 'active', 'completed', 'released')
-        AND m.deleted_at IS NULL
-        AND (
+      FROM effective_room_usages rbu
+      INNER JOIN rooms r ON r.id = rbu.room_id
+      WHERE (
           (rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL) OR
           (rbu.first_presence_at IS NOT NULL AND rbu.last_presence_at IS NOT NULL)
         )
-        AND rb.reserved_start_time < ($${toIdx} || ' 23:59:59.999+07')::timestamptz
-        AND rb.reserved_end_time > ($${fromIdx} || ' 00:00:00+07')::timestamptz
+        AND rbu.reserved_start_time < ($${toIdx} || ' 23:59:59.999+07')::timestamptz
+        AND rbu.reserved_end_time > ($${fromIdx} || ' 00:00:00+07')::timestamptz
         AND ${scope.clause}
-      GROUP BY rb.room_id
+      GROUP BY rbu.room_id
     `;
 
     const rows = await this.dataSource.query(sql, [
@@ -254,15 +252,17 @@ export class RoomUsageDashboardRepository {
   ): Promise<any[]> {
     // Overlap: include meetings whose booking overlaps the period [from, to]
     const sql = `
-      WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
+      WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE},
+      ${EFFECTIVE_ROOM_USAGES_CTE}
       SELECT
         m.id AS "meetingId",
         m.title AS title,
         ${hostNameSql('u', 'm')} AS "organizerName",
         rb.reserved_start_time AS "reservedStartTime",
         rb.reserved_end_time AS "reservedEndTime",
-        rbu.actual_start_time AS "actualStartTime",
-        rbu.actual_end_time AS "actualEndTime",
+        COALESCE(rbu.actual_start_time, rbu.first_presence_at) AS "actualStartTime",
+        CASE WHEN rbu.actual_start_time IS NOT NULL
+             THEN rbu.actual_end_time ELSE rbu.last_presence_at END AS "actualEndTime",
         m.status AS status,
         (SELECT COUNT(*)::int FROM meeting_participants mp
           WHERE mp.meeting_id = m.id
@@ -273,7 +273,9 @@ export class RoomUsageDashboardRepository {
       FROM effective_room_bookings rb
       INNER JOIN meetings m ON m.id = rb.meeting_id
       INNER JOIN users u ON u.id = m.organizer_id
-      LEFT JOIN room_booking_usages rbu ON rbu.booking_id = rb.booking_id
+      LEFT JOIN effective_room_usages rbu
+        ON rbu.meeting_id = rb.meeting_id
+       AND rbu.booking_id IS NOT DISTINCT FROM rb.booking_id
       WHERE rb.room_id = $1
         AND rb.reserved_start_time < ($3 || ' 23:59:59.999+07')::timestamptz
         AND rb.reserved_end_time > ($2 || ' 00:00:00+07')::timestamptz
@@ -340,6 +342,7 @@ export class RoomUsageDashboardRepository {
   ): Promise<any[]> {
     // Overlap: include usages whose parent booking overlaps the period [from, to]
     const sql = `
+      WITH ${EFFECTIVE_ROOM_USAGES_CTE}
       SELECT
         CASE WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL
              THEN GREATEST(rbu.actual_start_time, rbu.reserved_start_time) END AS "actualStartTime",
@@ -349,18 +352,14 @@ export class RoomUsageDashboardRepository {
              THEN GREATEST(rbu.first_presence_at, rbu.reserved_start_time) END AS "firstPresenceAt",
         CASE WHEN rbu.first_presence_at IS NOT NULL AND rbu.last_presence_at IS NOT NULL
              THEN LEAST(rbu.last_presence_at, rbu.reserved_end_time) END AS "lastPresenceAt"
-      FROM room_booking_usages rbu
-      INNER JOIN room_bookings rb ON rb.id = rbu.booking_id
-      INNER JOIN meetings m ON m.id = rb.meeting_id
-      WHERE rb.room_id = $1
-        AND rb.status IN ('approved', 'active', 'completed', 'released')
-        AND m.deleted_at IS NULL
+      FROM effective_room_usages rbu
+      WHERE rbu.room_id = $1
         AND (
           (rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL) OR
           (rbu.first_presence_at IS NOT NULL AND rbu.last_presence_at IS NOT NULL)
         )
-        AND rb.reserved_start_time < ($3 || ' 23:59:59.999+07')::timestamptz
-        AND rb.reserved_end_time > ($2 || ' 00:00:00+07')::timestamptz
+        AND rbu.reserved_start_time < ($3 || ' 23:59:59.999+07')::timestamptz
+        AND rbu.reserved_end_time > ($2 || ' 00:00:00+07')::timestamptz
     `;
     return this.dataSource.query(sql, [roomId, from, to]);
   }

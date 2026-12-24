@@ -12,6 +12,7 @@ import {
   NotificationPriority,
 } from '../../notifications/entities/notification.entity.js';
 import type { AlertSeverity } from '../dto/record-alert.input.js';
+import { zoneOfChannel } from '../../ivss/utils/channel-zone.sql.js';
 
 /**
  * PersonWatchlistCheckService (PWL-001 / UC-125) — điểm vào DUY NHẤT cho `face-access`
@@ -290,16 +291,10 @@ export class PersonWatchlistCheckService {
     }
   }
 
-  /** Khu vực của camera theo `ivss.channel_presence_zone_map` {channelId: zoneId}. */
+  /** Khu vực của camera, kể cả camera phòng (khu vực khai trên thiết bị). */
   private async zoneOfChannel(channelId: number): Promise<string | null> {
     try {
-      const rows: Array<{ config_json: Record<string, unknown> | null }> =
-        await this.dataSource.manager.query(
-          `SELECT config_json FROM system_configs
-            WHERE config_key = 'ivss.channel_presence_zone_map' AND is_active = true LIMIT 1`,
-        );
-      const v = rows[0]?.config_json?.[String(channelId)];
-      return typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v) ? v : null;
+      return await zoneOfChannel(this.dataSource.manager, channelId);
     } catch {
       return null;
     }

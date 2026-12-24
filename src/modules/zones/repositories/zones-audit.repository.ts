@@ -1,3 +1,4 @@
+import { currentAuditIp } from '../../../common/utils/audit-request-context.js';
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 
@@ -31,8 +32,8 @@ export class ZonesAuditRepository {
   ): Promise<void> {
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'create', $2, $3, 'info', $4::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'create', $2, $3, 'info', $4::jsonb, $5)
       `,
       [
         params.userId,
@@ -42,6 +43,7 @@ export class ZonesAuditRepository {
           zone_code: params.zoneCode,
           zone_type: params.zoneType,
         }),
+        currentAuditIp(),
       ],
     );
   }
@@ -68,14 +70,15 @@ export class ZonesAuditRepository {
 
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'update', $2, $3, 'info', $4::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'update', $2, $3, 'info', $4::jsonb, $5)
       `,
       [
         params.userId,
         ZONE_ENTITY_TYPE,
         params.zoneId,
         JSON.stringify({ changed_fields: safeChanges }),
+        currentAuditIp(),
       ],
     );
   }
@@ -100,8 +103,8 @@ export class ZonesAuditRepository {
   ): Promise<void> {
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'assign_device', $2, $3, 'info', $4::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'assign_device', $2, $3, 'info', $4::jsonb, $5)
       `,
       [
         params.userId,
@@ -112,6 +115,7 @@ export class ZonesAuditRepository {
           old_zone_ids: params.oldZoneIds,
           new_zone_id: params.zoneId,
         }),
+        currentAuditIp(),
       ],
     );
   }
@@ -131,8 +135,8 @@ export class ZonesAuditRepository {
   ): Promise<void> {
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'unassign_device', $2, $3, 'info', $4::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'unassign_device', $2, $3, 'info', $4::jsonb, $5)
       `,
       [
         params.userId,
@@ -143,6 +147,7 @@ export class ZonesAuditRepository {
           old_zone_id: params.zoneId,
           new_zone_id: null,
         }),
+        currentAuditIp(),
       ],
     );
   }
@@ -158,8 +163,8 @@ export class ZonesAuditRepository {
   ): Promise<void> {
     await entityManager.query(
       `
-        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-        VALUES ($1, 'delete', $2, $3, 'info', $4::jsonb)
+        INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+        VALUES ($1, 'delete', $2, $3, 'info', $4::jsonb, $5)
       `,
       [
         params.userId,
@@ -169,6 +174,7 @@ export class ZonesAuditRepository {
           zone_code: params.zoneCode,
           zone_type: params.zoneType,
         }),
+        currentAuditIp(),
       ],
     );
   }

@@ -1,3 +1,4 @@
+import { currentAuditIp } from '../../../common/utils/audit-request-context.js';
 import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import { filterValues } from '../../../common/utils/filter-selection.js';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -547,12 +548,13 @@ export class StrangerAlertService implements StrangerAlertHook {
 
     try {
       await this.dataSource.manager.query(
-        `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-         VALUES ($1, 'face.stranger.review', 'user', $2, 'info', $3)`,
+        `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+         VALUES ($1, 'face.stranger.review', 'user', $2, 'info', $3, $4)`,
         [
           actorId,
           dto.userId,
           JSON.stringify({ eventIds: updated.map((r) => r.id), meetingId: dto.meetingId ?? null, note: dto.note ?? null }),
+          currentAuditIp(),
         ],
       );
     } catch (e) {
@@ -621,9 +623,9 @@ export class StrangerAlertService implements StrangerAlertHook {
   ): Promise<void> {
     try {
       await this.dataSource.manager.query(
-        `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json)
-         VALUES ($1, $2, 'iot_device_event', $3, 'info', $4)`,
-        [actorId, action, eventIds[0], JSON.stringify({ eventIds, ...extra })],
+        `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, severity, metadata_json, ip_address)
+         VALUES ($1, $2, 'iot_device_event', $3, 'info', $4, $5)`,
+        [actorId, action, eventIds[0], JSON.stringify({ eventIds, ...extra }), currentAuditIp()],
       );
     } catch (e) {
       this.logger.warn(`Không ghi được audit ${action}: ${e instanceof Error ? e.message : 'unknown'}`);

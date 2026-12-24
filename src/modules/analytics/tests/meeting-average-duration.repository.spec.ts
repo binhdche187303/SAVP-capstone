@@ -1,4 +1,5 @@
 import { MeetingAverageDurationRepository } from '../repositories/meeting-average-duration.repository';
+import { EFFECTIVE_ROOM_USAGES_CTE } from '../repositories/room-analytics-scope';
 
 describe('MeetingAverageDurationRepository', () => {
   let repo: MeetingAverageDurationRepository;
@@ -87,6 +88,18 @@ describe('MeetingAverageDurationRepository', () => {
       const values = mockQuery.mock.calls[0][1];
       expect(values).toContain('room-1');
     });
+  });
+
+  it('tính cả cuộc họp VPĐT không có lượt đặt phòng', async () => {
+    mockQuery.mockResolvedValue([]);
+    await repo.getAverageDurationByBucket(baseParams);
+    await repo.getAverageDurationSummary(baseParams);
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    for (const [sql] of mockQuery.mock.calls) {
+      expect(sql).toContain(EFFECTIVE_ROOM_USAGES_CTE);
+      expect(sql).toContain('INNER JOIN effective_room_usages rbu');
+      expect(sql).not.toContain('room_bookings rb ON rb.meeting_id');
+    }
   });
 
   describe('getAverageDurationByBucket', () => {

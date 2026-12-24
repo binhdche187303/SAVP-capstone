@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuditLogIpSubscriber } from '../modules/administration/subscribers/audit-log-ip.subscriber.js';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
           ? { rejectUnauthorized: false }
           : false,
         autoLoadEntities: true,
+        subscribers: [AuditLogIpSubscriber],
         synchronize: !!configService.get('DB_SYNCHRONIZE'),
         migrationsRun: !!configService.get('DB_MIGRATIONS_RUN'),
       }),

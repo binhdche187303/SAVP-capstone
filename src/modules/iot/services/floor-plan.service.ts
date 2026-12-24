@@ -1,3 +1,4 @@
+import { currentAuditIp } from '../../../common/utils/audit-request-context.js';
 import {
   BadRequestException,
   Injectable,
@@ -228,9 +229,9 @@ export class FloorPlanService {
     metadata: Record<string, unknown>,
   ): Promise<void> {
     await this.dataSource.query(
-      `INSERT INTO audit_logs (user_id, action_type, entity_type, severity, metadata_json)
-       VALUES ($1, $2, 'system_configs', 'info', $3::jsonb)`,
-      [userId, actionType, JSON.stringify(metadata)],
+      `INSERT INTO audit_logs (user_id, action_type, entity_type, severity, metadata_json, ip_address)
+       VALUES ($1, $2, 'system_configs', 'info', $3::jsonb, $4)`,
+      [userId, actionType, JSON.stringify(metadata), currentAuditIp()],
     );
   }
 

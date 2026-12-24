@@ -2,6 +2,9 @@ import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
+import { departmentSubtreeOfParam } from '../../../common/utils/department-tree.util.js';
+import { EFFECTIVE_ROOM_BOOKINGS_CTE } from '../../analytics/repositories/room-analytics-scope.js';
+import { vnDayStart, vnNextDayStart } from '../utils/vn-day.sql.js';
 
 export interface ReportParams {
   from: string;
@@ -137,9 +140,9 @@ export class MeetingActivityReportDataService {
     const rows: { count: string }[] = await this.dataSource.query(
       `SELECT COUNT(m.id)::text AS count
          FROM meetings m
-        WHERE m.status <> 'draft'
-          AND m.start_time >= $1::date
-          AND m.start_time < ($2::date + interval '1 day')
+        WHERE m.deleted_at IS NULL AND m.status <> 'draft'
+          AND m.start_time >= ${vnDayStart('$1')}
+          AND m.start_time < ${vnNextDayStart('$2')}
           ${conditions}`,
       [params.from, params.to, ...bindValues],
     );
@@ -176,7 +179,7 @@ export class MeetingActivityReportDataService {
     const totalCapacityHours = operatingHours * numberOfDays * activeRoomCount;
     if (totalCapacityHours === 0) return 0;
 
-    // Tổng giờ đã đặt (room_bookings hợp lệ: status IN (approved, active, completed, released) — UC-AA-08)
+    // Tổng giờ đã đặt: lượt đặt phòng hợp lệ (UC-AA-08) + cuộc họp VPĐT không có lượt đặt.
     const { conditions: scopeConds, bindValues: scopeVals } =
       this.buildOrganizerScopeConditions(params);
     const fixedParamsCount = 2 + (params.scope.roomId ? 1 : 0);
@@ -188,16 +191,16 @@ export class MeetingActivityReportDataService {
     ];
 
     const bookedRows: { hours: string }[] = await this.dataSource.query(
-      `SELECT COALESCE(
+      `WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
+       SELECT COALESCE(
             SUM(
               EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 3600
             ), 0
           )::text AS hours
-         FROM room_bookings rb
+         FROM effective_room_bookings rb
          JOIN meetings m ON m.id = rb.meeting_id
-        WHERE rb.status IN ('approved', 'active', 'completed', 'released')
-          AND rb.reserved_start_time >= $1::date
-          AND rb.reserved_start_time < ($2::date + interval '1 day')
+        WHERE rb.reserved_start_time >= ${vnDayStart('$1')}
+          AND rb.reserved_start_time < ${vnNextDayStart('$2')}
           ${params.scope.roomId ? `AND rb.room_id = $3` : ''}
           ${scopeConds.replace(/\$(\d+)/g, (_, n) => `$${parseInt(n, 10) - 2 + fixedParamsCount}`)}`,
       queryParams,
@@ -222,9 +225,9 @@ export class MeetingActivityReportDataService {
       `SELECT COUNT(rb.id)::text AS count
          FROM room_bookings rb
          JOIN meetings m ON m.id = rb.meeting_id
-        WHERE rb.status IN ('approved', 'active', 'completed', 'released')
-          AND rb.reserved_start_time >= $1::date
-          AND rb.reserved_start_time < ($2::date + interval '1 day')
+        WHERE m.deleted_at IS NULL AND rb.status IN ('approved', 'active', 'completed', 'released')
+          AND rb.reserved_start_time >= ${vnDayStart('$1')}
+          AND rb.reserved_start_time < ${vnNextDayStart('$2')}
           ${conditions}`,
       [params.from, params.to, ...bindValues],
     );
@@ -237,9 +240,9 @@ export class MeetingActivityReportDataService {
          FROM room_bookings rb
          JOIN meetings m ON m.id = rb.meeting_id
          JOIN no_show_cases nsc ON nsc.booking_id = rb.id
-        WHERE nsc.detection_status IN ('confirmed', 'released')
-          AND rb.reserved_start_time >= $1::date
-          AND rb.reserved_start_time < ($2::date + interval '1 day')
+        WHERE m.deleted_at IS NULL AND nsc.detection_status IN ('confirmed', 'released')
+          AND rb.reserved_start_time >= ${vnDayStart('$1')}
+          AND rb.reserved_start_time < ${vnNextDayStart('$2')}
           ${conditions}`,
       [params.from, params.to, ...bindValues],
     );
@@ -262,10 +265,10 @@ export class MeetingActivityReportDataService {
       `SELECT COUNT(mp.id)::text AS count
          FROM meetings m
          JOIN meeting_participants mp ON mp.meeting_id = m.id
-        WHERE m.status = 'completed'
+        WHERE m.deleted_at IS NULL AND m.status = 'completed'
           AND mp.invitation_status <> 'declined'
-          AND m.start_time >= $1::date
-          AND m.start_time < ($2::date + interval '1 day')
+          AND m.start_time >= ${vnDayStart('$1')}
+          AND m.start_time < ${vnNextDayStart('$2')}
           ${conditions}`,
       [params.from, params.to, ...bindValues],
     );
@@ -285,10 +288,10 @@ export class MeetingActivityReportDataService {
           AND ar.user_id = mp.user_id
           AND ar.attendance_status <> 'invalidated'
           AND ar.check_in_time <= m.start_time
-        WHERE m.status = 'completed'
+        WHERE m.deleted_at IS NULL AND m.status = 'completed'
           AND mp.invitation_status <> 'declined'
-          AND m.start_time >= $1::date
-          AND m.start_time < ($2::date + interval '1 day')
+          AND m.start_time >= ${vnDayStart('$1')}
+          AND m.start_time < ${vnNextDayStart('$2')}
           ${conditions}`,
       [params.from, params.to, ...bindValues],
     );
@@ -314,9 +317,9 @@ export class MeetingActivityReportDataService {
     const cancelledRows: { count: string }[] = await this.dataSource.query(
       `SELECT COUNT(m.id)::text AS count
          FROM meetings m
-        WHERE m.status = 'cancelled'
-          AND m.start_time >= $1::date
-          AND m.start_time < ($2::date + interval '1 day')
+        WHERE m.deleted_at IS NULL AND m.status = 'cancelled'
+          AND m.start_time >= ${vnDayStart('$1')}
+          AND m.start_time < ${vnNextDayStart('$2')}
           ${conditions}`,
       [params.from, params.to, ...bindValues],
     );
@@ -328,11 +331,11 @@ export class MeetingActivityReportDataService {
          FROM meetings m
          JOIN room_bookings rb ON rb.meeting_id = m.id
          JOIN no_show_cases nsc ON nsc.booking_id = rb.id
-        WHERE m.status <> 'cancelled'
+        WHERE m.deleted_at IS NULL AND m.status <> 'cancelled'
           AND m.status NOT IN ('draft','pending_approval','in_progress')
           AND nsc.detection_status IN ('confirmed','released')
-          AND m.start_time >= $1::date
-          AND m.start_time < ($2::date + interval '1 day')
+          AND m.start_time >= ${vnDayStart('$1')}
+          AND m.start_time < ${vnNextDayStart('$2')}
           ${conditions}`,
       [params.from, params.to, ...bindValues],
     );
@@ -342,9 +345,9 @@ export class MeetingActivityReportDataService {
     const completedRows: { count: string }[] = await this.dataSource.query(
       `SELECT COUNT(DISTINCT m.id)::text AS count
          FROM meetings m
-        WHERE m.status = 'completed'
-          AND m.start_time >= $1::date
-          AND m.start_time < ($2::date + interval '1 day')
+        WHERE m.deleted_at IS NULL AND m.status = 'completed'
+          AND m.start_time >= ${vnDayStart('$1')}
+          AND m.start_time < ${vnNextDayStart('$2')}
           AND NOT EXISTS (
             SELECT 1 FROM room_bookings rb
             JOIN no_show_cases nsc ON nsc.booking_id = rb.id
@@ -360,9 +363,9 @@ export class MeetingActivityReportDataService {
     const scheduledRows: { count: string }[] = await this.dataSource.query(
       `SELECT COUNT(DISTINCT m.id)::text AS count
          FROM meetings m
-        WHERE m.status = 'scheduled'
-          AND m.start_time >= $1::date
-          AND m.start_time < ($2::date + interval '1 day')
+        WHERE m.deleted_at IS NULL AND m.status = 'scheduled'
+          AND m.start_time >= ${vnDayStart('$1')}
+          AND m.start_time < ${vnNextDayStart('$2')}
           AND NOT EXISTS (
             SELECT 1 FROM room_bookings rb
             JOIN no_show_cases nsc ON nsc.booking_id = rb.id
@@ -446,14 +449,14 @@ export class MeetingActivityReportDataService {
          LEFT JOIN users u ON u.id = m.organizer_id
          LEFT JOIN room_bookings rb ON rb.meeting_id = m.id
            AND rb.status IN ('approved','active','completed','released','cancelled')
-         LEFT JOIN rooms r ON r.id = rb.room_id
+         LEFT JOIN rooms r ON r.id = COALESCE(rb.room_id, m.room_id)
          LEFT JOIN meeting_participants mp ON mp.meeting_id = m.id AND mp.invitation_status <> 'declined'
          LEFT JOIN attendance_records ar
            ON ar.meeting_id = m.id
           AND ar.user_id = mp.user_id
-        WHERE m.status NOT IN ('draft','pending_approval')
-          AND m.start_time >= $1::date
-          AND m.start_time < ($2::date + interval '1 day')
+        WHERE m.deleted_at IS NULL AND m.status NOT IN ('draft','pending_approval')
+          AND m.start_time >= ${vnDayStart('$1')}
+          AND m.start_time < ${vnNextDayStart('$2')}
           ${conditions}
         GROUP BY m.id, m.meeting_code, m.title, u.id, r.room_name, m.start_time, m.end_time, m.status
         ORDER BY m.start_time ASC`,
@@ -494,10 +497,10 @@ export class MeetingActivityReportDataService {
    */
   private buildOrganizerScopeConditions(params: ReportParams): {
     conditions: string;
-    bindValues: (string | null)[];
+    bindValues: unknown[];
   } {
     const parts: string[] = [];
-    const values: (string | null)[] = [];
+    const values: unknown[] = [];
     let idx = 3; // $1=from, $2=to đã dùng bởi caller
 
     if (params.scope.organizerId) {
@@ -506,10 +509,10 @@ export class MeetingActivityReportDataService {
     } else if (params.scope.departmentId) {
       parts.push(
         `AND m.organizer_id IN (
-          SELECT id FROM users WHERE department_id = $${idx++}
+          SELECT id FROM users WHERE department_id IN (${departmentSubtreeOfParam(`$${idx++}`)})
         )`,
       );
-      values.push(params.scope.departmentId);
+      values.push([params.scope.departmentId]);
     }
 
     return {

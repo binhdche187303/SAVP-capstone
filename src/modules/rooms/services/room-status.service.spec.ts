@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { NotFoundException } from '@nestjs/common';
 import { RoomStatusService } from './room-status.service.js';
+import { ROOM_RESERVATIONS_SQL } from '../utils/room-reservation.sql.js';
 
 describe('RoomStatusService (RMS-001 / UC-36+38)', () => {
   let service: RoomStatusService;
@@ -121,10 +122,52 @@ describe('RoomStatusService (RMS-001 / UC-36+38)', () => {
 
   it('list: khong booking, khong occupancy → currentStatus=available (khong con "dinh" occupied)', async () => {
     dsMock.manager.query.mockResolvedValue([
-      row({ occupancy_count: 0, booking_id: null }),
+      row({
+        occupancy_count: 0,
+        booking_id: null,
+        meeting_id: null,
+        meeting_status: null,
+      }),
     ]);
     const r = await service.getRealtimeStatus({});
     expect(r[0].currentStatus).toBe('available');
+    expect(r[0].currentBooking).toBeNull();
+  });
+
+  // Lịch đồng bộ từ VPĐT gán phòng ngay trên cuộc họp, không tạo dòng room_bookings.
+  it('phòng có cuộc họp VPĐT đang chạy → đang sử dụng và có thông tin cuộc họp', async () => {
+    dsMock.manager.query.mockResolvedValue([
+      row({
+        occupancy_count: null,
+        booking_id: null,
+        meeting_status: 'in_progress',
+      }),
+    ]);
+    const [item] = await service.getRealtimeStatus({});
+    expect(item.currentStatus).toBe('occupied');
+    expect(item.currentBooking).toMatchObject({
+      meetingId: 'mt1',
+      meetingTitle: 'Sprint',
+    });
+    const detail = await service.getRoomStatus('r1');
+    expect(detail.currentStatus).toBe('occupied');
+    expect(detail.currentBooking).toMatchObject({
+      bookingId: null,
+      meetingId: 'mt1',
+    });
+    const sql = String(dsMock.manager.query.mock.calls[0][0]);
+    expect(sql).toContain('b.room_id = r.id');
+    expect(sql).toContain(
+      ROOM_RESERVATIONS_SQL,
+    );
+  });
+
+  it('cuộc họp VPĐT tới giờ nhưng chưa bắt đầu → được đặt trước', async () => {
+    dsMock.manager.query.mockResolvedValue([
+      row({ occupancy_count: null, booking_id: null }),
+    ]);
+    const [item] = await service.getRealtimeStatus({});
+    expect(item.currentStatus).toBe('reserved');
   });
 
   it('list: filter siteName/areaName → bind params', async () => {
@@ -141,7 +184,13 @@ describe('RoomStatusService (RMS-001 / UC-36+38)', () => {
 
   it('list: occupancyCount null khi không có event; currentBooking null', async () => {
     dsMock.manager.query.mockResolvedValue([
-      row({ occupancy_count: null, last_presence_at: null, booking_id: null }),
+      row({
+        occupancy_count: null,
+        last_presence_at: null,
+        booking_id: null,
+        meeting_id: null,
+        meeting_status: null,
+      }),
     ]);
     const r = await service.getRealtimeStatus({});
     expect(r[0].occupancyCount).toBeNull();
@@ -258,7 +307,13 @@ describe('RoomStatusService (RMS-001 / UC-36+38)', () => {
 
   it('detail: occupancyCount/lastPresence null + currentBooking null', async () => {
     dsMock.manager.query.mockResolvedValue([
-      row({ occupancy_count: null, last_presence_at: null, booking_id: null }),
+      row({
+        occupancy_count: null,
+        last_presence_at: null,
+        booking_id: null,
+        meeting_id: null,
+        meeting_status: null,
+      }),
     ]);
     const r = await service.getRoomStatus('r1');
     expect(r.occupancyCount).toBeNull();

@@ -79,6 +79,11 @@ describe('Meeting detail access history', () => {
     expect(result.items[0].accessEvents[0]).toMatchObject({ deviceId: 'cam-1', deviceCode: 'CAM-A102', deviceName: 'Camera A.102' });
     expect(query.mock.calls[2][0]).toContain("e.payload_json->>'userId' = ANY($3::text[])");
   });
+  it('họp ngoài trường (không gắn phòng) hiện địa điểm ghi trên VPĐT', async () => {
+    const { service, query } = setup([], []);
+    await service.getMeetingDetail('manager', 'm1');
+    expect(query.mock.calls[0][0]).toContain('COALESCE(rm.room_name, m.external_location) AS "roomName"');
+  });
   it('keeps missing exits null without manufacturing events', async () => {
     const { service } = setup([{ userId: 'u1', category: 'present', points: 0, checkInTime: '2026-12-11T07:00:00Z' }], []);
     const result = await service.getMeetingDetail('manager', 'm1');
@@ -166,5 +171,16 @@ describe('Danh sách điểm danh để xuất Excel', () => {
     query.mockImplementation(async (sql: string) =>
       (sql.includes('LIMIT $5') ? Array.from({ length: 50001 }, () => ({ points: '0' })) : []) as any);
     await expect(service.getAttendanceRecords('u1', range)).rejects.toMatchObject({ response: { error: 'TOO_MANY_ROWS' } });
+  });
+});
+
+describe('Cuộc họp nhiều ngày đang diễn ra', () => {
+  it('bắt đầu từ trước khoảng đang xem vẫn hiện, miễn khoảng đó có chứa hiện tại; cuộc họp đã xong chỉ tính theo ngày bắt đầu', async () => {
+    const { service, query } = makeService({ roles: ['SYSTEM_ADMIN'], ownDept: null, managed: [] });
+    await service.getMeetingSummary('u1', { from: '2026-12-24', to: '2026-12-24' });
+    const sql = String(query.mock.calls.find(([q]) => String(q).includes('WITH base AS'))![0]).replace(/\s+/g, ' ');
+    expect(sql).toContain(
+      "((m.start_time >= $1 AND m.start_time < $2) OR (m.start_time < $1 AND ph.phase = 'in_progress' AND NOW() >= $1 AND NOW() < $2))",
+    );
   });
 });

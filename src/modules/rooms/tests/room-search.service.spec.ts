@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { BadRequestException } from '@nestjs/common';
 import { RoomType } from '../entities/room.entity.js';
 import { RoomSearchService } from '../services/room-search.service.js';
+import { ROOM_RESERVATIONS_SQL } from '../utils/room-reservation.sql.js';
 
 describe('RoomSearchService', () => {
   let service: RoomSearchService;
@@ -46,6 +47,21 @@ describe('RoomSearchService', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('trạng thái phòng và bộ lọc trạng thái tính cả cuộc họp VPĐT không có lượt đặt phòng', async () => {
+    queryMock
+      .mockResolvedValueOnce([mockRoomRow])
+      .mockResolvedValueOnce([{ count: '1' }]);
+
+    await service.search({ page: 1, limit: 50, status: ['occupied'] } as any);
+
+    const [select, count] = queryMock.mock.calls.map((c) => String(c[0]));
+    // SELECT: cột hiển thị + điều kiện lọc; COUNT: chỉ điều kiện lọc.
+    expect(select.split(ROOM_RESERVATIONS_SQL).length - 1).toBe(6);
+    expect(count.split(ROOM_RESERVATIONS_SQL).length - 1).toBe(4);
+    // Hỏi một lần cho mọi phòng, không hỏi lại từng phòng.
+    expect(select).toContain('r.id IN (');
   });
 
   it('should return all active rooms when no filter is provided (AF-1)', async () => {
@@ -365,8 +381,10 @@ describe('RoomSearchService.getAvailableRooms', () => {
     ]);
 
     const [sql, params] = queryMock.mock.calls[0];
-    expect(sql).toContain('NOT EXISTS');
-    expect(sql).toContain("rb.status IN ('approved', 'active')");
+    // Phòng có cuộc họp VPĐT trùng giờ cũng là phòng bận, dù không có lượt đặt.
+    expect(sql).toContain(`NOT EXISTS (
+           SELECT 1 FROM ${ROOM_RESERVATIONS_SQL} b`);
+    expect(sql).toContain('b.room_id = r.id');
     expect(params[0]).toBe(5);
   });
 

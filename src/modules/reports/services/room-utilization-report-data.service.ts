@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
+import { EFFECTIVE_ROOM_BOOKINGS_CTE } from '../../analytics/repositories/room-analytics-scope.js';
+import { vnDayStart, vnNextDayStart } from '../utils/vn-day.sql.js';
 
 export interface ReportParams {
   from: string;
@@ -48,7 +50,7 @@ export interface ReleasedRoomRow {
 }
 
 export interface CsvRow {
-  bookingId: string;
+  bookingId: string | null;
   roomCode: string;
   roomName: string;
   meetingId: string;
@@ -91,11 +93,11 @@ export class RoomUtilizationReportDataService {
   async hasAnyBookingInScope(params: ReportParams): Promise<boolean> {
     const { clause, values } = this.buildRoomScopeClause(params, 'rb', 3);
     const rows: { exists: boolean }[] = await this.dataSource.query(
-      `SELECT EXISTS (
-          SELECT 1 FROM room_bookings rb
-          WHERE rb.status IN ('approved','active','completed','released')
-            AND rb.reserved_start_time < $1::date + interval '1 day'
-            AND rb.reserved_end_time > $2::date
+      `WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
+       SELECT EXISTS (
+          SELECT 1 FROM effective_room_bookings rb
+          WHERE rb.reserved_start_time < ${vnNextDayStart('$1')}
+            AND rb.reserved_end_time > ${vnDayStart('$2')}
             ${clause}
         ) AS exists`,
       [params.to, params.from, ...values],
@@ -149,11 +151,11 @@ export class RoomUtilizationReportDataService {
 
     const { clause, values } = this.buildRoomScopeClause(params, 'rb', 3);
     const bookedRows: { hours: string }[] = await this.dataSource.query(
-      `SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 3600), 0)::text AS hours
-         FROM room_bookings rb
-        WHERE rb.status IN ('approved','active','completed','released')
-          AND rb.reserved_start_time < $1::date + interval '1 day'
-          AND rb.reserved_end_time > $2::date
+      `WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
+       SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 3600), 0)::text AS hours
+         FROM effective_room_bookings rb
+        WHERE rb.reserved_start_time < ${vnNextDayStart('$1')}
+          AND rb.reserved_end_time > ${vnDayStart('$2')}
           ${clause}`,
       [params.to, params.from, ...values],
     );
@@ -172,8 +174,8 @@ export class RoomUtilizationReportDataService {
          FROM room_booking_usages rbu
          JOIN room_bookings rb ON rb.id = rbu.booking_id
         WHERE rb.status IN ('approved','active','completed','released')
-          AND rb.reserved_start_time < $1::date + interval '1 day'
-          AND rb.reserved_end_time > $2::date
+          AND rb.reserved_start_time < ${vnNextDayStart('$1')}
+          AND rb.reserved_end_time > ${vnDayStart('$2')}
           ${clause}`,
       [params.to, params.from, ...values],
     );
@@ -197,8 +199,8 @@ export class RoomUtilizationReportDataService {
       `SELECT COUNT(rb.id)::text AS count
          FROM room_bookings rb
         WHERE rb.status IN ('approved','active','completed','released')
-          AND rb.reserved_start_time < $1::date + interval '1 day'
-          AND rb.reserved_start_time >= $2::date
+          AND rb.reserved_start_time < ${vnNextDayStart('$1')}
+          AND rb.reserved_start_time >= ${vnDayStart('$2')}
           ${clause}`,
       [params.to, params.from, ...values],
     );
@@ -209,8 +211,8 @@ export class RoomUtilizationReportDataService {
          FROM room_bookings rb
          JOIN no_show_cases nsc ON nsc.booking_id = rb.id
         WHERE nsc.detection_status IN ('confirmed','released')
-          AND rb.reserved_start_time < $1::date + interval '1 day'
-          AND rb.reserved_start_time >= $2::date
+          AND rb.reserved_start_time < ${vnNextDayStart('$1')}
+          AND rb.reserved_start_time >= ${vnDayStart('$2')}
           ${clause}`,
       [params.to, params.from, ...values],
     );
@@ -234,7 +236,8 @@ export class RoomUtilizationReportDataService {
       booked_hours: string;
       actual_hours: string;
     }[] = await this.dataSource.query(
-      `SELECT
+      `WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
+       SELECT
             r.room_code,
             r.room_name,
             COALESCE(SUM(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 3600), 0)::text AS booked_hours,
@@ -247,12 +250,11 @@ export class RoomUtilizationReportDataService {
                 ELSE 0
               END
             ), 0)::text AS actual_hours
-         FROM room_bookings rb
+         FROM effective_room_bookings rb
          JOIN rooms r ON r.id = rb.room_id
-         LEFT JOIN room_booking_usages rbu ON rbu.booking_id = rb.id
-        WHERE rb.status IN ('approved','active','completed','released')
-          AND rb.reserved_start_time < $1::date + interval '1 day'
-          AND rb.reserved_end_time > $2::date
+         LEFT JOIN room_booking_usages rbu ON rbu.booking_id = rb.booking_id
+        WHERE rb.reserved_start_time < ${vnNextDayStart('$1')}
+          AND rb.reserved_end_time > ${vnDayStart('$2')}
           ${clause}
         GROUP BY r.id, r.room_code, r.room_name
         ORDER BY r.room_name ASC`,
@@ -300,8 +302,8 @@ export class RoomUtilizationReportDataService {
          FROM room_events re
          JOIN rooms r ON r.id = re.room_id
         WHERE re.event_type = ANY($3::varchar[])
-          AND re.event_time < $1::date + interval '1 day'
-          AND re.event_time >= $2::date
+          AND re.event_time < ${vnNextDayStart('$1')}
+          AND re.event_time >= ${vnDayStart('$2')}
           ${roomClause}
         ORDER BY re.event_time DESC`,
       values,
@@ -324,7 +326,7 @@ export class RoomUtilizationReportDataService {
     const { clause, values } = this.buildRoomScopeClause(params, 'rb', 3);
 
     const rows: {
-      booking_id: string;
+      booking_id: string | null;
       room_code: string;
       room_name: string;
       meeting_id: string;
@@ -338,30 +340,30 @@ export class RoomUtilizationReportDataService {
       release_type: string | null;
       released_at: Date | null;
     }[] = await this.dataSource.query(
-      `SELECT
-            rb.id AS booking_id, r.room_code, r.room_name, rb.meeting_id,
+      `WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
+       SELECT
+            rb.booking_id, r.room_code, r.room_name, rb.meeting_id,
             rb.reserved_start_time, rb.reserved_end_time,
             rbu.actual_start_time, rbu.actual_end_time, rbu.usage_status,
             (nsc.id IS NOT NULL) AS is_no_show,
             (re.id IS NOT NULL) AS is_released,
             re.event_type AS release_type,
             re.event_time AS released_at
-         FROM room_bookings rb
+         FROM effective_room_bookings rb
          JOIN rooms r ON r.id = rb.room_id
-         LEFT JOIN room_booking_usages rbu ON rbu.booking_id = rb.id
+         LEFT JOIN room_booking_usages rbu ON rbu.booking_id = rb.booking_id
          LEFT JOIN no_show_cases nsc
-           ON nsc.booking_id = rb.id AND nsc.detection_status IN ('confirmed','released')
+           ON nsc.booking_id = rb.booking_id AND nsc.detection_status IN ('confirmed','released')
          LEFT JOIN LATERAL (
            SELECT id, event_type, event_time
              FROM room_events
-            WHERE booking_id = rb.id
+            WHERE booking_id = rb.booking_id
               AND event_type = ANY(ARRAY['room_auto_released','room_manual_released'])
             ORDER BY event_time DESC
             LIMIT 1
          ) re ON true
-        WHERE rb.status IN ('approved','active','completed','released')
-          AND rb.reserved_start_time < $1::date + interval '1 day'
-          AND rb.reserved_end_time > $2::date
+        WHERE rb.reserved_start_time < ${vnNextDayStart('$1')}
+          AND rb.reserved_end_time > ${vnDayStart('$2')}
           ${clause}
         ORDER BY rb.reserved_start_time ASC`,
       [params.to, params.from, ...values],

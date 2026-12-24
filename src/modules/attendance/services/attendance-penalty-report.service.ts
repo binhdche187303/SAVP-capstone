@@ -209,7 +209,7 @@ export class AttendancePenaltyReportService {
       `${this.baseCte()}
        SELECT r.meeting_id AS "meetingId", r.meeting_code AS "meetingCode", r.title,
               r.start_time AS "startTime", r.end_time AS "endTime",
-              rm.room_name AS "roomName", ${hostNameSql('h', 'hm')} AS "hostName",
+              COALESCE(rm.room_name, hm.external_location) AS "roomName", ${hostNameSql('h', 'hm')} AS "hostName",
               r.meeting_phase AS phase,
               COUNT(*)::int AS invited,
               COUNT(*) FILTER (WHERE r.category = 'present')::int AS present,
@@ -271,7 +271,7 @@ export class AttendancePenaltyReportService {
       `${this.baseCte()}
        SELECT r.meeting_id AS "meetingId", r.meeting_code AS "meetingCode", r.title,
               r.start_time AS "startTime", r.end_time AS "endTime", r.meeting_phase AS phase,
-              rm.room_name AS "roomName", ${hostNameSql('h', 'hm')} AS "hostName",
+              COALESCE(rm.room_name, hm.external_location) AS "roomName", ${hostNameSql('h', 'hm')} AS "hostName",
               u.id AS "userId", u.full_name AS "fullName", u.employee_code AS "employeeCode", u.email,
               d.department_name AS "departmentName",
               r.check_in_time AS "checkInTime", r.check_out_time AS "checkOutTime",
@@ -320,7 +320,7 @@ export class AttendancePenaltyReportService {
     const deptFilter = this.deptFilterOf(scope, unitDepts, departmentId);
     const [meeting] = await this.dataSource.query(
       `SELECT m.id, m.meeting_code AS "meetingCode", m.title, m.start_time AS "startTime", m.end_time AS "endTime",
-              m.status, m.attendance_enabled AS "attendanceEnabled", rm.room_name AS "roomName", ${hostNameSql('h', 'm')} AS "hostName",
+              m.status, m.attendance_enabled AS "attendanceEnabled", COALESCE(rm.room_name, m.external_location) AS "roomName", ${hostNameSql('h', 'm')} AS "hostName",
               (SELECT string_agg(DISTINCT s.full_name, ', ') FROM users s
                 WHERE s.id = m.secretary_id OR s.id IN (
                   SELECT sp.user_id FROM meeting_participants sp
@@ -496,7 +496,7 @@ export class AttendancePenaltyReportService {
    * họp trong ngày hôm nay (đang diễn ra / sắp diễn ra) để theo dõi ra vào real time.
    * Chưa kết thúc: chưa ghi nhận ⇒ 'not_arrived' (đang họp) / 'upcoming' (chưa tới giờ), chưa
    * trừ điểm; chỉ khi kết thúc mới chốt 'absent' + điểm theo quy định.
-   * $1 = from, $2 = to (theo giờ bắt đầu họp).
+   * $1 = from, $2 = to (theo giờ bắt đầu họp; cuộc họp nhiều ngày đang diễn ra xem điều kiện cuối).
    */
   private baseCte() {
     return `
@@ -536,7 +536,10 @@ export class AttendancePenaltyReportService {
            AND (ph.phase = 'ended'
                 OR (m.start_time AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
                    <= (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)
-           AND m.start_time >= $1 AND m.start_time < $2
+           -- Tính theo ngày bắt đầu. Riêng cuộc họp nhiều ngày đang diễn ra thì hiện cả khi bắt đầu từ trước,
+           -- nếu khoảng đang xem có chứa hiện tại; chưa kết thúc nên chưa có điểm, tổng các kỳ không bị cộng trùng.
+           AND ((m.start_time >= $1 AND m.start_time < $2)
+                OR (m.start_time < $1 AND ph.phase = 'in_progress' AND NOW() >= $1 AND NOW() < $2))
       ),
       rows AS (
         -- Điểm: đã duyệt lý do / lịch toàn thể VPĐT (attendee_scope='ALL') ⇒ 0; bản ghi đã chốt ⇒ giữ; còn lại theo quy định, đã xét miễn trừ.

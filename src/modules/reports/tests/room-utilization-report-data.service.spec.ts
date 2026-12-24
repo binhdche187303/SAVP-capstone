@@ -38,7 +38,7 @@ describe('RoomUtilizationReportDataService', () => {
       // Assert the query filters on the REAL RoomBookingStatus enum values,
       // not the buggy ('confirmed','in_use') seen in the sibling precedent.
       expect(mockQuery.mock.calls[0][0]).toContain(
-        "'approved','active','completed','released'",
+        "'approved', 'active', 'completed', 'released'",
       );
     });
 

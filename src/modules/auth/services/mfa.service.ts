@@ -1,3 +1,4 @@
+import { currentAuditIp } from '../../../common/utils/audit-request-context.js';
 import { HttpException, HttpStatus, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
@@ -132,9 +133,9 @@ export class MfaService {
   private async audit(userId: string, action: string, data: Record<string, unknown>, severity = 'info'): Promise<void> {
     try {
       await this.dataSource.query(
-        `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, new_value_json, severity)
-         VALUES ($1, $2, 'user', $3, $4::jsonb, $5)`,
-        [userId, action, (data.targetUserId as string) ?? userId, JSON.stringify(data), severity],
+        `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, new_value_json, severity, ip_address)
+         VALUES ($1, $2, 'user', $3, $4::jsonb, $5, $6)`,
+        [userId, action, (data.targetUserId as string) ?? userId, JSON.stringify(data), severity, currentAuditIp()],
       );
     } catch (e) {
       this.logger.warn(`Ghi audit ${action} lỗi: ${e instanceof Error ? e.message : String(e)}`);

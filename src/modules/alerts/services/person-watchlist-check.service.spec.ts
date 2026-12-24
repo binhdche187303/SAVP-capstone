@@ -300,8 +300,9 @@ describe('PersonWatchlistCheckService (PWL-001 / UC-125)', () => {
     repo.findOne.mockResolvedValue(match());
     dsMock.manager.query.mockImplementation((sql: string) =>
       Promise.resolve(
-        sql.includes('channel_presence_zone_map')
-          ? [{ config_json: { '3': '11111111-1111-1111-1111-111111111111' } }]
+        // Gồm cả camera phòng: khu vực khai trên thiết bị (iot_devices.zone_id).
+        sql.includes('channel_presence_zone_map') && sql.includes('JOIN iot_devices')
+          ? [{ zone_id: '11111111-1111-1111-1111-111111111111' }]
           : adminRows,
       ),
     );

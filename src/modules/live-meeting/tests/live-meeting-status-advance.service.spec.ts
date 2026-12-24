@@ -1,12 +1,19 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
 import { ConflictException } from '@nestjs/common';
 import { LiveMeetingService } from '../services/live-meeting.service.js';
-import { MeetingStatus } from '../../meetings/entities/meeting.entity.js';
+import {
+  MeetingEntity,
+  MeetingStatus,
+} from '../../meetings/entities/meeting.entity.js';
 import { MEETING_END_ERRORS } from '../constants/meeting-end-error.constant.js';
 import {
   RoomBookingEntity,
   RoomBookingStatus,
 } from '../../rooms/entities/room-booking.entity.js';
+import {
+  RoomBookingUsageEntity,
+  RoomUsageStatus,
+} from '../../rooms/entities/room-booking-usage.entity.js';
 
 /**
  * F-A (MST-001) — cron lật meetings.status theo thời gian.
@@ -298,6 +305,94 @@ describe('LiveMeetingService — advance meeting statuses (F-A / MST-001)', () =
         null,
         'meeting_ended',
       );
+    });
+
+    it('đóng muộn (đồng bộ muộn, máy chủ vừa bật lại) → giờ kết thúc thật là giờ theo lịch, không phải lúc đóng', async () => {
+      const endTime = new Date(Date.now() - 3 * 60 * 60 * 1000);
+      const meeting = {
+        id: 'm1',
+        organizerId: 'org-1',
+        hostId: null,
+        roomId: 'room-1',
+        status: MeetingStatus.IN_PROGRESS,
+        startTime: new Date(endTime.getTime() - 60 * 60 * 1000),
+        endTime,
+        actualStartTime: new Date(endTime.getTime() - 60 * 60 * 1000),
+        actualEndTime: null,
+        deletedAt: null,
+      };
+      const em = {
+        createQueryBuilder: jest.fn().mockReturnValue({
+          setLock: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          getOne: jest.fn().mockResolvedValue(meeting),
+        }),
+        update: jest.fn().mockResolvedValue({ affected: 1 }),
+        findOne: jest.fn().mockResolvedValue(null),
+        create: jest.fn((_e: unknown, obj: any) => obj),
+        save: jest.fn().mockResolvedValue({}),
+      };
+      dsMock.query.mockResolvedValue([{ id: 'm1', organizer_id: 'org-1' }]);
+      dsMock.getRepository.mockReturnValue({
+        findOne: jest.fn().mockResolvedValue(meeting),
+      });
+      dsMock.transaction.mockImplementation((cb: (m: unknown) => unknown) =>
+        cb(em),
+      );
+
+      await service.autoCompleteOverdueMeetings();
+
+      expect(em.update).toHaveBeenCalledWith(
+        MeetingEntity,
+        { id: 'm1' },
+        expect.objectContaining({
+          status: MeetingStatus.COMPLETED,
+          actualEndTime: endTime,
+        }),
+      );
+      expect(em.update).toHaveBeenCalledWith(
+        RoomBookingUsageEntity,
+        expect.objectContaining({ meetingId: 'm1' }),
+        { usageStatus: RoomUsageStatus.COMPLETED, actualEndTime: endTime },
+      );
+    });
+
+    it('người bấm kết thúc → giờ kết thúc thật vẫn là lúc bấm', async () => {
+      const meeting = {
+        id: 'm1',
+        organizerId: 'org-1',
+        hostId: null,
+        roomId: 'room-1',
+        status: MeetingStatus.IN_PROGRESS,
+        startTime: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        endTime: new Date(Date.now() - 20 * 60 * 1000),
+        actualStartTime: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        actualEndTime: null,
+        deletedAt: null,
+      };
+      const em = {
+        createQueryBuilder: jest.fn().mockReturnValue({
+          setLock: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          getOne: jest.fn().mockResolvedValue(meeting),
+        }),
+        update: jest.fn().mockResolvedValue({ affected: 1 }),
+        findOne: jest.fn().mockResolvedValue(null),
+        create: jest.fn((_e: unknown, obj: any) => obj),
+        save: jest.fn().mockResolvedValue({}),
+      };
+      dsMock.getRepository.mockReturnValue({
+        findOne: jest.fn().mockResolvedValue(meeting),
+      });
+      dsMock.transaction.mockImplementation((cb: (m: unknown) => unknown) =>
+        cb(em),
+      );
+      const before = Date.now();
+
+      await service.endMeeting('m1', { userId: 'org-1' }, {});
+
+      const patch = em.update.mock.calls.find((c) => c[0] === MeetingEntity)[2];
+      expect(patch.actualEndTime.getTime()).toBeGreaterThanOrEqual(before);
     });
   });
 });

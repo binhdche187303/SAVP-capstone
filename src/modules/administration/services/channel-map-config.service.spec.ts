@@ -338,9 +338,9 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
     });
 
     it('key KHÔNG có conflictsWithKey (channel_zone_map) → KHÔNG query map đối nghịch, không bị ảnh hưởng', async () => {
-      const calls: string[] = [];
-      dataSource.manager.query.mockImplementation((sql: string) => {
-        calls.push(sql);
+      const readKeys: unknown[] = [];
+      dataSource.manager.query.mockImplementation((sql: string, p: any[]) => {
+        if (sql.includes('FROM system_configs')) readKeys.push(p[0]);
         if (sql.includes('FROM zones'))
           return Promise.resolve([{ id: ZONE_UUID }]);
         return Promise.resolve([]);
@@ -353,9 +353,8 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
         'u1',
       );
       expect(result.value).toEqual({ '5': ZONE_UUID });
-      expect(calls.some((sql) => sql.includes('FROM system_configs'))).toBe(
-        false,
-      );
+      // Chỉ đọc bản hiện có của chính key đó.
+      expect(readKeys).toEqual(['ivss.channel_zone_map']);
     });
 
     it('key threshold (attendance.late_grace_minutes) → KHÔNG có conflictsWithKey, KHÔNG query gì (giữ nguyên hiệu năng)', async () => {

@@ -131,6 +131,37 @@ describe('CameraTraceService (họp 20/10 — truy vết theo camera/nhóm/khu v
     expect(JSON.parse(evq.params.at(-1))[0].channel_id).toBe('6');
   });
 
+  describe('mỗi lượt camera thấy chỉ hiện một dòng, đúng nơi', () => {
+    const sqlOf = async () => {
+      await service.trace(CALLER, { deviceId: DEVICE_ID, ...range });
+      return captured.find((c) => c.sql.includes('WITH ev AS'))!.sql.replace(/\s+/g, ' ');
+    };
+
+    it('dòng hiện diện khu vực sinh ra từ một lượt khuôn mặt thì không lặp lại lượt đó', async () => {
+      // Chỉ dò sự kiện gốc trong đúng khoảng thời gian đang tra, không đọc cả bảng sự kiện.
+      expect(await sqlOf()).toMatch(
+        /FROM zone_presence_events p .*NOT EXISTS \( ?SELECT 1 FROM iot_device_events source WHERE source\.event_type = \$4 AND source\.event_time >= \$2 AND source\.event_time < \$3 AND source\.id::text = p\.metadata_json->>'sourceEventId'\)/,
+      );
+    });
+
+    it('lượt khuôn mặt đã có trong nhật ký cổng thì chỉ hiện ở dòng cổng', async () => {
+      expect(await sqlOf()).toMatch(/NOT EXISTS \( ?SELECT 1 FROM gate_access_logs gl WHERE gl\.event_id = e\.id/);
+    });
+
+    it('camera hành lang chỉ ghi "Phòng họp" cho người có trong thành phần họp; người đi ngang là khu vực, không kèm tên phòng', async () => {
+      const sql = await sqlOf();
+      // meeting_id vẫn được ghi cho người đi ngang lúc phòng đang họp ⇒ không dùng nó để phân biệt.
+      expect(sql).not.toContain('e.meeting_id IS NOT NULL');
+      expect(sql).toContain("(e.payload_json->>'matchState' = 'matched' OR COALESCE(ez.zone_type, '') <> 'corridor')");
+      expect(sql).toMatch(/CASE WHEN in_room\.yes THEN 'meeting' ELSE 'zone' END/);
+      expect(sql).toMatch(/CASE WHEN in_room\.yes THEN r\.room_name END/);
+    });
+
+    it('người lạ không nhận diện được thì không gộp với người khác trong cùng phút', async () => {
+      expect(await sqlOf()).toMatch(/CASE WHEN kind = 'gate' OR user_id IS NULL THEN id ELSE date_trunc\('minute', ev_time\)::text END/);
+    });
+  });
+
   it('phân trang: lấy limit+1 dòng để biết còn trang sau', async () => {
     events = [row({ id: 'a' }), row({ id: 'b' }), row({ id: 'c' })];
     const r = await service.trace(CALLER, { groupId: GROUP_ID, ...range, limit: 2 });

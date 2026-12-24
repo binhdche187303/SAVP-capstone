@@ -1,6 +1,41 @@
 import { DataSource } from 'typeorm';
 import { RoomType } from '../../rooms/entities/room.entity';
-import { filterRoomAnalyticsScope } from '../repositories/room-analytics-scope';
+import {
+  EFFECTIVE_ROOM_USAGES_CTE,
+  MEETING_PRESENCE_LATERAL,
+  filterRoomAnalyticsScope,
+} from '../repositories/room-analytics-scope';
+
+describe('EFFECTIVE_ROOM_USAGES_CTE', () => {
+  it('cuộc họp không có lượt đặt: chỉ khi đã xong, lấy khoảng có người điểm danh', () => {
+    const synced = EFFECTIVE_ROOM_USAGES_CTE.split('UNION ALL')[1];
+    expect(synced).toContain("m.status = 'completed'");
+    expect(synced).toContain('m.deleted_at IS NULL');
+    expect(synced).toContain(`LEFT JOIN ${MEETING_PRESENCE_LATERAL} seen ON true`);
+    expect(synced).toContain('NOT EXISTS');
+  });
+});
+
+describe('MEETING_PRESENCE_LATERAL', () => {
+  const sql = MEETING_PRESENCE_LATERAL.replace(/\s+/g, ' ');
+
+  it('không ai điểm danh thì không ra dòng nào (LEAST/GREATEST bỏ qua giá trị trống)', () => {
+    expect(sql).toContain('HAVING COUNT(*) > 0');
+    expect(sql).toContain("ar.attendance_status <> 'invalidated'");
+  });
+
+  it('kẹp trong lịch ±30 phút, bỏ người chỉ được thấy ngoài khoảng đó', () => {
+    expect(sql).toContain(
+      "GREATEST(MIN(p.first_at), m.start_time - interval '30 minutes') AS first_at",
+    );
+    expect(sql).toContain(
+      "LEAST(MAX(p.last_at), m.end_time + interval '30 minutes') AS last_at",
+    );
+    expect(sql).toContain(
+      "WHERE p.first_at < m.end_time + interval '30 minutes' AND p.last_at > m.start_time - interval '30 minutes'",
+    );
+  });
+});
 
 describe('filterRoomAnalyticsScope', () => {
   const query = jest.fn();

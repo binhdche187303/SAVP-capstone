@@ -9,6 +9,10 @@ export const auditRequestContext = new AsyncLocalStorage<{
 export const normalizeAuditIp = (ip?: string | null): string | null =>
   ip?.replace(/^::ffff:/i, '') || null;
 
+/** IP của yêu cầu đang chạy; tác vụ nền ⇒ null. */
+export const currentAuditIp = (): string | null =>
+  normalizeAuditIp(auditRequestContext.getStore()?.ipAddress);
+
 export function auditRequestContextMiddleware(
   req: Request,
   _res: Response,

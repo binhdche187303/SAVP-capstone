@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { departmentSubtreeOfParam } from '../../../common/utils/department-tree.util.js';
 import type { ListGateAccessHistoryQueryDto } from '../dto/list-gate-access-history-query.dto.js';
 import type { ListGateAccessHistoryAdminQueryDto } from '../dto/list-gate-access-history-admin-query.dto.js';
 import {
@@ -100,8 +101,10 @@ export class GateAccessHistoryService {
     }
     const withUserJoin = Boolean(query.departmentId);
     if (query.departmentId) {
-      params.push(query.departmentId);
-      conditions.push(`u.department_id = $${params.length}`);
+      params.push([query.departmentId]);
+      conditions.push(
+        `u.department_id IN (${departmentSubtreeOfParam(`$${params.length}`)})`,
+      );
     }
     this.applyFilters(query, params, conditions);
 

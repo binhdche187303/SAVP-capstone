@@ -122,7 +122,8 @@ describe('GateAccessHistoryService (GAH-001 / UC-117)', () => {
       expect(countSql).toContain(
         'LEFT JOIN users u ON u.id = sessions.user_id',
       );
-      expect(countSql).toContain('u.department_id = $1');
+      expect(countSql).toContain('u.department_id IN (WITH RECURSIVE');
+      expect(query.mock.calls[0][1]).toEqual([['d1']]);
     });
 
     it('KHÔNG departmentId → KHÔNG JOIN users', async () => {

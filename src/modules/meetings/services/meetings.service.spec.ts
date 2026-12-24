@@ -3480,6 +3480,17 @@ describe('MeetingsService', () => {
       expect(qb.andWhere).toHaveBeenCalledWith('m.deleted_at IS NULL');
       expect(result.items[0].room).toMatchObject({ id: 'removed-room', roomName: 'Phòng họp A101' });
     });
+    it('lọc theo ngày gồm cả họp nhiều ngày bắt đầu từ trước; họp ngoài trường có địa điểm VPĐT', async () => {
+      const qb = mockQueryBuilder();
+      for (const method of ['addSelect', 'leftJoin', 'orderBy', 'offset', 'limit']) qb[method] = jest.fn().mockReturnValue(qb);
+      qb.getCount.mockResolvedValue(1);
+      qb.getRawMany.mockResolvedValue([{ m_id: 'x', m_title: 'Ngoài trường', m_start_time: '2026-12-01T07:00:00Z', m_end_time: '2026-12-01T08:00:00Z', m_status: 'completed', room_id: null, m_external_location: 'Khách sạn Rex' }]);
+      mockRepo.createQueryBuilder.mockReturnValue(qb);
+      const result = await service.getMyMeetingHistory('caller-uuid', { page: 1, limit: 10, from: '2026-12-01T00:00:00Z' } as any);
+      expect(qb.andWhere).toHaveBeenCalledWith('m.end_time > :from', { from: new Date('2026-12-01T00:00:00Z') });
+      expect(qb.select).toHaveBeenCalledWith(expect.arrayContaining(['m.externalLocation']));
+      expect(result.items[0]).toMatchObject({ room: null, externalLocation: 'Khách sạn Rex' });
+    });
     it('filters by room in SQL and only returns room choices from the caller history', async () => {
       const qb = mockQueryBuilder();
       for (const method of ['addSelect', 'leftJoin', 'orderBy', 'offset', 'limit']) qb[method] = jest.fn().mockReturnValue(qb);
@@ -3529,10 +3540,13 @@ describe('MeetingsService', () => {
     it('vẫn thấy cuộc họp trong lịch của mình', async () => {
       const qb = mockQueryBuilder();
       for (const method of ['addSelect', 'leftJoin', 'orderBy']) qb[method] = jest.fn().mockReturnValue(qb);
-      qb.getRawMany.mockResolvedValue([]);
+      qb.getRawMany.mockResolvedValue([{ m_id: 'x', m_start_time: '2026-12-24T07:00:00Z', m_end_time: '2026-12-24T08:00:00Z', room_id: null, m_external_location: 'Khách sạn Rex' }]);
       mockRepo.createQueryBuilder.mockReturnValue(qb);
-      await service.getMySchedule('tk', { view: 'day', from: '2026-12-24T00:00:00+07:00', to: '2026-12-25T00:00:00+07:00' } as any);
+      const schedule = await service.getMySchedule('tk', { view: 'day', from: '2026-12-24T00:00:00+07:00', to: '2026-12-25T00:00:00+07:00' } as any);
       expect(qb.where).toHaveBeenCalledWith(expect.stringContaining('m.secretary_id = :userId'), { userId: 'tk' });
+      // Họp ngoài trường: không có phòng nhưng vẫn biết họp ở đâu.
+      expect(qb.select).toHaveBeenCalledWith(expect.arrayContaining(['m.externalLocation']));
+      expect(schedule.items[0]).toMatchObject({ room: null, externalLocation: 'Khách sạn Rex' });
     });
     it('mở được chi tiết; người ngoài cuộc họp thì không', async () => {
       const meeting = { id: 'm', organizerId: 'a', hostId: null, secretaryId: 'tk', deletedAt: null };
@@ -3580,6 +3594,7 @@ describe('MeetingsService', () => {
         organizerId: 'sys-id',
         hostId: null,
         roomId: null,
+        externalLocation: 'Khách sạn Rex',
         deletedAt: null,
         attendeeComposition: 'Chủ trì: Chủ tịch Hội đồng\nThành phần: Phòng A',
         organizer: {
@@ -3627,6 +3642,7 @@ describe('MeetingsService', () => {
         fullName: 'Chủ tịch Hội đồng',
         email: '',
       });
+      expect(result.meeting.externalLocation).toBe('Khách sạn Rex');
       expect(result.meeting.lastScheduleChange).toMatchObject({
         old: { organizer: null, title: 'Cũ' },
         new: { organizer: 'Nguyễn Văn A', title: 'Mới' },

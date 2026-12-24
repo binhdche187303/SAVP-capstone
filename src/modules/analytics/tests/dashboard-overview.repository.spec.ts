@@ -1,4 +1,8 @@
 ﻿import { DashboardOverviewRepository } from '../repositories/dashboard-overview.repository';
+import {
+  EFFECTIVE_ROOM_BOOKINGS_CTE,
+  EFFECTIVE_ROOM_USAGES_CTE,
+} from '../repositories/room-analytics-scope';
 
 describe('DashboardOverviewRepository', () => {
   let repo: DashboardOverviewRepository;
@@ -81,6 +85,23 @@ describe('DashboardOverviewRepository', () => {
       expect(result).toBe(1);
       expect(mockQuery.mock.calls[0][1]).toEqual([['dept-1'], 'room-1']);
     });
+
+    it('đếm cả phòng có cuộc họp VPĐT đang chạy (không có lượt đặt phòng)', async () => {
+      mockQuery.mockResolvedValue([{ cnt: 2 }]);
+      await repo.countActiveRooms(baseParams);
+      const sql = String(mockQuery.mock.calls[0][0]);
+      expect(sql).toContain(EFFECTIVE_ROOM_BOOKINGS_CTE);
+    });
+  });
+
+  it('giờ dùng thật tính cả cuộc họp VPĐT, ở cả số tổng lẫn biểu đồ theo ngày', async () => {
+    mockQuery.mockResolvedValue([]);
+    await repo.getUtilizationAggregate(baseParams);
+    await repo.getDailyTrend(baseParams);
+    for (const [sql] of mockQuery.mock.calls) {
+      expect(sql).toContain(EFFECTIVE_ROOM_USAGES_CTE);
+      expect(sql).toContain('effective_room_usages rbu');
+    }
   });
 
   describe('getUtilizationAggregate', () => {

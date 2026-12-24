@@ -10,6 +10,8 @@ export class ChannelMapConfigItemDto {
   value: Record<string, string> | number | null;
   /** Giá trị đang được áp dụng, gồm giá trị dự phòng khi chưa cấu hình. */
   effectiveValue?: number;
+  /** Phòng/khu vực đã xóa mà bản đồ còn trỏ tới: id → tên cũ (null nếu không còn dấu vết). */
+  missing?: Record<string, string | null>;
   configGroup: string;
   description: string;
   updatedAt: Date | null;

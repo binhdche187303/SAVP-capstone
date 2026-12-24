@@ -40,6 +40,7 @@ import { BackgroundJobsService } from '../../administration/services/background-
 import { BackgroundJobType } from '../../administration/entities/background-job.entity.js';
 import { RoomDeleteNotificationProcessor } from './room-delete-notification.processor.js';
 import { RoomStatusService } from './room-status.service.js';
+import { ROOM_RESERVATIONS_SQL } from '../utils/room-reservation.sql.js';
 import {
   RoomDetailResponseDto,
   RoomDetailBookingRefDto,
@@ -716,14 +717,13 @@ export class RoomsService {
 
     // --- Buoc 3: upcomingBookings — parameterized raw SQL (SEC-03, BR-4) ---
     const upcomingRows = await this.dataSource.manager.query(
-      `SELECT b.id AS booking_id, b.meeting_id, m.title,
+      `SELECT b.booking_id, b.meeting_id, m.title,
               ${hostNameSql('u', 'm')} AS host_name, b.reserved_start_time, b.reserved_end_time
-       FROM room_bookings b
+       FROM ${ROOM_RESERVATIONS_SQL} b
        JOIN meetings m ON m.id = b.meeting_id
        LEFT JOIN users u ON u.id = COALESCE(m.host_id, m.organizer_id)
        WHERE b.room_id = $1
          AND b.reserved_start_time > now()
-         AND b.status IN ('approved','active')
        ORDER BY b.reserved_start_time ASC
        LIMIT 5`,
       [roomId],
@@ -743,7 +743,7 @@ export class RoomsService {
     },
     occupancyStatus: Awaited<ReturnType<RoomStatusService['getRoomStatus']>>,
     upcomingRows: Array<{
-      booking_id: string;
+      booking_id: string | null;
       meeting_id: string;
       title: string | null;
       host_name: string | null;

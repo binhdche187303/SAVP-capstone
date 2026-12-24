@@ -92,6 +92,53 @@ describe('EventsGateway', () => {
     gateway = module.get(EventsGateway);
   });
 
+  describe('danh tính có sẵn trước khi kết nối mở ra', () => {
+    // Trình duyệt gửi `user:subscribe` ngay khi kết nối. Danh tính mà tìm xong SAU lúc đó thì yêu cầu bị từ
+    // chối, chuông thông báo im lặng tới khi tải lại trang ⇒ phải xác thực trong middleware của socket.io.
+    const middleware = () => {
+      const use = jest.fn();
+      gateway.afterInit({ use } as any);
+      expect(use).toHaveBeenCalledTimes(1);
+      return use.mock.calls[0][0] as (s: unknown, next: (e?: Error) => void) => Promise<void>;
+    };
+
+    it('gửi yêu cầu ngay khi kết nối vẫn được nhận', async () => {
+      const socket = buildSocket({ token: 'employee-jwt' });
+      jwtService.verifyAsync.mockResolvedValueOnce({ sub: 'user-1' });
+      let reply: unknown;
+      await middleware()(socket, () => {
+        reply = gateway.handleUserSubscribe(socket);
+      });
+      expect(reply).toEqual({ ok: true, room: 'user:user-1' });
+    });
+
+    it('không có token vẫn cho kết nối (trang công khai), chỉ là không có danh tính', async () => {
+      const socket = buildSocket({});
+      const next = jest.fn();
+      await middleware()(socket, next);
+      expect(next).toHaveBeenCalledWith();
+      expect(socket.data.identity).toBeNull();
+    });
+
+    it('lỗi bất ngờ lúc xác thực không làm treo kết nối', async () => {
+      const socket = buildSocket({ token: 'employee-jwt' });
+      const next = jest.fn();
+      jest.spyOn(gateway as any, 'resolveIdentity').mockRejectedValueOnce(new Error('hỏng'));
+      await middleware()(socket, next);
+      expect(next).toHaveBeenCalledWith();
+      expect(socket.data.identity).toBeNull();
+    });
+
+    it('đã xác thực ở middleware thì không kiểm tra lại lần nữa khi kết nối mở', async () => {
+      const socket = buildSocket({ token: 'employee-jwt' });
+      jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1' });
+      await middleware()(socket, jest.fn());
+      await gateway.handleConnection(socket);
+      expect(jwtService.verifyAsync).toHaveBeenCalledTimes(1);
+      expect(socket.data.identity).toEqual({ type: 'employee', userId: 'user-1' });
+    });
+  });
+
   describe('handleConnection — identity resolution', () => {
     it('should leave identity null when no token is provided', async () => {
       const socket = buildSocket({});

@@ -1,6 +1,7 @@
 import { filterValues } from '../../../../common/utils/filter-selection.js';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { MEETING_PRESENCE_LATERAL } from '../../../analytics/repositories/room-analytics-scope.js';
 import { REPORT_DEFINITIONS } from '../report-definition.registry.js';
 import { describeFilters } from '../report-filter-lines.js';
 import type { ReportFilters, ReportModel, ReportPage, ReportProvider, ResolvedScope } from '../report-model.js';
@@ -64,17 +65,13 @@ export class RoomUtilizationReportProvider implements ReportProvider {
          SELECT m.room_id, m.start_time, m.id::text,
                 EXTRACT(EPOCH FROM (m.end_time - m.start_time)) / 3600,
                 COALESCE(
-                  (SELECT EXTRACT(EPOCH FROM (
-                            LEAST(MAX(COALESCE(ar.check_out_time, ar.last_detected_at, ar.check_in_time)), m.end_time + interval '30 minutes')
-                          - GREATEST(MIN(COALESCE(ar.check_in_time, ar.first_detected_at)), m.start_time - interval '30 minutes'))) / 3600
-                     FROM attendance_records ar
-                    WHERE ar.meeting_id = m.id AND ar.attendance_status <> 'invalidated'
-                      AND COALESCE(ar.check_in_time, ar.first_detected_at) IS NOT NULL),
+                  EXTRACT(EPOCH FROM (seen.last_at - seen.first_at)) / 3600,
                   CASE WHEN m.status = 'completed' AND m.actual_start_time IS NOT NULL AND m.actual_end_time IS NOT NULL
                        THEN EXTRACT(EPOCH FROM (m.actual_end_time - m.actual_start_time)) / 3600 END,
                   0),
                 false
            FROM meetings m
+           LEFT JOIN ${MEETING_PRESENCE_LATERAL} seen ON true
           WHERE m.room_id IS NOT NULL AND m.deleted_at IS NULL
             AND m.status IN ('scheduled','in_progress','completed')
             AND m.end_time > m.start_time

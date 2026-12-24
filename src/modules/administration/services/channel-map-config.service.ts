@@ -56,6 +56,7 @@ export class ChannelMapConfigService {
       [CHANNEL_MAP_CONFIG_ENTRIES.map((e) => e.key)],
     );
     const byKey = new Map(rows.map((r) => [r.config_key, r]));
+    const missing = await this.findMissingEntities(byKey);
 
     return CHANNEL_MAP_CONFIG_ENTRIES.map((entry) => {
       const row = byKey.get(entry.key);
@@ -78,8 +79,49 @@ export class ChannelMapConfigService {
         ...(entry.kind === 'threshold'
           ? { effectiveValue: this.effectiveThreshold(entry.key, value) }
           : {}),
+        ...(missing.has(entry.key)
+          ? { missing: missing.get(entry.key) }
+          : {}),
       };
     });
+  }
+
+  /** Phòng/khu vực đã xóa mà bản đồ còn trỏ tới, kèm tên cũ để người dùng biết kênh nào cần gán lại. */
+  private async findMissingEntities(
+    byKey: Map<string, { config_json: Record<string, unknown> | null }>,
+  ): Promise<Map<string, Record<string, string | null>>> {
+    const idsOf = (entry: ChannelMapConfigEntry) =>
+      entry.mapEntryKind === 'room_uuid' || entry.mapEntryKind === 'zone_uuid'
+        ? Object.values(byKey.get(entry.key)?.config_json ?? {}).filter(
+            (id): id is string => typeof id === 'string' && UUID_RE.test(id),
+          )
+        : [];
+    const ids = [...new Set(CHANNEL_MAP_CONFIG_ENTRIES.flatMap(idsOf))];
+    const result = new Map<string, Record<string, string | null>>();
+    if (!ids.length) return result;
+
+    const rows: Array<{ id: string; deleted_name: string | null }> =
+      await this.dataSource.manager.query(
+        `SELECT i.id, COALESCE(z.zone_name, r.room_name) AS deleted_name
+           FROM unnest($1::uuid[]) i(id)
+           LEFT JOIN zones z ON z.id = i.id
+           LEFT JOIN rooms r ON r.id = i.id
+          WHERE (z.id IS NULL OR z.deleted_at IS NOT NULL)
+            AND (r.id IS NULL OR r.deleted_at IS NOT NULL)`,
+        [ids],
+      );
+    const names = new Map(rows.map((r) => [r.id, r.deleted_name]));
+    for (const entry of CHANNEL_MAP_CONFIG_ENTRIES) {
+      const gone = idsOf(entry).filter((id) => names.has(id.toLowerCase()));
+      if (gone.length)
+        result.set(
+          entry.key,
+          Object.fromEntries(
+            gone.map((id) => [id, names.get(id.toLowerCase()) ?? null]),
+          ),
+        );
+    }
+    return result;
   }
 
   private effectiveThreshold(key: string, value: unknown): number {
@@ -356,12 +398,26 @@ export class ChannelMapConfigService {
     }
   }
 
-  /** Kiểm room_id/zone_id tồn tại (chưa xóa mềm) trước khi cho ghi map. */
+  /**
+   * Kiểm room_id/zone_id tồn tại (chưa xóa mềm) trước khi cho ghi map. Chỉ xét kênh MỚI hoặc ĐỔI giá
+   * trị: màn hình gửi cả bản đồ, nếu soát cả kênh giữ nguyên thì một kênh trỏ tới khu vực đã xóa sẽ
+   * chặn việc sửa mọi kênh khác.
+   */
   private async validateEntitiesExist(
     entry: ChannelMapConfigEntry,
     normalized: Record<string, string>,
   ): Promise<void> {
-    const ids = [...new Set(Object.values(normalized))];
+    if (Object.keys(normalized).length === 0) return;
+    const stored: Array<{ config_json: Record<string, unknown> | null }> =
+      (await this.dataSource.manager.query(
+        `SELECT config_json FROM system_configs WHERE config_key = $1 AND is_active = true LIMIT 1`,
+        [entry.key],
+      )) ?? [];
+    const current = stored[0]?.config_json ?? {};
+    const changed = Object.entries(normalized).filter(
+      ([channelId, id]) => current[channelId] !== id,
+    );
+    const ids = [...new Set(changed.map(([, id]) => id))];
     if (ids.length === 0) return;
 
     const rows: Array<{ id: string }> =
@@ -377,7 +433,7 @@ export class ChannelMapConfigService {
     const found = new Set(rows.map((r) => r.id));
     const entityLabel = entry.mapEntryKind === 'room_uuid' ? 'room' : 'zone';
 
-    for (const [channelIdStr, id] of Object.entries(normalized)) {
+    for (const [channelIdStr, id] of changed) {
       if (!found.has(id)) {
         throw new BadRequestException({
           success: false,

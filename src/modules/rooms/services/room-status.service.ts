@@ -2,6 +2,7 @@ import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { RealtimeStatusQueryDto } from '../dto/realtime-status-query.dto.js';
+import { ROOM_RESERVATIONS_SQL } from '../utils/room-reservation.sql.js';
 
 interface RoomStatusRow {
   room_id: string;
@@ -101,15 +102,14 @@ export class RoomStatusService {
       ORDER BY event_time DESC LIMIT 1
     ) lp ON true
     LEFT JOIN LATERAL (
-      SELECT b.id AS booking_id, b.meeting_id, m.title, m.status AS meeting_status,
+      SELECT b.booking_id, b.meeting_id, m.title, m.status AS meeting_status,
              ${hostNameSql('u', 'm')} AS host_name, b.reserved_start_time, b.reserved_end_time
-      FROM room_bookings b
+      FROM ${ROOM_RESERVATIONS_SQL} b
       JOIN meetings m ON m.id = b.meeting_id
       LEFT JOIN users u ON u.id = COALESCE(m.host_id, m.organizer_id)
       WHERE b.room_id = r.id
         AND b.reserved_start_time <= now() AND b.reserved_end_time >= now()
-        AND b.status IN ('approved','active')
-      ORDER BY b.reserved_start_time ASC LIMIT 1
+      ORDER BY (m.status = 'in_progress') DESC, b.reserved_start_time ASC LIMIT 1
     ) cb ON true
     LEFT JOIN LATERAL (
       SELECT ns.detection_status, ns.snooze_until
@@ -197,7 +197,7 @@ export class RoomStatusService {
     }
     if ((row.occupancy_count ?? 0) > 0) return 'occupied';
     if (row.meeting_status === 'in_progress') return 'occupied';
-    if (row.booking_id) return 'reserved';
+    if (row.meeting_id) return 'reserved';
     return 'available';
   }
 
@@ -207,7 +207,7 @@ export class RoomStatusService {
       roomCode: row.room_code,
       roomName: row.room_name,
       currentStatus: this.computeCurrentStatus(row),
-      currentBooking: row.booking_id
+      currentBooking: row.meeting_id
         ? {
             meetingId: row.meeting_id,
             meetingTitle: row.title,
@@ -227,7 +227,7 @@ export class RoomStatusService {
       roomId: row.room_id,
       roomCode: row.room_code,
       currentStatus: this.computeCurrentStatus(row),
-      currentBooking: row.booking_id
+      currentBooking: row.meeting_id
         ? {
             bookingId: row.booking_id,
             meetingId: row.meeting_id,

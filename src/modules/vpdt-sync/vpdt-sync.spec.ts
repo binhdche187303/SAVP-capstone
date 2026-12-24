@@ -190,17 +190,27 @@ describe('ghi nhận đổi chủ trì trên VPĐT', () => {
 });
 
 describe('VPĐT dời giờ cuộc họp đã tự bắt đầu', () => {
-  it('trả về trạng thái chờ và xóa giờ thực tế cũ khi giờ mới chưa tới', async () => {
+  /** Đồng bộ một cuộc họp đã có với giờ cũ là `old`; giờ mới theo ev() là 08:00–10:00 ngày 30/11. */
+  const sync = async (old: { start?: string; end?: string } = {}) => {
     const m = mapVpdtEvent(ev())!;
-    const query = jest.fn((sql: string, _params?: unknown[]) =>
-      Promise.resolve(
-        sql.includes('FOR UPDATE')
-          ? [{ id: 'm', title: m.title, start_time: m.startTime, end_time: m.endTime }]
-          : [],
-      ),
-    );
+    const query = jest.fn((sql: string, _params?: unknown[]) => {
+      if (sql.includes('FOR UPDATE') && sql.includes('FROM meetings'))
+        return Promise.resolve([
+          {
+            id: 'm',
+            title: m.title,
+            start_time: old.start ? new Date(old.start) : m.startTime,
+            end_time: old.end ? new Date(old.end) : m.endTime,
+          },
+        ]);
+      if (sql.includes('attendance.late_grace_minutes')) return Promise.resolve([{ config_value: '5' }]);
+      if (sql.includes('FROM attendance_records') && sql.includes('FOR UPDATE'))
+        return Promise.resolve([{ id: 'r', check_in_time: new Date('2026-11-30T08:03:00+07:00') }]);
+      return Promise.resolve([]);
+    });
     const self = {
       dataSource: { transaction: (f: (tx: unknown) => unknown) => f({ query }) },
+      config: { get: (_k: string, d: unknown) => d },
       recordScheduleChange: jest.fn(),
     };
     const upsert = (
@@ -213,12 +223,47 @@ describe('VPĐT dời giờ cuộc họp đã tự bắt đầu', () => {
       participantsAdded: 0,
       participantsRemoved: 0,
     });
-    const sql = query.mock.calls.find(([q]) => q.includes('UPDATE meetings'))![0];
+    return query.mock.calls;
+  };
+  const updateSql = async () =>
+    (await sync()).find(([q]) => q.includes('UPDATE meetings'))![0].replace(/\s+/g, ' ');
+
+  it('trả về trạng thái chờ và xóa giờ thực tế cũ khi giờ mới chưa tới', async () => {
+    const sql = await updateSql();
     const moved =
       "status IN ('in_progress', 'completed') AND start_time <> $4 AND $4 > now()";
     expect(sql).toContain(`WHEN ${moved} THEN 'scheduled'`);
     expect(sql).toContain(`actual_start_time = CASE WHEN ${moved} THEN NULL`);
     expect(sql).toContain(`actual_end_time = CASE WHEN ${moved} THEN NULL`);
+  });
+
+  it('đã tự đóng mà VPĐT kéo dài tới giờ chưa tới: mở lại cuộc họp', async () => {
+    const sql = await updateSql();
+    const extended = "status = 'completed' AND end_time <> $5 AND $4 <= now() AND $5 > now()";
+    expect(sql).toContain(`WHEN ${extended} THEN 'in_progress'`);
+    expect(sql).toContain(`WHEN ${extended} THEN NULL`);
+  });
+
+  it('giờ thực tế lấy theo lịch thì đi theo lịch khi VPĐT sửa giờ', async () => {
+    const sql = await updateSql();
+    expect(sql).toContain('WHEN actual_start_time = start_time THEN $4 ELSE actual_start_time END');
+    expect(sql).toContain('WHEN actual_end_time = end_time THEN $5 ELSE actual_end_time END');
+  });
+
+  it('lùi giờ: người đã tới được tính lại theo giờ mới', async () => {
+    const calls = await sync({ start: '2026-11-30T07:30:00+07:00', end: '2026-11-30T09:30:00+07:00' });
+    const update = calls.find(([q]) => q.includes('UPDATE attendance_records'))!;
+    expect(update[1]).toEqual([['r'], [false], [0]]);
+  });
+
+  it('dời sang ngày khác: bỏ điểm danh của giờ cũ', async () => {
+    const calls = await sync({ start: '2026-11-28T08:00:00+07:00', end: '2026-11-28T10:00:00+07:00' });
+    expect(calls.find(([q]) => q.includes('DELETE FROM attendance_records'))![1]).toEqual([['r']]);
+  });
+
+  it('giờ không đổi: không đụng tới điểm danh', async () => {
+    const calls = await sync();
+    expect(calls.some(([q]) => q.includes('UPDATE attendance_records') || q.includes('DELETE FROM attendance_records'))).toBe(false);
   });
 });
 
@@ -238,7 +283,11 @@ describe('thư ký từ VPĐT (OrganizingUsers)', () => {
       return Promise.resolve([]);
     });
     const ds = { query, transaction: (f: (tx: unknown) => unknown) => f({ query }) };
-    const service = new VpdtSyncService(ds as any, { configured: true, lichCoQuan: () => Promise.resolve(events) } as any);
+    const service = new VpdtSyncService(
+      ds as any,
+      { configured: true, lichCoQuan: () => Promise.resolve(events) } as any,
+      { get: (_k: string, d: unknown) => d } as any,
+    );
     const result = await service.run({ from: '2026-11-30', to: '2026-12-07', trigger: 'manual' });
     expect(result.errors).toEqual([]);
     const call = (part: string) => query.mock.calls.find(([q]) => q.includes(part))!;

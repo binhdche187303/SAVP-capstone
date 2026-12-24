@@ -4189,6 +4189,7 @@ export class MeetingsService {
         'm.status',
         'm.calendarType',
         'm.externalSource',
+        'm.externalLocation',
       ])
       .addSelect(
         `CASE WHEN m.organizer_id = :userId THEN 'organizer'
@@ -4360,6 +4361,7 @@ export class MeetingsService {
         isPast,
         calendarType: (row.m_calendar_type as string) ?? 'UNIT',
         externalSource: (row.m_external_source as string) ?? null,
+        externalLocation: (row.m_external_location as string) ?? null,
       });
     });
 
@@ -4507,6 +4509,7 @@ export class MeetingsService {
         attendanceEnabled: meeting.attendanceEnabled,
         externalSource: meeting.externalSource ?? null,
         externalEventId: meeting.externalEventId ?? null,
+        externalLocation: meeting.externalLocation ?? null,
         reminders: meeting.reminderChannelsJson ?? [],
         lastScheduleChange: lastChange
           ? {
@@ -4680,7 +4683,7 @@ export class MeetingsService {
       .createQueryBuilder('m')
       // Giữ tên phòng đã xóa mềm trong lịch sử; cuộc họp đã xóa vẫn bị loại bằng m.deleted_at bên dưới.
       .withDeleted()
-      .select(['m.id', 'm.title', 'm.startTime', 'm.endTime', 'm.status', 'm.calendarType'])
+      .select(['m.id', 'm.title', 'm.startTime', 'm.endTime', 'm.status', 'm.calendarType', 'm.externalLocation'])
       .addSelect('r.id', 'room_id')
       .addSelect('r.room_name', 'room_name')
       .addSelect('r.room_code', 'room_code')
@@ -4727,7 +4730,8 @@ export class MeetingsService {
     }
 
     if (from) {
-      qb.andWhere('m.start_time >= :from', { from: new Date(from) });
+      // Cuộc họp CÓ DIỄN RA trong khoảng: họp nhiều ngày bắt đầu từ trước vẫn tính.
+      qb.andWhere('m.end_time > :from', { from: new Date(from) });
     }
     if (to) {
       qb.andWhere('m.start_time <= :to', { to: new Date(to) });
@@ -4800,6 +4804,7 @@ export class MeetingsService {
         endTime: endTime.toISOString(),
         status: effectiveStatus,
         room,
+        externalLocation: row.m_external_location ?? null,
         organizerName: row.organizer_name ?? '',
         durationMinutes,
         calendarType: row.m_calendar_type ?? 'UNIT',

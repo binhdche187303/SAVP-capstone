@@ -7,6 +7,8 @@ export class MeetingHistoryItemDto {
   endTime: string;
   status: string;
   room: ScheduleRoomDto | null;
+  /** Địa điểm ghi trên VPĐT, dùng khi cuộc họp không gắn phòng (họp ngoài trường). */
+  externalLocation?: string | null;
   organizerName: string;
   durationMinutes: number;
   /** Lịch tuần UEL: UNIT | SCHOOL_LEADERSHIP | SCHOOL_OTHER. */
@@ -21,6 +23,7 @@ export class MeetingHistoryItemDto {
     this.endTime = data.endTime;
     this.status = data.status;
     this.room = data.room;
+    this.externalLocation = data.externalLocation ?? null;
     this.organizerName = data.organizerName;
     this.durationMinutes = data.durationMinutes;
     this.calendarType = data.calendarType;

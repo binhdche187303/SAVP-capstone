@@ -1,3 +1,4 @@
+import { ROOM_RESERVATIONS_SQL } from '../utils/room-reservation.sql.js';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -957,6 +958,28 @@ describe('RoomsService', () => {
       expect(sqlArg).toContain('LIMIT 5');
       expect(sqlArg).toContain('reserved_start_time > now()');
       expect(paramsArg).toEqual([mockRoomId]);
+    });
+
+    it('lịch sắp tới gồm cả cuộc họp VPĐT không có lượt đặt phòng', async () => {
+      (roomRepo.findOne as jest.Mock).mockResolvedValue(mockRoomWithRelations);
+      (roomStatusService.getRoomStatus as jest.Mock).mockResolvedValue(
+        mockOccupancyStatus,
+      );
+      (dataSource.manager.query as jest.Mock).mockResolvedValue([
+        { ...mockUpcomingRows[0], booking_id: null },
+      ]);
+
+      const result = await service.getRoomDetail(mockRoomId);
+
+      const sql = String((dataSource.manager.query as jest.Mock).mock.calls[0][0]);
+      expect(sql).toContain(ROOM_RESERVATIONS_SQL);
+      expect(sql).toContain('b.room_id = $1');
+      expect(result.upcomingBookings).toEqual([
+        expect.objectContaining({
+          bookingId: null,
+          meetingId: 'upcoming-meeting-1',
+        }),
+      ]);
     });
 
     it('should map up to 5 upcoming bookings (BR-4 limit)', async () => {

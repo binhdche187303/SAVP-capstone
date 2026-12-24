@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { departmentSubtreeOfParam } from '../../../common/utils/department-tree.util.js';
 
 export interface GateAccessExportParams {
   from: string;
@@ -54,8 +55,10 @@ export class GateAccessReportDataService {
       conditions.push(`sessions.zone_id = $${sqlParams.length}`);
     }
     if (params.scope.departmentId) {
-      sqlParams.push(params.scope.departmentId);
-      conditions.push(`u.department_id = $${sqlParams.length}`);
+      sqlParams.push([params.scope.departmentId]);
+      conditions.push(
+        `u.department_id IN (${departmentSubtreeOfParam(`$${sqlParams.length}`)})`,
+      );
     }
     if (params.scope.userId) {
       sqlParams.push(params.scope.userId);

@@ -556,7 +556,12 @@ export class UserJourneyService {
       ...this.groupKioskScans(kioskRows, gapSeconds),
     ];
 
-    const zoneEvents: UserJourneyEventDto[] = zoneRows.map((r) => {
+    // Camera phòng cũng thuộc một khu vực: lượt đã nằm trong cuộc họp thì không lặp thành dòng khu vực.
+    const inMeeting = new Set(meetingRows.map((r) => r.id));
+    const zoneOnly = zoneRows.filter(
+      (r) => !r.source_event_id || !inMeeting.has(r.source_event_id),
+    );
+    const zoneEvents: UserJourneyEventDto[] = zoneOnly.map((r) => {
       const zone = r.zone_name ?? 'khu vực không rõ';
       const verb = r.event_type === 'disappear' ? 'rời' : 'xuất hiện tại';
       return {

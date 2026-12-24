@@ -88,7 +88,7 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
       limit: 9,
     });
     const ev = captured.find((c) => isEventQuery(c.sql))!;
-    expect(ev.sql).toContain(`matchState' LIKE 'unmatched%'`);
+    expect(ev.sql).toContain(`AND NULLIF(e.payload_json->>'userId', '') IS NULL`);
     expect(res.matchedCount).toBe(4);
     expect(res.unmatchedCount).toBe(100);
     expect(res.pagination.total).toBe(100);
@@ -99,15 +99,35 @@ describe('IvssZoneAccessLogService (Zone Access Log — đường B, FIX 2026-08
     wire({ counts: { total: '104', matched: '4', unmatched: '100' } });
     const res = await service.getZoneAccessLog(ZONE_ID, { status: 'matched' });
     expect(captured.find((c) => isEventQuery(c.sql))!.sql).toContain(
-      `matchState' = 'matched'`,
+      `AND NULLIF(e.payload_json->>'userId', '') IS NOT NULL`,
     );
     expect(res.pagination.total).toBe(4);
     wire({ counts: { total: '104', matched: '4', unmatched: '100' } });
     const all = await service.getZoneAccessLog(ZONE_ID, {});
     expect(captured.find((c) => isEventQuery(c.sql))!.sql).not.toContain(
-      `matchState' = 'matched'`,
+      `IS NOT NULL
+        ORDER BY`,
     );
     expect(all.pagination.total).toBe(104);
+  });
+
+  // Camera phòng cũng nằm trong khu vực: người quen đi ngang mà không dự họp có matchState
+  // 'unmatched_identity' nhưng vẫn là người quen, không được đếm vào "Người lạ".
+  it('đếm người quen / người lạ theo danh tính, không theo matchState', async () => {
+    wire();
+    await service.getZoneAccessLog(ZONE_ID, { date: '2026-07-28' });
+    const count = captured.find((c) => isCountQuery(c.sql))!.sql;
+    expect(count).toMatch(/WHERE NULLIF\(e\.payload_json->>'userId', ''\) IS NOT NULL\s*\)::text AS matched/);
+    expect(count).toMatch(/WHERE NULLIF\(e\.payload_json->>'userId', ''\) IS NULL\s*\)::text AS unmatched/);
+  });
+
+  it('danh sách camera của khu vực gồm cả camera phòng khai khu vực trên thiết bị', async () => {
+    dsMock.manager.query.mockResolvedValue([{ camera_name: 'T1-1', zone_ids: [ZONE_ID] }]);
+    await expect(service.listCameras()).resolves.toEqual([{ name: 'T1-1', zoneIds: [ZONE_ID] }]);
+    const sql = dsMock.manager.query.mock.calls[0][0] as string;
+    expect(sql).toContain("'ivss.channel_presence_zone_map'");
+    expect(sql).toContain("'ivss.channel_zone_map'");
+    expect(sql).toContain('JOIN iot_devices');
   });
 
   it('zone không tồn tại / đã soft-delete → 404 ZONE_NOT_FOUND', async () => {

@@ -7,6 +7,7 @@ import { AvailableRoomsQueryDto } from '../dto/available-rooms-query.dto.js';
 import { AvailableRoomItemDto } from '../dto/available-room-item.dto.js';
 import { RoomStatus } from '../entities/room.entity.js';
 import { SystemConfigEntity } from '../../administration/entities/system-config.entity.js';
+import { ROOM_RESERVATIONS_SQL } from '../utils/room-reservation.sql.js';
 
 interface RoomSearchRow {
   id: string;
@@ -48,11 +49,9 @@ const LATEST_OCCUPANCY_SUBQUERY = `(
     AND re.event_time >= now() - interval '${OCCUPANCY_SIGNAL_TTL_MINUTES} minutes'
   ORDER BY re.event_time DESC LIMIT 1
 )`;
-const HAS_CURRENT_BOOKING_SUBQUERY = `EXISTS (
-  SELECT 1 FROM room_bookings rb
-  WHERE rb.room_id = r.id
-    AND rb.status IN ('approved', 'active')
-    AND rb.reserved_start_time <= now() AND rb.reserved_end_time >= now()
+const HAS_CURRENT_BOOKING_SUBQUERY = `r.id IN (
+  SELECT b.room_id FROM ${ROOM_RESERVATIONS_SQL} b
+  WHERE b.reserved_start_time <= now() AND b.reserved_end_time >= now()
 )`;
 /**
  * [FIX 2026-08-22] Cuoc hop cua booking dang chay da THUC SU bat dau
@@ -61,12 +60,10 @@ const HAS_CURRENT_BOOKING_SUBQUERY = `EXISTS (
  * camera (room_events.occupancy_count); phong dang hop nhung khong co camera
  * gui event bi hien 'reserved' (= "Duoc dat truoc") du da vao hop.
  */
-const HAS_LIVE_MEETING_SUBQUERY = `EXISTS (
-  SELECT 1 FROM room_bookings rb
-  JOIN meetings mt ON mt.id = rb.meeting_id
-  WHERE rb.room_id = r.id
-    AND rb.status IN ('approved', 'active')
-    AND rb.reserved_start_time <= now() AND rb.reserved_end_time >= now()
+const HAS_LIVE_MEETING_SUBQUERY = `r.id IN (
+  SELECT b.room_id FROM ${ROOM_RESERVATIONS_SQL} b
+  JOIN meetings mt ON mt.id = b.meeting_id
+  WHERE b.reserved_start_time <= now() AND b.reserved_end_time >= now()
     AND mt.status = 'in_progress'
 )`;
 /** Cung logic uu tien voi computeStatus() (JS) — dung de filter theo `status` trong WHERE. */
@@ -291,11 +288,10 @@ export class RoomSearchService {
          AND r.deleted_at IS NULL
          AND ($1::int IS NULL OR r.capacity >= $1)
          AND NOT EXISTS (
-           SELECT 1 FROM room_bookings rb
-           WHERE rb.room_id = r.id
-             AND rb.status IN ('approved', 'active')
-             AND rb.reserved_start_time < $3
-             AND rb.reserved_end_time > $2
+           SELECT 1 FROM ${ROOM_RESERVATIONS_SQL} b
+           WHERE b.room_id = r.id
+             AND b.reserved_start_time < $3
+             AND b.reserved_end_time > $2
          )
        ORDER BY r.room_code ASC`,
       [minCapacity, bufferedStart, bufferedEnd],

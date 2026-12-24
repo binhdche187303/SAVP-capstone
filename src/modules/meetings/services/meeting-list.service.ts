@@ -129,7 +129,8 @@ export class MeetingListService {
       });
     }
     if (query.from) {
-      qb.andWhere('meeting.start_time >= :from', { from: query.from });
+      // Cuộc họp CÓ DIỄN RA trong khoảng: họp nhiều ngày bắt đầu từ trước vẫn tính.
+      qb.andWhere('meeting.end_time > :from', { from: query.from });
     }
     if (query.to) {
       qb.andWhere('meeting.start_time <= :to', { to: query.to });
@@ -156,6 +157,7 @@ export class MeetingListService {
       'meeting.meetingMode',
       'meeting.attendanceEnabled',
       'meeting.externalSource',
+      'meeting.externalLocation',
       'meeting.startTime',
       'meeting.endTime',
       'meeting.roomId',
@@ -199,7 +201,7 @@ export class MeetingListService {
         startTime: meeting.startTime,
         endTime: meeting.endTime,
         roomId: meeting.roomId,
-        roomName: raw?.room_room_name ?? null,
+        roomName: raw?.room_room_name ?? meeting.externalLocation ?? null,
         organizerId: meeting.organizerId,
         organizerName: raw?.organizer_full_name ?? null,
         createdAt: meeting.createdAt,

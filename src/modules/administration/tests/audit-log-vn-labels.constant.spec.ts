@@ -27,6 +27,8 @@ describe('audit-log-vn-labels.constant', () => {
       ['disable', 'Vô hiệu hóa dữ liệu (chưa xác định đối tượng)'],
       ['biometric.auto_approve_legacy', 'Tự động duyệt dữ liệu khuôn mặt cũ'],
       ['LOGIN', 'Đăng nhập'],
+      ['meeting_create', 'Thêm cuộc họp'],
+      ['some_new_create', 'Thao tác khác (some_new_create)'],
       ['anpr_admin_vehicle_registrations_create', 'Thêm đăng ký phương tiện'],
       ['anpr_admin_vehicle_registrations_delete', 'Xóa đăng ký phương tiện'],
       ['anpr_vehicle_registrations_status_update', 'Cập nhật trạng thái đăng ký phương tiện'],
@@ -81,12 +83,14 @@ describe('audit-log-vn-labels.constant', () => {
 
     it('translates known prefixes for unmapped codes', () => {
       expect(translateActionTypeToVn('read_analytics_new_metric')).toBe(
-        'Xem thống kê new metric',
+        'Thao tác khác (read_analytics_new_metric)',
       );
     });
 
-    it('keeps unmapped words untranslated in the fallback path', () => {
-      expect(translateActionTypeToVn('foo_bar.baz')).toBe('Foo bar baz');
+    it('mã chưa có nhãn không hiện thành câu tiếng Anh', () => {
+      expect(translateActionTypeToVn('foo_bar.baz')).toBe(
+        'Thao tác khác (foo_bar.baz)',
+      );
     });
   });
 

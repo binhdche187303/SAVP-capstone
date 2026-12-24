@@ -12,6 +12,35 @@
  * hình và file Excel giống nhau. Gồm cả mã cũ của tài liệu export (CREATE_USER, LOCK_USER...).
  */
 export const ACTION_TYPE_VN_MAP: Record<string, string> = {
+  face_profile_review: 'Duyệt dữ liệu khuôn mặt',
+  face_profile_reject: 'Từ chối dữ liệu khuôn mặt',
+  'biometric.consent.granted': 'Đồng ý xử lý dữ liệu khuôn mặt',
+  'biometric.consent.withdrawn': 'Rút lại đồng ý xử lý dữ liệu khuôn mặt',
+  'biometric.purge': 'Xóa hẳn dữ liệu khuôn mặt',
+  'privacy.data_export': 'Tải dữ liệu cá nhân',
+  'auth.mfa.enrolled': 'Đăng ký xác thực hai lớp',
+  'auth.mfa.failed': 'Nhập sai mã xác thực hai lớp',
+  'auth.mfa.reset': 'Đặt lại xác thực hai lớp',
+  'password_change_success': 'Đổi mật khẩu thành công',
+  'password_change_rate_limited': 'Tạm chặn đổi mật khẩu do thử quá nhiều lần',
+  'password_reset_request': 'Yêu cầu đặt lại mật khẩu',
+  'password_reset_success': 'Đặt lại mật khẩu thành công',
+  'face.stranger.alert': 'Cảnh báo người lạ',
+  'face.stranger.review': 'Xác nhận danh tính người lạ',
+  'face.stranger.dismiss': 'Đóng cảnh báo người lạ',
+  'face.stranger.reopen': 'Mở lại cảnh báo người lạ',
+  'face.unmapped.map': 'Gán người dùng cho khuôn mặt chưa khớp',
+  'release_room': 'Giải phóng phòng họp',
+  'data_retention.purge': 'Dọn dữ liệu quá hạn lưu trữ',
+  'configure_rtsp': 'Cấu hình luồng hình ảnh thiết bị',
+  'rotate_face_server_token': 'Đổi khóa kết nối máy chủ nhận diện khuôn mặt',
+  'revoke_face_server_token': 'Thu hồi kết nối máy chủ nhận diện khuôn mặt',
+  'unassign_device': 'Gỡ thiết bị khỏi khu vực',
+  'scheduling_participant_conflicts_check_create': 'Kiểm tra trùng lịch người tham dự',
+  'public_visitor_verifications_request_create': 'Gửi mã xác minh cho khách',
+  'dev_mock_anpr_event_create': 'Tạo sự kiện biển số thử nghiệm',
+  'dev_test_mail_create': 'Gửi email thử',
+  'dev_test_mail_verify_create': 'Kiểm tra kết nối email',
   'account.partner.create': 'Tạo tài khoản đối tác',
   'configure_floor_plan': 'Cấu hình ảnh mặt bằng',
   'remove_floor_plan': 'Xóa ảnh mặt bằng',
@@ -267,6 +296,14 @@ const ACTION_TYPE_KEYWORD_FALLBACK: Array<[RegExp, string]> = [
 
 /** §2.B — Chuẩn hóa Loại đối tượng (Entity Type). */
 export const ENTITY_TYPE_VN_MAP: Record<string, string> = {
+  'device_user_mapping': 'Gán khuôn mặt với tài khoản',
+  'iot_device_event': 'Sự kiện camera',
+  'system': 'Hệ thống',
+  'zone': 'Khu vực giám sát',
+  'zone_types': 'Loại khu vực',
+  'meeting_live_share': 'Link xem live cuộc họp',
+  'attendance_kiosk': 'Máy điểm danh',
+  'scheduling': 'Xếp lịch',
   'auth': 'Hệ thống xác thực',
   'users': 'Quản lý tài khoản',
   'iot_devices': 'Giám sát thiết bị IoT',
@@ -387,6 +424,7 @@ const GENERIC_ACTION_VERBS: Record<string, string> = {
   reactivate: 'Kích hoạt lại', expire: 'Hết hạn', export: 'Xuất dữ liệu',
 };
 const ACTION_ENTITY_NAMES: Record<string, string> = {
+  'zone_types': 'loại khu vực',
   vpdt_sync: 'đồng bộ lịch Văn phòng điện tử',
   auth: 'thông tin xác thực',
   auth_sso: 'đăng nhập qua tài khoản trường',
@@ -485,14 +523,23 @@ export function translateActionTypeToVn(raw: string, entityType?: string): strin
     }
   }
 
-  let normalized = raw
+  const words = raw
     .toLowerCase()
-    .replace(/[_.-]+/g, ' ')
-    .trim();
+    .split(/[\s_.-]+/)
+    .filter(Boolean);
+  let normalized = words.join(' ');
   for (const [pattern, replacement] of ACTION_TYPE_KEYWORD_FALLBACK) {
     normalized = normalized.replace(pattern, replacement);
   }
-  if (!normalized) return raw;
+  // Còn sót từ tiếng Anh của mã: nói rõ là thao tác khác kèm mã, không hiện câu nửa Anh nửa Việt.
+  if (
+    !normalized ||
+    normalized
+      .toLowerCase()
+      .split(' ')
+      .some((w) => words.includes(w))
+  )
+    return `Thao tác khác (${raw})`;
   return normalized.charAt(0).toUpperCase() + normalized.slice(1);
 }
 

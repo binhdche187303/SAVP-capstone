@@ -21,6 +21,7 @@ import {
   IVSS_CHANNEL_PRESENCE_ZONE_MAP_KEY,
   type PresenceSkippedReason,
 } from '../constants/zone-presence.constant.js';
+import { zoneOfChannel } from '../utils/channel-zone.sql.js';
 import { IvssPresenceConfigService } from './ivss-presence-config.service.js';
 import { VISITOR_FACE_EVENT_HOOK, type VisitorFaceEventHook } from '../../../common/ports/visitor-face-event-hook.js';
 
@@ -160,19 +161,16 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       }
       const roomId = await this.resolveRoom(evt.channelId);
 
-      // [FIX 2026-08-15] Xác định sớm ngữ cảnh Zone (roomId null, nhưng channel có map zone
-      // qua channel_presence_zone_map — camera Zone không map qua channel_room_map nên
-      // roomId LUÔN null) để matchStateOf() không áp nhầm yêu cầu roomId/isParticipant
-      // (chỉ có ý nghĩa cho phòng họp — xem matchStateOf() bên dưới). Đọc thêm 1 lần
-      // channel_presence_zone_map ở đây (nhẹ, cùng kiểu query đã lặp lại nhiều lần trong
-      // hàm này) — KHÔNG tái cấu trúc khối ZPW-001 (presenceZoneId/presenceSkipped) phía
-      // dưới, vẫn giữ nguyên logic đó. Dual-map (channel có CẢ room_map lẫn presence_zone_
-      // map) → roomId đã resolve non-null từ room_map → isZoneContext=false tự động, ưu
-      // tiên hành vi Room (chặt hơn) khi cấu hình mơ hồ — khớp đúng cảnh báo "camera nên
-      // một vai" đã có sẵn ở khối ZPW-001.
-      const isZoneContext =
-        !roomId &&
-        !!(await this.getChannelPresenceZoneMap())[String(evt.channelId)];
+      // Khu vực của camera, kể cả camera phòng (kênh ở channel_room_map, khu vực khai trên thiết bị).
+      const presenceMap = await this.getChannelPresenceZoneMap();
+      const presenceZoneId =
+        presenceMap[String(evt.channelId)] ??
+        (await this.zoneOfCamera(evt.channelId));
+
+      // [FIX 2026-08-15] Ngữ cảnh khu vực (camera có khu vực, không thuộc phòng nào): matchStateOf()
+      // không đòi roomId/isParticipant — chỉ có ý nghĩa cho phòng họp. Camera phòng luôn theo quy
+      // tắc phòng (chặt hơn), kể cả khi nó cũng thuộc một khu vực.
+      const isZoneContext = !roomId && !!presenceZoneId;
 
       const { eventTime, utcFallback } = this.parseUtc(
         evt.utc,
@@ -242,7 +240,6 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       // ZPW-001 (UC-109, A.1): QUYẾT ĐỊNH presence TRƯỚC INSERT — presenceSkipped vào payload
       // MỘT lần (KHÔNG UPDATE bù). Đường presence ĐỘC LẬP điểm danh phòng họp bên trên.
       const roomMap = await this.getChannelRoomMap();
-      const presenceMap = await this.getChannelPresenceZoneMap();
       const chKey = String(evt.channelId);
       // A.2: WARN khi channel có KEY trong CẢ hai map (kiểm KEY, KHÔNG kiểm giá trị resolve).
       if (
@@ -253,7 +250,6 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
           `channel ${evt.channelId} có trong CẢ room_map lẫn presence_zone_map — kiểm cấu hình, camera nên một vai.`,
         );
       }
-      const presenceZoneId = presenceMap[chKey] ?? null;
       let presenceSkipped: PresenceSkippedReason | null = null;
       if (!presenceZoneId) presenceSkipped = 'zone_unmapped';
       // [FIX 2026-08-19] Bỏ skip theo userId==null (trước: 'unmatched_identity') — restricted-
@@ -369,12 +365,8 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         // QĐ-4 (nhánh B): RETURNING id → sourceEventId (đi vào metadata presence, không cột).
         // F-B/F-E: snapshot_file_id THÊM Ở CUỐI danh sách cột — KHÔNG đổi vị trí các cột/tham
         // số cũ (payload_json vẫn param $5, processed_status vẫn param $6).
-        // [FIX 2026-08-11, Zone Access Log đường B] zone_id THÊM Ở CUỐI ($8) — tái dùng ĐÚNG
-        // presenceZoneId đã tính ở trên (dòng 173, từ channel_presence_zone_map), KHÔNG query
-        // thêm, KHÔNG đổi logic resolve zone hiện có. NULL khi channel không map presence zone
-        // (giữ nguyên hành vi cũ cho event không thuộc zone nào). Cột phục vụ RIÊNG
-        // IvssZoneAccessLogService (đọc trực tiếp iot_device_events.zone_id) — KHÔNG đụng
-        // presenceSkipped/matchState/writeAppearEvent ở trên/dưới.
+        // zone_id ($8) = presenceZoneId đã tính ở trên; NULL khi camera không thuộc khu vực nào.
+        // Nhật ký ra/vào khu vực (IvssZoneAccessLogService) đọc thẳng cột này.
         const insRows: IdRow[] = await manager.query(
           `INSERT INTO iot_device_events
              (device_id, room_id, meeting_id, event_type, event_time, source_protocol, severity, payload_json, processed_status, snapshot_file_id, zone_id)
@@ -883,6 +875,18 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
       );
     }
     return out;
+  }
+
+  /** Khu vực của kênh chưa có trong channel_presence_zone_map. Lỗi tra cứu không chặn việc lưu sự kiện. */
+  private async zoneOfCamera(channelId: number): Promise<string | null> {
+    try {
+      return await zoneOfChannel(this.dataSource.manager, channelId);
+    } catch (e) {
+      this.logger.warn(
+        `Không tra được khu vực của kênh ${channelId}: ${e instanceof Error ? e.message : 'unknown'}`,
+      );
+      return null;
+    }
   }
 
   /**

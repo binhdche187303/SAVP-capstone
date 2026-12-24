@@ -1,3 +1,4 @@
+import { currentAuditIp } from '../../../common/utils/audit-request-context.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -141,13 +142,14 @@ export class BiometricPurgeService {
     );
     if (status !== 'pending') {
       await this.dataSource.query(
-        `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, new_value_json, severity, metadata_json)
-         VALUES (NULL, 'biometric.purge', 'face_profile', $1, $2::jsonb, $3, $4::jsonb)`,
+        `INSERT INTO audit_logs (user_id, action_type, entity_type, entity_id, new_value_json, severity, metadata_json, ip_address)
+         VALUES (NULL, 'biometric.purge', 'face_profile', $1, $2::jsonb, $3, $4::jsonb, $5)`,
         [
           faceProfileId,
           JSON.stringify(purge),
           status === 'done' ? 'info' : 'warning',
           JSON.stringify({ targetUserId: fp.user_id }),
+          currentAuditIp(),
         ],
       );
     }

@@ -79,7 +79,8 @@ const SORT_EXPR: Record<NonNullable<CameraTraceQueryDto['sortBy']>, string> = {
  * CameraTraceService — truy vết theo camera / nhóm camera / khu vực (họp 20/10: tra mất đồ).
  * Ghép đúng 3 nguồn như UserJourney (cổng, họp qua khuôn mặt, hiện diện khu vực) nhưng lọc theo
  * THIẾT BỊ thay vì theo người. READ-ONLY. Sự kiện camera bắn liên tục (meeting/zone) được gộp
- * còn 1 dòng/phút/(camera, người, hướng) để danh sách đọc được.
+ * còn 1 dòng/phút/(camera, người, hướng) để danh sách đọc được; người lạ không gộp vì không
+ * biết có phải cùng một người.
  */
 @Injectable()
 export class CameraTraceService {
@@ -193,16 +194,17 @@ export class CameraTraceService {
              ON g_camera.channel_id = source.payload_json->>'channelId'
           WHERE (g.device_id = ANY($1::uuid[]) OR g_camera.id IS NOT NULL) AND g.access_time >= $2 AND g.access_time < $3
          UNION ALL
+         -- Lượt khuôn mặt. Mỗi lượt chỉ hiện MỘT dòng: đã có trong nhật ký cổng thì để dòng cổng.
          SELECT
                 e.id::text,
                 e.event_time,
-                'meeting',
+                CASE WHEN in_room.yes THEN 'meeting' ELSE 'zone' END,
                 COALESCE(mapped_camera.id, e.device_id),
                 COALESCE(e.zone_id, mapped_camera.zone_id),
                 NULLIF(e.payload_json->>'userId','')::uuid,
                 e.payload_json->>'direction',
                 NULL,
-                r.room_name,
+                CASE WHEN in_room.yes THEN r.room_name END,
                 e.id::text
            FROM iot_device_events e
            LEFT JOIN rooms r
@@ -214,6 +216,13 @@ export class CameraTraceService {
            LEFT JOIN jsonb_to_recordset(${channelsRef}::jsonb)
              AS mapped_camera(channel_id text, id uuid, zone_id uuid)
              ON mapped_camera.channel_id = e.payload_json->>'channelId'
+           LEFT JOIN zones ez ON ez.id = COALESCE(e.zone_id, mapped_camera.zone_id)
+           -- Camera gán phòng có thể đặt ở hành lang: chỉ người trong thành phần họp mới tính là ở phòng
+           -- (matchState 'matched'), người khác là đi ngang khu vực — cùng cách hiểu với hành trình.
+           CROSS JOIN LATERAL (
+             SELECT r.id IS NOT NULL
+                AND (e.payload_json->>'matchState' = 'matched' OR COALESCE(ez.zone_type, '') <> 'corridor') AS yes
+           ) in_room
           WHERE e.event_type = $4
             AND (
               e.device_id = ANY($1::uuid[])
@@ -221,22 +230,30 @@ export class CameraTraceService {
             )
             AND e.event_time >= $2
             AND e.event_time < $3
+            AND NOT EXISTS (
+              SELECT 1 FROM gate_access_logs gl
+               WHERE gl.event_id = e.id AND gl.access_time >= $2 AND gl.access_time < $3)
          UNION ALL
+         -- Hiện diện khu vực sinh ra từ một lượt khuôn mặt đã nằm ở nhánh trên ⇒ chỉ lấy dòng không còn sự kiện gốc.
          SELECT p.id::text, p.event_time, 'zone', COALESCE(p_camera.id, p.device_id), p.zone_id, p.user_id,
-                p.event_type, NULL, NULL, p.metadata_json->>'sourceEventId'
+                p.event_type, NULL, NULL, NULL
            FROM zone_presence_events p
-           LEFT JOIN iot_device_events source ON source.id::text = p.metadata_json->>'sourceEventId'
            LEFT JOIN jsonb_to_recordset(${channelsRef}::jsonb)
              AS p_camera(channel_id text, id uuid, zone_id uuid)
-             ON p_camera.channel_id = COALESCE(p.metadata_json->>'channelId', source.payload_json->>'channelId')
-          WHERE p.event_type <> 'count' AND (p.device_id = ANY($1::uuid[]) OR p_camera.id IS NOT NULL) AND p.event_time >= $2 AND p.event_time < $3
+             ON p_camera.channel_id = p.metadata_json->>'channelId'
+          WHERE p.event_type <> 'count'
+            AND (p.device_id = ANY($1::uuid[]) OR p_camera.id IS NOT NULL) AND p.event_time >= $2 AND p.event_time < $3
+            AND NOT EXISTS (
+              SELECT 1 FROM iot_device_events source
+               WHERE source.event_type = $4 AND source.event_time >= $2 AND source.event_time < $3
+                 AND source.id::text = p.metadata_json->>'sourceEventId')
        ),
        dedup AS (
          SELECT DISTINCT ON (kind, device_id, user_id, direction,
-                             CASE WHEN kind = 'gate' THEN id ELSE date_trunc('minute', ev_time)::text END) ev.*
+                             CASE WHEN kind = 'gate' OR user_id IS NULL THEN id ELSE date_trunc('minute', ev_time)::text END) ev.*
            FROM ev
           ORDER BY kind, device_id, user_id, direction,
-                   CASE WHEN kind = 'gate' THEN id ELSE date_trunc('minute', ev_time)::text END, ev_time ASC
+                   CASE WHEN kind = 'gate' OR user_id IS NULL THEN id ELSE date_trunc('minute', ev_time)::text END, ev_time ASC
        )
        SELECT x.id, x.ev_time AS time, x.kind, x.direction, x.user_id, u.full_name AS user_name, u.employee_code,
               COUNT(*) OVER() AS total_count,

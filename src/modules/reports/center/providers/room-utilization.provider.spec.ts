@@ -1,3 +1,4 @@
+import { MEETING_PRESENCE_LATERAL } from '../../../analytics/repositories/room-analytics-scope.js';
 import { RoomUtilizationReportProvider } from './room-utilization.provider.js';
 
 const run = async (scope: { unrestricted: boolean; departmentIds: string[] | null }, filters: Record<string, unknown> = {}) => {
@@ -41,5 +42,12 @@ describe('RoomUtilizationReportProvider — cuộc họp không có lượt đ�
     expect(sql).toMatch(/FROM meetings m/);
     expect(sql).toMatch(/NOT EXISTS \(SELECT 1 FROM room_bookings x WHERE x\.meeting_id = m\.id\)/);
     expect(sql).toMatch(/m\.status IN \('scheduled','in_progress','completed'\)/);
+  });
+
+  it('giờ thực dùng lấy theo khoảng có người điểm danh dùng chung với thống kê phòng, chưa ai tới thì là 0', async () => {
+    const { sql } = await run({ unrestricted: true, departmentIds: null });
+    expect(sql).toContain(`LEFT JOIN ${MEETING_PRESENCE_LATERAL} seen ON true`);
+    expect(sql).toContain('EXTRACT(EPOCH FROM (seen.last_at - seen.first_at)) / 3600');
+    expect(sql).not.toContain('LEAST(MAX(COALESCE(');
   });
 });

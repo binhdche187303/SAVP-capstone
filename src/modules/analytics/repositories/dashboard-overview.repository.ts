@@ -2,6 +2,10 @@ import { filterValues, type FilterSelection } from '../../../common/utils/filter
 ﻿import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MANAGED_DEPARTMENTS_SQL, departmentSubtreeOfParam } from '../../../common/utils/department-tree.util';
+import {
+  EFFECTIVE_ROOM_BOOKINGS_CTE,
+  EFFECTIVE_ROOM_USAGES_CTE,
+} from './room-analytics-scope';
 
 export interface AggregateParams {
   from: string;
@@ -115,15 +119,15 @@ export class DashboardOverviewRepository {
   async countActiveRooms(params: AggregateParams): Promise<number> {
     const scope = this.buildScopeWhere(params, 'm');
     const sql = `
+      WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
       SELECT COUNT(DISTINCT rb.room_id)::int AS cnt
-      FROM room_bookings rb
+      FROM effective_room_bookings rb
       INNER JOIN meetings m ON m.id = rb.meeting_id
       INNER JOIN rooms r ON r.id = rb.room_id AND r.deleted_at IS NULL
       WHERE m.status = 'in_progress'
         AND m.start_time <= CURRENT_TIMESTAMP
         AND m.end_time > CURRENT_TIMESTAMP
-        AND m.deleted_at IS NULL
-        AND rb.status IN ('approved','active')
+        AND rb.booking_status IN ('approved','active')
         AND rb.reserved_start_time <= CURRENT_TIMESTAMP
         AND rb.reserved_end_time > CURRENT_TIMESTAMP
         AND ${scope.clause}
@@ -138,6 +142,7 @@ export class DashboardOverviewRepository {
     const scope = this.buildScopeWhere(params, 'm');
     const pIdx = scope.values.length + 1;
     const sql = `
+      WITH ${EFFECTIVE_ROOM_USAGES_CTE}
       SELECT
         COALESCE(SUM(
           CASE
@@ -157,7 +162,7 @@ export class DashboardOverviewRepository {
         COALESCE(SUM(
           EXTRACT(EPOCH FROM (rbu.reserved_end_time - rbu.reserved_start_time)) / 60
         ), 0)::numeric AS reserved_minutes_sum
-      FROM room_booking_usages rbu
+      FROM effective_room_usages rbu
       INNER JOIN meetings m ON m.id = rbu.meeting_id
       WHERE m.start_time >= ($${pIdx} || ' 00:00:00+07')::timestamptz
         AND m.start_time <= ($${pIdx + 1} || ' 23:59:59.999+07')::timestamptz
@@ -294,7 +299,8 @@ export class DashboardOverviewRepository {
     const scope = this.buildScopeWhere(params, 'm');
     const pIdx = scope.values.length + 1;
     const sql = `
-      WITH days AS (
+      WITH ${EFFECTIVE_ROOM_USAGES_CTE},
+      days AS (
         SELECT gs::date AS day
         FROM generate_series(
           $${pIdx}::date,
@@ -328,7 +334,7 @@ export class DashboardOverviewRepository {
         ON (m.start_time AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = d.day
         AND m.status <> 'draft' AND m.deleted_at IS NULL
         AND ${scope.clause}
-      LEFT JOIN room_booking_usages rbu ON rbu.meeting_id = m.id
+      LEFT JOIN effective_room_usages rbu ON rbu.meeting_id = m.id
       GROUP BY d.day
       ORDER BY d.day
     `;

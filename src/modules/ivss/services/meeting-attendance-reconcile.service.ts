@@ -45,7 +45,8 @@ interface SightingRow {
  * Luồng trực tiếp (IvssPresenceIngestionService.recordMeetingAttendance) chỉ chạy ĐÚNG lúc
  * nhận event và bỏ qua cuộc họp đã `completed` ⇒ lượt nhận diện đến muộn (HGVision định danh
  * muộn, quét lại lịch sử, BE tắt) không bao giờ được điểm danh. Job này đối soát lại mỗi
- * 5 phút cho các cuộc họp trong DEFAULT_LOOKBACK_HOURS giờ, idempotent:
+ * 5 phút cho các cuộc họp trong DEFAULT_LOOKBACK_HOURS giờ, cùng các cuộc họp cũ hơn mà VPĐT
+ * vừa nhập muộn, đổi giờ hoặc thêm người trong khoảng đó, idempotent:
  * - chỉ TẠO bản ghi khi người đó chưa có bản ghi nào cho cuộc họp;
  * - bản ghi đã có (camera trực tiếp / sửa tay / có lý do) giữ nguyên trạng thái, chỉ nới
  *   first/last_detected_at. Ngoại lệ: bản ghi do máy điểm danh tạo mà camera đã thấy người đó
@@ -118,7 +119,12 @@ export class MeetingAttendanceReconcileService {
           AND m.status <> 'cancelled'
           AND COALESCE(m.attendance_enabled, true) = true
           AND m.start_time - ($1 * interval '1 minute') <= now()
-          AND COALESCE(m.actual_end_time, m.end_time) >= now() - ($2 * interval '1 hour')
+          AND (COALESCE(m.actual_end_time, m.end_time) >= now() - ($2 * interval '1 hour')
+               OR m.id IN (SELECT mp.meeting_id FROM meeting_participants mp
+                            WHERE mp.created_at >= now() - ($2 * interval '1 hour'))
+               OR m.id IN (SELECT me.meeting_id FROM meeting_events me
+                            WHERE me.event_type = 'vpdt_schedule_changed'
+                              AND me.event_time >= now() - ($2 * interval '1 hour')))
         ORDER BY m.start_time`,
       [earlyMin, lookbackHours],
     );

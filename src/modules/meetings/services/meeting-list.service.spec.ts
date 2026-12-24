@@ -107,6 +107,20 @@ describe('MeetingListService.list', () => {
     });
   });
 
+  it('không gắn phòng (họp ngoài trường) → hiện địa điểm ghi trên VPĐT', async () => {
+    const { service, qb } = setup();
+    const { entities, raw } = await qb.getRawAndEntities();
+    qb.getRawAndEntities.mockResolvedValue({
+      entities: [{ ...entities[0], externalLocation: 'Khách sạn Rex' }],
+      raw: [{ ...raw[0], room_room_name: null }],
+    });
+    const res = await service.list(q());
+    expect(res.data[0].roomName).toBe('Khách sạn Rex');
+    expect(qb.select).toHaveBeenCalledWith(
+      expect.arrayContaining(['meeting.externalLocation']),
+    );
+  });
+
   it('status filter → andWhere meeting.status', async () => {
     const { service, qb } = setup();
     await service.list(q({ status: MeetingStatus.CANCELLED }));
@@ -161,13 +175,13 @@ describe('MeetingListService.list', () => {
     expect(andWhereStrings(qb)).toContain('meeting.title ILIKE :search');
   });
 
-  it('from/to filter → andWhere start_time >= from AND <= to', async () => {
+  it('from/to filter → cuộc họp có diễn ra trong khoảng, kể cả họp nhiều ngày bắt đầu từ trước', async () => {
     const { service, qb } = setup();
     await service.list(
       q({ from: '2026-07-01T00:00:00Z', to: '2026-07-31T23:59:59Z' }),
     );
     const strs = andWhereStrings(qb);
-    expect(strs).toContain('meeting.start_time >= :from');
+    expect(strs).toContain('meeting.end_time > :from');
     expect(strs).toContain('meeting.start_time <= :to');
   });
 

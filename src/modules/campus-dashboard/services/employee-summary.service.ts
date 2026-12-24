@@ -96,7 +96,7 @@ export class EmployeeSummaryService {
        WHERE mp.user_id = $1
          AND m.deleted_at IS NULL
          AND m.status <> 'cancelled'
-         AND m.start_time >= $2
+         AND m.end_time > $2
          AND m.start_time <= $3`,
       [userId, todayStart, endOfDay(todayStart)],
     );

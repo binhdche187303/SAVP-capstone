@@ -293,6 +293,35 @@ describe('UserJourneyService (UJN-001)', () => {
   });
 
   // ── Timezone: biên ngày giờ VN ──
+  // Camera phòng cũng thuộc một khu vực nên một lượt thấy có cả sự kiện phòng lẫn dòng khu vực.
+  it('lượt đã nằm trong cuộc họp không lặp lại thành dòng khu vực; lượt đi ngang vẫn hiện', async () => {
+    const zoneRow = (time: string, source: string | null) => ({
+      event_time: time,
+      event_type: 'appear',
+      zone_name: 'Tòa A - Tầng 1',
+      source_event_id: source,
+    });
+    wire({
+      meeting: [
+        face('2026-07-29T03:00:00.000Z', 'enter', 'A102-ID', 'trong-hop-1'),
+        face('2026-07-29T03:01:00.000Z', 'seen', 'A102-ID', 'trong-hop-2'),
+      ],
+      zone: [
+        zoneRow('2026-07-29T01:00:00.000Z', 'di-ngang'),
+        zoneRow('2026-07-29T03:00:00.000Z', 'trong-hop-1'),
+        zoneRow('2026-07-29T03:01:00.000Z', 'trong-hop-2'),
+        zoneRow('2026-07-29T06:00:00.000Z', null),
+      ],
+    });
+    const r = await service.getUserJourney(USER_ID, '2026-07-29');
+    expect(r.events.map((e) => [e.type, e.sourceEventId])).toEqual([
+      ['zone', 'di-ngang'],
+      ['meeting', 'trong-hop-1'],
+      ['zone', null],
+    ]);
+    expect(r.zoneCount).toBe(2);
+  });
+
   it('cả 3 nguồn dùng biên ngày giờ VN có ::timestamp cast', async () => {
     wire();
     await service.getUserJourney(USER_ID, '2026-07-29');

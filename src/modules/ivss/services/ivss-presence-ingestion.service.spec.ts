@@ -46,6 +46,8 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
       directionMap?: Record<string, unknown> | null;
       directionMapThrows?: boolean;
       presenceMap?: Record<string, unknown> | null; // ZPW-001 channel_presence_zone_map
+      deviceZone?: string | null; // khu vực khai trên chính camera (iot_devices.zone_id)
+      deviceZoneThrows?: boolean;
       mediaFileId?: string | null; // id RETURNING của INSERT INTO media_files (snapshot)
       mediaFileInsertThrows?: boolean;
       // [FIX 2026-08-17] dedupe precheck: id row trùng "đã có" (mặc định undefined → [] → KHÔNG trùng).
@@ -83,6 +85,13 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
       // ZPW-001: channel_presence_zone_map (parameterized config_key = $1).
       if (params?.[0] === 'ivss.channel_presence_zone_map')
         return Promise.resolve([{ config_json: over.presenceMap ?? null }]);
+      if (sql.includes("'hgvision.camera_channel_map'")) {
+        if (over.deviceZoneThrows)
+          return Promise.reject(new Error('device zone boom'));
+        return Promise.resolve(
+          over.deviceZone ? [{ zone_id: over.deviceZone }] : [],
+        );
+      }
       if (sql.includes('FROM meetings'))
         return Promise.resolve(over.meeting ?? [{ id: MEETING_UUID }]);
       if (sql.includes('FROM users WHERE id')) {
@@ -550,6 +559,70 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
       expect(writerMock.writeAppearEvent.mock.calls[0][0].userId).toBeNull();
       expect(payloadOf().presenceSkipped).toBeNull();
       expect(zoneIdOf()).toBe(AREA); // zone_id KHÔNG phụ thuộc presenceSkipped — luôn theo channel map
+    });
+  });
+
+  // Kênh của camera phòng nằm ở channel_room_map nên không được có trong channel_presence_zone_map;
+  // khu vực của nó chỉ còn khai trên chính camera (iot_devices.zone_id).
+  describe('camera phòng vẫn thuộc khu vực khai trên camera', () => {
+    const now = () => new Date().toISOString();
+
+    it('ghi khu vực của camera và hiện diện khu vực, vẫn điểm danh theo phòng', async () => {
+      wire({ deviceZone: AREA_UUID });
+      await service.onFaceEvent(evt({ utc: now() }));
+      expect(zoneIdOf()).toBe(AREA_UUID);
+      expect(payloadOf()).toMatchObject({
+        roomId: ROOM_UUID,
+        meetingId: MEETING_UUID,
+        matchState: 'matched',
+        presenceSkipped: null,
+      });
+      expect(writerMock.writeAppearEvent.mock.calls[0][0]).toMatchObject({
+        zoneId: AREA_UUID,
+        userId: 'u1',
+      });
+      expect(captured.find((c) => c.sql.includes("'hgvision.camera_channel_map'"))!.params).toEqual(['5']);
+    });
+
+    it('người quen đi ngang, không dự cuộc họp nào: vẫn tính theo quy tắc phòng', async () => {
+      wire({ deviceZone: AREA_UUID, meeting: [] });
+      await service.onFaceEvent(evt({ utc: now() }));
+      expect(zoneIdOf()).toBe(AREA_UUID);
+      expect(payloadOf().matchState).toBe('unmatched_identity');
+      expect(payloadOf().userId).toBe('u1');
+    });
+
+    it('kênh đã có trong channel_presence_zone_map thì dùng luôn, không tra thiết bị', async () => {
+      const other = '44444444-4444-4444-4444-444444444444';
+      wire({ channelMap: {}, presenceMap: { '5': AREA_UUID }, deviceZone: other });
+      await service.onFaceEvent(evt({ utc: now() }));
+      expect(zoneIdOf()).toBe(AREA_UUID);
+      expect(captured.some((c) => c.sql.includes("'hgvision.camera_channel_map'"))).toBe(false);
+    });
+
+    it('camera không thuộc phòng, chỉ khai khu vực trên thiết bị: người quen là matched', async () => {
+      wire({ channelMap: {}, deviceZone: AREA_UUID });
+      await service.onFaceEvent(evt({ utc: now() }));
+      expect(zoneIdOf()).toBe(AREA_UUID);
+      expect(payloadOf().matchState).toBe('matched');
+    });
+
+    it('tra khu vực của camera lỗi: vẫn lưu sự kiện, bỏ trống khu vực', async () => {
+      wire({ deviceZoneThrows: true });
+      await service.onFaceEvent(evt({ utc: now() }));
+      expect(insert()).toBeDefined();
+      expect(zoneIdOf()).toBeNull();
+      expect(payloadOf().presenceSkipped).toBe('zone_unmapped');
+    });
+
+    it('khách đến làm việc: báo khu vực của camera phòng', async () => {
+      const hook = { onIvssFaceEvent: jest.fn().mockResolvedValue(undefined) };
+      const svc = await build(false, false, hook);
+      wire({ deviceZone: AREA_UUID });
+      await svc.onFaceEvent(evt({ utc: now() }));
+      expect(hook.onIvssFaceEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'u1', zoneId: AREA_UUID }),
+      );
     });
   });
 

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MANAGED_DEPARTMENTS_SQL, departmentSubtreeOfParam } from '../../../common/utils/department-tree.util';
+import { EFFECTIVE_ROOM_USAGES_CTE } from './room-analytics-scope';
 
 export interface AverageDurationParams {
   from: string;
@@ -93,9 +94,10 @@ export class MeetingAverageDurationRepository {
     const formatPattern = this.getFormatPattern(params.granularity || 'week');
 
     const sql = `
+      WITH ${EFFECTIVE_ROOM_USAGES_CTE}
       SELECT
         TO_CHAR(m.start_time AT TIME ZONE 'Asia/Ho_Chi_Minh', '${formatPattern}') AS period,
-        AVG(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 60)::numeric AS planned_avg,
+        AVG(EXTRACT(EPOCH FROM (rbu.reserved_end_time - rbu.reserved_start_time)) / 60)::numeric AS planned_avg,
         AVG(
           CASE
             WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL
@@ -113,8 +115,7 @@ export class MeetingAverageDurationRepository {
         )::numeric AS actual_avg,
         COUNT(*)::int AS cnt
       FROM meetings m
-      INNER JOIN room_bookings rb ON rb.meeting_id = m.id
-      LEFT JOIN room_booking_usages rbu ON rbu.meeting_id = m.id
+      INNER JOIN effective_room_usages rbu ON rbu.meeting_id = m.id
       WHERE m.status = 'completed'
         AND m.deleted_at IS NULL
         AND m.start_time >= ($${pIdx} || ' 00:00:00+07')::timestamptz
@@ -163,8 +164,9 @@ export class MeetingAverageDurationRepository {
     const pIdx = scope.values.length + 1;
 
     const sql = `
+      WITH ${EFFECTIVE_ROOM_USAGES_CTE}
       SELECT
-        AVG(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 60)::numeric AS planned_avg,
+        AVG(EXTRACT(EPOCH FROM (rbu.reserved_end_time - rbu.reserved_start_time)) / 60)::numeric AS planned_avg,
         AVG(
           CASE
             WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL
@@ -182,8 +184,7 @@ export class MeetingAverageDurationRepository {
         )::numeric AS actual_avg,
         COUNT(*)::int AS cnt
       FROM meetings m
-      INNER JOIN room_bookings rb ON rb.meeting_id = m.id
-      LEFT JOIN room_booking_usages rbu ON rbu.meeting_id = m.id
+      INNER JOIN effective_room_usages rbu ON rbu.meeting_id = m.id
       WHERE m.status = 'completed'
         AND m.deleted_at IS NULL
         AND m.start_time >= ($${pIdx} || ' 00:00:00+07')::timestamptz
