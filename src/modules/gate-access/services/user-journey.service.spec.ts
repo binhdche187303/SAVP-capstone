@@ -367,6 +367,21 @@ describe('UserJourneyService (UJN-001)', () => {
       expect(r.events[0].detail).toBe('Có mặt Phòng A102 (9 phút)');
     });
 
+    it('phiên gộp vẫn trả đủ từng lượt camera, để xem ảnh và clip của mọi mốc giờ', async () => {
+      wire({
+        meeting: [
+          face('2026-12-24T07:34:28.000Z', 'enter', 'A102-ID', 'luot-34'),
+          face('2026-12-24T07:39:58.000Z', 'enter', 'A102-ID', 'luot-39'),
+        ],
+      });
+      const r = await service.getUserJourney(USER_ID, '2026-12-24');
+      expect(r.events).toHaveLength(1);
+      expect(r.events[0].sightings).toEqual([
+        { eventId: 'luot-34', time: '2026-12-24T07:34:28.000Z' },
+        { eventId: 'luot-39', time: '2026-12-24T07:39:58.000Z' },
+      ]);
+    });
+
     it('2 cụm cùng phòng cách nhau >600s → 2 phiên riêng', async () => {
       wire({
         meeting: [

@@ -34,12 +34,32 @@ describe('inferRoomDirections: camera hành lang gắn phòng', () => {
     ).toEqual(['enter', 'seen', 'seen', 'leave', 'seen']);
   });
 
-  it('đến sớm, quanh quẩn trước giờ họp rồi mới vào: chưa phải là ra', () => {
+  it('đến sớm, quanh quẩn trước giờ họp: lượt cuối trước giờ họp mới là vào', () => {
     expect(infer([cam(-14), cam(-8), cam(3), cam(45)])).toEqual([
+      'seen',
       'enter',
       'seen',
-      'seen',
       'leave',
+    ]);
+  });
+
+  it('đi ngang lúc 14:34 rồi 14:39 mới vào họp 14:45', () => {
+    expect(infer([cam(-10.53), cam(-5.03)])).toEqual(['seen', 'enter']);
+  });
+
+  it('lần đi qua cuối trước giờ họp có nhiều lượt sát nhau: vào ở lượt đầu của lần đó', () => {
+    expect(infer([cam(-12), cam(-4), cam(-3.5)])).toEqual([
+      'seen',
+      'enter',
+      'seen',
+    ]);
+  });
+
+  it('đã quét máy điểm danh trước giờ họp thì camera thấy lại không phải là vào lần nữa', () => {
+    expect(infer([cam(-12), kiosk(-10), cam(-4)])).toEqual([
+      'seen',
+      'enter',
+      'seen',
     ]);
   });
 

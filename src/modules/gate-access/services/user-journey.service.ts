@@ -312,6 +312,7 @@ export class UserJourneyService {
       startMs: number;
       endMs: number;
       count: number;
+      sightings: Array<{ eventId: string; time: string }>;
     }> = [];
 
     for (const r of rows) {
@@ -320,6 +321,7 @@ export class UserJourneyService {
       if (!r.room_key) continue;
       const ms = new Date(r.event_time).getTime();
       const cur = sessions[sessions.length - 1];
+      const sighting = { eventId: r.id, time: new Date(ms).toISOString() };
       // Khoá phiên = phòng + cuộc họp: 2 cuộc họp nối tiếp cùng phòng là 2 dòng riêng.
       if (
         cur &&
@@ -329,6 +331,7 @@ export class UserJourneyService {
       ) {
         cur.endMs = ms;
         cur.count += 1;
+        cur.sightings.push(sighting);
         // Tên phòng / meeting có thể null ở event đầu (JOIN trượt, payload thiếu) —
         // lấy giá trị non-null ĐẦU TIÊN gặp được trong phiên.
         cur.roomName ??= r.room_name ?? null;
@@ -347,6 +350,7 @@ export class UserJourneyService {
         startMs: ms,
         endMs: ms,
         count: 1,
+        sightings: [sighting],
       });
     }
 
@@ -373,6 +377,7 @@ export class UserJourneyService {
         deviceId: s.deviceId,
         durationMs,
         eventCount: s.count,
+        sightings: s.sightings,
       };
     });
   }

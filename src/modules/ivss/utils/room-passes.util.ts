@@ -35,8 +35,9 @@ export function isRoomCamera(e: PassEvent, roomChannels: string[]): boolean {
  * Suy ra vào/ra phòng họp của MỘT người, từ các lượt nhận diện đã xếp theo giờ.
  *
  * Camera gắn phòng đặt ở hành lang trước phòng, hướng cấu hình của nó là luồng đi trong tòa nhà
- * nên không dùng được. Lượt đầu là vào; đang ở trong mà lại thấy ngoài hành lang là ra; lần sau
- * nữa là vào lại. Các lượt cách nhau không quá `gapMs` là cùng một lần đi qua ('seen').
+ * nên không dùng được. Lần đầu là vào; đang ở trong mà lại thấy ngoài hành lang là ra; lần sau
+ * nữa là vào lại. Đến sớm mà còn bị thấy lại trước giờ họp thì lần trước mới chỉ đi ngang: lần
+ * cuối trước giờ họp mới là vào. Các lượt cách nhau không quá `gapMs` là cùng một lần đi qua ('seen').
  * Đây là suy luận: camera bỏ sót một lượt thì các lượt sau bị đảo.
  */
 export function inferRoomDirections(
@@ -45,18 +46,31 @@ export function inferRoomDirections(
   startMs: number,
   gapMs: number,
 ): Array<string | null> {
+  const times = events.map((e) => new Date(e.event_time).getTime());
+  const isSamePass = (i: number) => i > 0 && times[i] - times[i - 1] <= gapMs;
+  const arrival = events.reduce(
+    (found, e, i) =>
+      times[i] < startMs && isRoomCamera(e, roomChannels) && !isSamePass(i)
+        ? i
+        : found,
+    -1,
+  );
   let inside = false;
-  let last = -Infinity;
-  return events.map((e) => {
-    const t = new Date(e.event_time).getTime();
-    const samePass = t - last <= gapMs;
-    last = t;
+  return events.map((e, i) => {
+    const t = times[i];
+    const samePass = isSamePass(i);
     if (!isRoomCamera(e, roomChannels)) {
       if (e.direction === 'enter') inside = true;
       if (e.direction === 'leave') inside = false;
       return e.direction;
     }
-    if (samePass || (inside && t < startMs + ARRIVAL_GRACE_MS)) return 'seen';
+    if (
+      samePass ||
+      i < arrival ||
+      (inside && t < startMs + ARRIVAL_GRACE_MS)
+    ) {
+      return 'seen';
+    }
     inside = !inside;
     return inside ? 'enter' : 'leave';
   });

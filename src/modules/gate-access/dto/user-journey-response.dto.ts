@@ -56,6 +56,8 @@ export interface UserJourneyEventDto {
   durationMs?: number;
   /** Số lần camera thấy trong phiên — để minh bạch mức độ gộp. */
   eventCount?: number;
+  /** Từng lượt camera trong phiên, theo giờ: mỗi lượt có ảnh, clip và hành trình riêng. */
+  sightings?: Array<{ eventId: string; time: string }>;
 }
 
 export interface UserJourneyResponseDto {
