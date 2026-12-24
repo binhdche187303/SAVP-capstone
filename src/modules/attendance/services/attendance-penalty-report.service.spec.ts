@@ -135,6 +135,10 @@ describe('Personal meeting history privacy', () => {
     expect(result.canViewAll).toBe(true);
     const meetingCall = query.mock.calls.find(([sql]) => sql.includes('SELECT m.id'))!;
     expect(meetingCall[0]).toContain('m.secretary_id = $2');
+    expect(meetingCall[0]).toMatch(/m\.host_id = \$2 OR m\.secretary_id = \$2 OR EXISTS/);
+    // Cuộc họp nhiều thư ký: người thứ hai trở đi nằm ở vai trò note_taker.
+    expect(meetingCall[0]).toMatch(/participant_role = 'note_taker'[^)]*\)\) AS "isOrganizer"/);
+    expect(meetingCall[0]).toMatch(/string_agg\(DISTINCT .* AS "secretaryName"/s);
   });
   it('rejects a meeting outside personal history before querying participants or snapshots', async () => {
     const { service, query } = setup(['EMPLOYEE'], false);

@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
-import { Repository, IsNull, Not } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import {
   MeetingEntity,
   MeetingStatus,
@@ -37,7 +37,10 @@ import {
   toManualAttendanceResponse,
 } from '../dto/manual-attendance-response.dto.js';
 import { CreateManualAttendanceDto } from '../dto/create-manual-attendance.dto.js';
-import { UpdateAttendanceStatusDto } from '../dto/update-attendance-status.dto.js';
+import {
+  type ManualAttendanceStatus,
+  UpdateAttendanceStatusDto,
+} from '../dto/update-attendance-status.dto.js';
 import { UpdateAttendanceProfileDto } from '../dto/update-attendance-profile.dto.js';
 import { InvalidateAttendanceDto } from '../dto/invalidate-attendance.dto.js';
 
@@ -107,6 +110,10 @@ export class ManualAttendanceService {
       });
     }
 
+    if (dto.attendanceStatus) {
+      this.assertLeftEarlyNote(dto.attendanceStatus, dto.note);
+    }
+
     const now = new Date();
     const checkInTime = dto.checkInTime ? new Date(dto.checkInTime) : now;
     // Cùng nguồn ân hạn với FaceAttendanceService (camera) — xem
@@ -139,6 +146,15 @@ export class ManualAttendanceService {
       verifiedAt: now,
       note: dto.note ?? null,
     });
+    if (dto.attendanceStatus) {
+      // Giờ bấm nút không phải giờ đến: chỉ giữ giờ vào khi người ghi nhập, còn lại lấy giờ bắt đầu.
+      if (!dto.checkInTime) {
+        record.checkInTime = null;
+        record.isLate = false;
+        record.lateMinutes = 0;
+      }
+      this.applyStatus(record, dto.attendanceStatus, meeting.startTime);
+    }
     const saved = await this.attendanceRecordRepo.save(record);
 
     await this.writeAudit({
@@ -152,7 +168,8 @@ export class ManualAttendanceService {
         recordId: saved.id,
         actorUserId,
         source: 'manual',
-        checkInTime: checkInTime.toISOString(),
+        checkInTime: saved.checkInTime?.toISOString() ?? null,
+        attendanceStatus: saved.attendanceStatus,
       },
     });
 
@@ -183,20 +200,12 @@ export class ManualAttendanceService {
 
     // Về sớm do chủ trì/thư ký ghi tay: bắt buộc ghi chú (quy định điểm danh dòng 4).
     const reason = dto.reason?.trim() ?? '';
-    if (
-      (dto.attendanceStatus as string) === (AttendanceRecordStatus.LEFT_EARLY as string) &&
-      reason.length === 0
-    ) {
-      throw new BadRequestException({
-        message: 'Vui lòng nhập ghi chú khi ghi nhận Về sớm',
-        error: 'NOTE_REQUIRED',
-      });
-    }
+    this.assertLeftEarlyNote(dto.attendanceStatus, reason);
 
     const record = await this.loadRecord(meetingId, recordId);
     const fromStatus = record.attendanceStatus;
     if (reason) record.note = reason;
-    record.attendanceStatus = dto.attendanceStatus as AttendanceRecordStatus;
+    this.applyStatus(record, dto.attendanceStatus, meeting.startTime);
     if (dto.violationRuleCode !== undefined) {
       record.violationRuleCode = await this.resolveViolationRuleCode(
         dto.violationRuleCode,
@@ -378,6 +387,39 @@ export class ManualAttendanceService {
 
   // ===== Helpers =====
 
+  private assertLeftEarlyNote(
+    status: ManualAttendanceStatus,
+    note: string | undefined,
+  ): void {
+    if (status === 'left_early' && !note?.trim()) {
+      throw new BadRequestException({
+        message: 'Vui lòng nhập ghi chú khi ghi nhận Về sớm',
+        error: 'NOTE_REQUIRED',
+      });
+    }
+  }
+
+  /**
+   * Trạng thái chọn tay là kết luận cuối: các cờ đi muộn / về sớm phải khớp theo, vì báo cáo
+   * đếm cả `is_late`, `left_early`. Có dự họp mà thiếu giờ vào thì lấy giờ bắt đầu.
+   */
+  private applyStatus(
+    record: AttendanceRecordEntity,
+    status: ManualAttendanceStatus,
+    startTime: Date,
+  ): void {
+    record.attendanceStatus = status as AttendanceRecordStatus;
+    if (status === 'pending_review') return;
+    record.leftEarly = status === 'left_early';
+    if (status !== 'left_early') record.isLate = status === 'late';
+    if (status !== 'absent') record.checkInTime ??= startTime;
+    if (!record.isLate) record.lateMinutes = 0;
+    else if (!record.lateMinutes && record.checkInTime) {
+      const late = record.checkInTime.getTime() - startTime.getTime();
+      record.lateMinutes = Math.max(0, Math.ceil(late / 60_000));
+    }
+  }
+
   /** Load meeting (404) + meeting-status gate (409). Mirror read-side validateAndGetMeeting. */
   /** Hình thức thư ký chọn tay phải tồn tại + đang bật; null/'' = bỏ chọn (suy từ trạng thái). */
   private async resolveViolationRuleCode(
@@ -463,18 +505,19 @@ export class ManualAttendanceService {
         error: 'ATTENDANCE_LOCKED',
       });
     }
-    if (meeting.hostId && meeting.hostId === actorUserId) {
+    // Lịch VPĐT không ghi host_id: chủ trì là người đứng tên (organizer).
+    if ((meeting.hostId ?? meeting.organizerId) === actorUserId) {
       return;
     }
     if (meeting.secretaryId && meeting.secretaryId === actorUserId) {
       return;
     }
-    // Host theo participant_role='host' (spec mô tả host) — fallback.
+    // Chủ trì / thư ký ghi theo vai trò trong danh sách dự (cuộc họp có thể có nhiều thư ký).
     const hostParticipant = await this.participantRepo.findOne({
       where: {
         meetingId: meeting.id,
         userId: actorUserId,
-        participantRole: ParticipantRole.HOST,
+        participantRole: In([ParticipantRole.HOST, ParticipantRole.NOTE_TAKER]),
         invitationStatus: Not(InvitationStatus.DECLINED),
       },
     });

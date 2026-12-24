@@ -168,10 +168,11 @@ export class ManualAttendanceController {
   @Post(':recordId/invalidate')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermissions('attendance.invalidate')
+  // Cùng quyền với sửa trạng thái: thư ký là nhân viên thường, service chỉ cho chủ trì / thư ký / admin.
+  @RequirePermissions('attendance.manual.update')
   @UsePipes(bodyValidationPipe)
   @ApiOperation({
-    summary: 'Invalidate attendance record (System Admin) (UC-B21)',
+    summary: 'Invalidate attendance record (chủ trì / thư ký / admin) (UC-B21)',
   })
   @ApiParam({ name: 'meetingId', type: 'string', format: 'uuid' })
   @ApiParam({ name: 'recordId', type: 'string', format: 'uuid' })

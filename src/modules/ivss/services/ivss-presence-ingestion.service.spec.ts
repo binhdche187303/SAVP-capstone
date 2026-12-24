@@ -201,6 +201,8 @@ describe('IvssPresenceIngestionService (IPI-001 #38+#39)', () => {
       // Cảnh báo an ninh trỏ vào sự kiện cũ được chuyển sang sự kiện thay thế (tránh "Không có ảnh").
       const upd = dsMock.manager.query.mock.calls.find((c: any[]) => (c[0] as string).includes('UPDATE security_alerts'));
       expect(upd[1]).toEqual([['old1'], 'new1']);
+      // Lượt trùng bị bỏ khỏi danh sách thì tổng số lượt cũng phải giảm theo.
+      expect(upd[0]).toMatch(/occurrence_count = GREATEST\(1, sa\.occurrence_count - /);
       const order = sqls.findIndex((q: string) => q.includes('UPDATE security_alerts')) < sqls.findIndex((q: string) => q.startsWith('DELETE FROM iot_device_events'));
       expect(order).toBe(true);
     });

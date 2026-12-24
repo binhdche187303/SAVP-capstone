@@ -484,6 +484,162 @@ describe('ManualAttendanceService (UC-B21)', () => {
     });
   });
 
+  // Giờ máy trong test: 12:00Z; cuộc họp 09:00Z đến 10:00Z ⇒ thư ký ghi sau khi họp xong.
+  describe('thư ký ghi tay trạng thái đã chọn', () => {
+    const mark = (dto: object, meeting: Partial<MeetingEntity> = {}) => {
+      asRoles(['EMPLOYEE']);
+      meetingRepo.findOne.mockResolvedValue(
+        makeMeeting({ hostId: null, secretaryId: 'tk', ...meeting }),
+      );
+      participantRepo.findOne.mockResolvedValue(makeParticipant());
+      attendanceRepo.findOne.mockResolvedValue(null);
+      return service.createManual(
+        'meeting-uuid-1',
+        { userId: TARGET_USER, ...dto },
+        'tk',
+      );
+    };
+
+    it('Có mặt: không bị tính đi muộn dù ghi sau giờ họp', async () => {
+      const res = await mark({ attendanceStatus: 'present' });
+      expect(res).toMatchObject({
+        attendanceStatus: 'present',
+        isLate: false,
+        lateMinutes: 0,
+        checkInTime: '2020-01-01T09:00:00.000Z',
+      });
+    });
+
+    it('Đến muộn: số phút tính theo giờ đến', async () => {
+      const res = await mark({
+        attendanceStatus: 'late',
+        checkInTime: '2020-01-01T09:25:00Z',
+      });
+      expect(res).toMatchObject({
+        attendanceStatus: 'late',
+        isLate: true,
+        lateMinutes: 25,
+      });
+    });
+
+    it('Vắng mặt: không có giờ vào', async () => {
+      const res = await mark({ attendanceStatus: 'absent' });
+      expect(res).toMatchObject({
+        attendanceStatus: 'absent',
+        isLate: false,
+        checkInTime: null,
+      });
+    });
+
+    it('Về sớm: bắt buộc ghi chú', async () => {
+      await expectErr(
+        mark({ attendanceStatus: 'left_early' }),
+        BadRequestException,
+        'NOTE_REQUIRED',
+      );
+      const res = await mark({
+        attendanceStatus: 'left_early',
+        note: 'Rời phòng 9:20',
+      });
+      expect(res).toMatchObject({
+        attendanceStatus: 'left_early',
+        leftEarly: true,
+        isLate: false,
+      });
+    });
+
+    it('quá 24 giờ sau khi họp xong thì khóa', async () => {
+      await expectErr(
+        mark(
+          { attendanceStatus: 'present' },
+          { endTime: past('2019-12-31T11:00:00Z') },
+        ),
+        ConflictException,
+        'ATTENDANCE_LOCKED',
+      );
+    });
+
+    it('thư ký thứ hai (vai trò note_taker trong danh sách dự) cũng ghi được', async () => {
+      asRoles(['EMPLOYEE']);
+      meetingRepo.findOne.mockResolvedValue(
+        makeMeeting({ hostId: null, secretaryId: 'tk' }),
+      );
+      attendanceRepo.findOne.mockResolvedValue(null);
+      // Chỉ trả thành viên khi câu hỏi về vai trò có gồm note_taker.
+      participantRepo.findOne.mockImplementation(({ where }) => {
+        const role = where.participantRole;
+        const roles: unknown[] = role ? [role.value ?? role].flat() : [];
+        return Promise.resolve(
+          !role || roles.includes(ParticipantRole.NOTE_TAKER)
+            ? makeParticipant()
+            : null,
+        );
+      });
+      const res = await service.createManual(
+        'meeting-uuid-1',
+        { userId: TARGET_USER, attendanceStatus: 'present' },
+        'tk2',
+      );
+      expect(res.attendanceStatus).toBe('present');
+    });
+
+    it('cuộc họp không có host_id (VPĐT): người đứng tên là chủ trì', async () => {
+      asRoles(['EMPLOYEE']);
+      meetingRepo.findOne.mockResolvedValue(makeMeeting({ hostId: null }));
+      participantRepo.findOne.mockResolvedValue(makeParticipant());
+      attendanceRepo.findOne.mockResolvedValue(null);
+      const res = await service.createManual(
+        'meeting-uuid-1',
+        { userId: TARGET_USER, attendanceStatus: 'present' },
+        'organizer-uuid',
+      );
+      expect(res.attendanceStatus).toBe('present');
+    });
+
+    it('sửa Đến muộn / Về sớm thành Có mặt: xóa cờ đi muộn, về sớm để báo cáo không đếm nữa', async () => {
+      asHost();
+      meetingRepo.findOne.mockResolvedValue(makeMeeting());
+      attendanceRepo.findOne.mockResolvedValue(
+        makeRecord({
+          attendanceStatus: AttendanceRecordStatus.LATE,
+          isLate: true,
+          lateMinutes: 20,
+          leftEarly: true,
+        }),
+      );
+      const res = await service.updateStatus(
+        'meeting-uuid-1',
+        'record-uuid-1',
+        { attendanceStatus: 'present' },
+        ACTOR_HOST,
+      );
+      expect(res).toMatchObject({
+        attendanceStatus: 'present',
+        isLate: false,
+        lateMinutes: 0,
+        leftEarly: false,
+      });
+    });
+
+    it('sửa Vắng mặt (không có giờ vào) thành Có mặt: ghi giờ vào là giờ bắt đầu', async () => {
+      asHost();
+      meetingRepo.findOne.mockResolvedValue(makeMeeting());
+      attendanceRepo.findOne.mockResolvedValue(
+        makeRecord({
+          attendanceStatus: AttendanceRecordStatus.ABSENT,
+          checkInTime: null,
+        }),
+      );
+      const res = await service.updateStatus(
+        'meeting-uuid-1',
+        'record-uuid-1',
+        { attendanceStatus: 'present' },
+        ACTOR_HOST,
+      );
+      expect(res.checkInTime).toBe('2020-01-01T09:00:00.000Z');
+    });
+  });
+
   // ============ updateStatus ============
   describe('updateStatus', () => {
     it('AC-003 happy: đổi status absent→late', async () => {

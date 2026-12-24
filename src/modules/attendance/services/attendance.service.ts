@@ -168,7 +168,11 @@ export class AttendanceService {
     });
 
     if (participant) {
-      if (participant.participantRole === ParticipantRole.HOST) {
+      if (
+        [ParticipantRole.HOST, ParticipantRole.NOTE_TAKER].includes(
+          participant.participantRole,
+        )
+      ) {
         return {
           canViewAttendanceSource: true,
           isManagerOfParticipantIds: new Set(),
@@ -571,7 +575,8 @@ export class AttendanceService {
           positionTitle: p.positionTitle,
           // Thư ký là participant thường trong DB — gắn vai trò hiển thị riêng.
           participantRole:
-            p.userId === meeting.secretaryId && p.participantRole !== 'host'
+            p.participantRole === 'note_taker' ||
+            (p.userId === meeting.secretaryId && p.participantRole !== 'host')
               ? 'secretary'
               : p.participantRole,
           attendanceStatus: derived.attendanceStatus,

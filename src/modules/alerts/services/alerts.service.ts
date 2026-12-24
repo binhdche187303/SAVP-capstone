@@ -2,6 +2,7 @@ import { filterWhere } from '../../../common/utils/filter-selection.js';
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -31,10 +32,25 @@ import type { ResolveSecurityAlertDto } from '../dto/resolve-security-alert.dto.
 import type { PaginationMeta } from '../types/pagination-meta.type.js';
 
 /**
- * Trần số phần tử `payload_json.occurrences` giữ lại mỗi alert (mirror `loadHistory()`
- * limit 20) — tránh phình payload vô hạn khi 1 alert bị bump hàng trăm lần.
+ * Trần số phần tử `payload_json.occurrences` giữ lại mỗi alert — tránh phình payload vô hạn
+ * khi 1 alert bị bump hàng trăm lần. Quá số này màn hình ghi rõ còn bao nhiêu lượt chỉ được đếm.
  */
-const MAX_OCCURRENCES_PER_ALERT = 20;
+const MAX_OCCURRENCES_PER_ALERT = 50;
+
+/** Cảnh báo xe: mỗi lượt đều có dòng riêng trong iot_device_events nên lấy số lượt và ảnh từ đó. */
+const VEHICLE_ALERT_TYPES = ['unknown_vehicle', 'vehicle_unauthorized', 'vehicle_control_match'];
+
+/** Trần số lượt trả về cho hộp thoại xem ảnh (giữ các lượt mới nhất). */
+const MAX_SIGHTINGS = 1000;
+
+/** Lượt xe thuộc cảnh báo `a`: cùng biển, cùng khu vực (theo kênh camera), trong khoảng đầu → gần nhất. */
+const VEHICLE_SIGHTINGS_OF_ALERT_SQL = `iot_device_events e
+  WHERE e.event_type = 'ivss_vehicle_event'
+    AND e.payload_json->>'plateNumber' = a.payload_json->>'plateNumber'
+    AND e.event_time BETWEEN a.triggered_at AND COALESCE(a.last_seen_at, a.triggered_at)
+    AND (SELECT z.config_json->>(e.payload_json->>'channelId') FROM system_configs z
+          WHERE z.config_key = 'ivss.channel_presence_zone_map' AND z.is_active = true LIMIT 1)
+        IS NOT DISTINCT FROM a.zone_id::text`;
 
 /** ASC-001 §2.2: severity mặc định tĩnh theo alert_type khi caller KHÔNG truyền override. */
 const DEFAULT_SEVERITY_BY_TYPE: Record<string, AlertSeverity> = {
@@ -76,6 +92,8 @@ const alertNotFound = (): NotFoundException =>
  */
 @Injectable()
 export class AlertsService {
+  private readonly logger = new Logger(AlertsService.name);
+
   constructor(
     @InjectRepository(SecurityAlertEntity)
     private readonly repo: Repository<SecurityAlertEntity>,
@@ -440,11 +458,51 @@ export class AlertsService {
       skip: (page - 1) * limit,
       take: limit,
     });
+    await this.applyVehicleCounts(items);
 
     return {
       items,
       meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
+  }
+
+  /**
+   * Số lượt của cảnh báo xe theo sự kiện camera thật: occurrence_count bỏ qua các lần xe qua
+   * cách nhau dưới 5 phút nên thấp hơn số ảnh. Lấy số lớn hơn vì sự kiện quá hạn lưu trữ đã bị xoá.
+   */
+  private async applyVehicleCounts(items: SecurityAlertEntity[]): Promise<void> {
+    const vehicles = items.filter((i) => VEHICLE_ALERT_TYPES.includes(i.alertType));
+    if (vehicles.length === 0) return;
+    try {
+      const rows: Array<{ id: string; n: number }> = await this.repo.query(
+        `SELECT a.id, (SELECT count(*)::int FROM ${VEHICLE_SIGHTINGS_OF_ALERT_SQL}) AS n
+           FROM security_alerts a WHERE a.id = ANY($1::uuid[])`,
+        [vehicles.map((v) => v.id)],
+      );
+      const byId = new Map(rows.map((r) => [r.id, r.n]));
+      for (const v of vehicles)
+        v.occurrenceCount = Math.max(v.occurrenceCount, byId.get(v.id) ?? 0);
+    } catch (e) {
+      this.logger.warn(
+        `Đếm lượt xe theo sự kiện lỗi: ${e instanceof Error ? e.message : 'unknown'}`,
+      );
+    }
+  }
+
+  /** Mọi lượt xe xuất hiện của một cảnh báo xe (cũ → mới), kèm id sự kiện để mở ảnh. Loại khác: rỗng. */
+  async listSightings(
+    id: string,
+  ): Promise<Array<{ sourceEventId: string; occurredAt: Date }>> {
+    const alert = await this.repo.findOne({ where: { id } });
+    if (!alert) throw alertNotFound();
+    if (!VEHICLE_ALERT_TYPES.includes(alert.alertType)) return [];
+    return this.repo.query(
+      `SELECT s.* FROM security_alerts a CROSS JOIN LATERAL (
+         SELECT e.id AS "sourceEventId", e.event_time AS "occurredAt" FROM ${VEHICLE_SIGHTINGS_OF_ALERT_SQL}
+          ORDER BY e.event_time DESC LIMIT ${MAX_SIGHTINGS}) s
+        WHERE a.id = $1 ORDER BY s."occurredAt"`,
+      [id],
+    );
   }
 
   /**

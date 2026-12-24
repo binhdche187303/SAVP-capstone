@@ -149,7 +149,9 @@ export class VpdtSyncService {
       else r.skipped++;
     }
 
-    const allCodes = [...new Set(mapped.flatMap((m) => m.staffCodes))];
+    const allCodes = [
+      ...new Set(mapped.flatMap((m) => [...m.staffCodes, ...(m.secretaryCodes ?? [])])),
+    ];
     const userByCode = await this.resolveUsers(allCodes);
     r.missingCodes = allCodes.filter((c) => !userByCode.has(c)).sort();
     const orgByKey = await this.resolveOrganizers(mapped.map((m) => organizerKeyOf(m.organizerName)));
@@ -167,7 +169,11 @@ export class VpdtSyncService {
             : m.staffCodes.map((c) => userByCode.get(c)).filter((x): x is string => !!x);
         const orgKey = organizerKeyOf(m.organizerName);
         const organizerId = (orgKey && orgByKey.get(orgKey)) || sys.id;
-        await this.upsertEvent(m, roomId, organizerId, [...new Set(desired)], r);
+        // Một cuộc họp có thể có nhiều thư ký. undefined = API không trả trường này, giữ nguyên.
+        const secretaryIds = m.secretaryCodes
+          ?.map((c) => userByCode.get(c))
+          .filter((x): x is string => !!x);
+        await this.upsertEvent(m, roomId, organizerId, [...new Set(desired)], r, secretaryIds);
       } catch (e) {
         r.errors.push(`EventId ${m.eventId}: ${(e as Error).message}`);
       }
@@ -245,7 +251,10 @@ export class VpdtSyncService {
     organizerId: string,
     desiredUserIds: string[],
     r: VpdtSyncResult,
+    secretaryIds?: string[],
   ): Promise<void> {
+    // meetings.secretary_id giữ người đầu tiên; đủ mọi thư ký nằm ở vai trò note_taker bên dưới.
+    const secretaryId = secretaryIds?.[0] ?? null;
     await this.dataSource.transaction(async (tx) => {
       const [existing] = await tx.query(
         `SELECT id, title, start_time, end_time, room_id, external_location, organizer_id,
@@ -261,13 +270,13 @@ export class VpdtSyncService {
           `INSERT INTO meetings (meeting_code, title, organizer_id, room_id, meeting_mode, status,
                                  start_time, end_time, attendance_enabled, calendar_type, attendee_composition,
                                  external_source, external_event_id, external_updated_at, external_location,
-                                 external_synced_at, attendee_scope, created_by)
-           VALUES ($1, $2, $3, $4, 'offline', $5, $6, $7, $15, $8, $9, $10, $11, $12, $13, now(), $14, $3)
+                                 external_synced_at, attendee_scope, secretary_id, created_by)
+           VALUES ($1, $2, $3, $4, 'offline', $5, $6, $7, $15, $8, $9, $10, $11, $12, $13, now(), $14, $16, $3)
            RETURNING id`,
           [
             `VPDT-${m.eventId}`, m.title, organizerId, roomId, status, m.startTime, m.endTime,
             m.calendarType, m.attendeeComposition, VPDT_SOURCE, m.eventId, m.updatedAt, m.location,
-            m.attendeeScope, m.attendeeScope !== 'NONE',
+            m.attendeeScope, m.attendeeScope !== 'NONE', secretaryId,
           ],
         );
         meetingId = row.id;
@@ -282,7 +291,8 @@ export class VpdtSyncService {
         await tx.query(
           `UPDATE meetings SET title = $2, room_id = $3, start_time = $4, end_time = $5, calendar_type = $6,
                   attendee_composition = $7, external_updated_at = $8, external_location = $9,
-                  attendee_scope = $10::text, attendance_enabled = ($10::text <> 'NONE'), organizer_id = $12, external_synced_at = now(), updated_at = now(),
+                  attendee_scope = $10::text, attendance_enabled = ($10::text <> 'NONE'), organizer_id = $12,
+                  secretary_id = CASE WHEN $13 THEN $14::uuid ELSE secretary_id END, external_synced_at = now(), updated_at = now(),
                   status = CASE WHEN $11 THEN 'cancelled'
                                 WHEN status = 'cancelled' THEN 'scheduled'
                                 WHEN ${moved} THEN 'scheduled' ELSE status END,
@@ -294,6 +304,7 @@ export class VpdtSyncService {
           [
             meetingId, m.title, roomId, m.startTime, m.endTime, m.calendarType, m.attendeeComposition,
             m.updatedAt, m.location, m.attendeeScope, m.cancelled, organizerId,
+            secretaryIds !== undefined, secretaryId,
           ],
         );
         r.updated++;
@@ -318,6 +329,18 @@ export class VpdtSyncService {
         [meetingId, desiredUserIds],
       );
       r.participantsRemoved += (Array.isArray(removed[0]) ? removed[0] : removed).length;
+      // Đánh dấu thư ký trong danh sách dự (VPĐT: thư ký luôn nằm trong Users); thôi gắn thì trả về
+      // thành viên thường.
+      if (secretaryIds) {
+        await tx.query(
+          `UPDATE meeting_participants
+              SET participant_role = CASE WHEN user_id = ANY($2::uuid[]) THEN 'note_taker' ELSE 'attendee' END,
+                  updated_at = now()
+            WHERE meeting_id = $1 AND participant_role IN ('attendee', 'note_taker')
+              AND (participant_role = 'note_taker') <> (user_id = ANY($2::uuid[]))`,
+          [meetingId, secretaryIds],
+        );
+      }
     });
   }
 

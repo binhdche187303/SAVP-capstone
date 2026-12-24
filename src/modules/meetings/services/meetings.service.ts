@@ -4231,7 +4231,7 @@ export class MeetingsService {
       .leftJoin('users', 'organizerUser', 'organizerUser.id = m.organizer_id')
       .leftJoin('recording_configs', 'rc', 'rc.meeting_id = m.id')
       .where(
-        '(m.organizer_id = :userId OR m.host_id = :userId OR mp.id IS NOT NULL)',
+        '(m.organizer_id = :userId OR m.host_id = :userId OR m.secretary_id = :userId OR mp.id IS NOT NULL)',
         { userId },
       )
       // Không loại trạng thái nào ở đây: khi client không truyền `status`,
@@ -4397,9 +4397,11 @@ export class MeetingsService {
     // ── 2. Access check ──
     const isOrganizer = meeting.organizerId === userId;
     const isHost = meeting.hostId === userId;
+    // Thư ký lấy từ VPĐT có thể không nằm trong danh sách dự họp.
+    const isSecretary = meeting.secretaryId === userId;
 
     let isParticipant = false;
-    if (!isOrganizer && !isHost) {
+    if (!isOrganizer && !isHost && !isSecretary) {
       const participant = await this.dataSource
         .getRepository(MeetingParticipantEntity)
         .findOne({
@@ -4408,7 +4410,7 @@ export class MeetingsService {
       isParticipant = !!participant;
     }
 
-    if (!isOrganizer && !isHost && !isParticipant
+    if (!isOrganizer && !isHost && !isSecretary && !isParticipant
         && !(await this.checkUserPermission(userId, 'meeting.read.all'))) {
       throw new ForbiddenException({
         success: false,
@@ -4696,7 +4698,7 @@ export class MeetingsService {
       .leftJoin('rooms', 'r', 'r.id = m.room_id')
       .leftJoin('users', 'u', 'u.id = m.organizer_id')
       .where(
-        '(m.organizer_id = :userId OR m.host_id = :userId OR mp.id IS NOT NULL)',
+        '(m.organizer_id = :userId OR m.host_id = :userId OR m.secretary_id = :userId OR mp.id IS NOT NULL)',
         { userId },
       )
       .andWhere('m.deleted_at IS NULL')
@@ -4815,7 +4817,7 @@ export class MeetingsService {
          FROM meetings m
          JOIN rooms r ON r.id = m.room_id
         WHERE m.deleted_at IS NULL
-          AND (m.organizer_id = $1 OR m.host_id = $1 OR EXISTS (
+          AND (m.organizer_id = $1 OR m.host_id = $1 OR m.secretary_id = $1 OR EXISTS (
             SELECT 1 FROM meeting_participants mp
              WHERE mp.meeting_id = m.id AND mp.user_id = $1 AND mp.invitation_status <> 'declined'))
           AND (m.status IN ('completed', 'cancelled')

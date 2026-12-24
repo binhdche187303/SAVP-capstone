@@ -3516,12 +3516,32 @@ describe('MeetingsService', () => {
       qb.getCount.mockResolvedValue(0);
       mockRepo.createQueryBuilder.mockReturnValue(qb);
       const result = await service.getMyMeetingHistory('caller-uuid', { page: 1, limit: 10, status: ['completed'] });
-      expect(qb.where).toHaveBeenCalledWith('(m.organizer_id = :userId OR m.host_id = :userId OR mp.id IS NOT NULL)', { userId: 'caller-uuid' });
+      expect(qb.where).toHaveBeenCalledWith('(m.organizer_id = :userId OR m.host_id = :userId OR m.secretary_id = :userId OR mp.id IS NOT NULL)', { userId: 'caller-uuid' });
       expect(qb.leftJoin).toHaveBeenCalledWith('meeting_participants', 'mp', expect.stringContaining("mp.invitation_status <> 'declined'"), { userId: 'caller-uuid' });
       expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('m.end_time < NOW()'), expect.objectContaining({ status: ['completed'] }));
       expect(result).toMatchObject({ items: [], total: 0, page: 1 });
       // Hai cuộc họp cùng giờ vẫn có thứ tự cố định: xuất nhiều trang không trùng, không sót.
       expect(qb.orderBy).toHaveBeenCalledWith({ 'm.start_time': 'DESC', 'm.id': 'ASC' });
+    });
+  });
+
+  describe('thư ký không nằm trong danh sách dự họp', () => {
+    it('vẫn thấy cuộc họp trong lịch của mình', async () => {
+      const qb = mockQueryBuilder();
+      for (const method of ['addSelect', 'leftJoin', 'orderBy']) qb[method] = jest.fn().mockReturnValue(qb);
+      qb.getRawMany.mockResolvedValue([]);
+      mockRepo.createQueryBuilder.mockReturnValue(qb);
+      await service.getMySchedule('tk', { view: 'day', from: '2026-12-24T00:00:00+07:00', to: '2026-12-25T00:00:00+07:00' } as any);
+      expect(qb.where).toHaveBeenCalledWith(expect.stringContaining('m.secretary_id = :userId'), { userId: 'tk' });
+    });
+    it('mở được chi tiết; người ngoài cuộc họp thì không', async () => {
+      const meeting = { id: 'm', organizerId: 'a', hostId: null, secretaryId: 'tk', deletedAt: null };
+      mockRepo.findOne.mockImplementation(({ relations }: any) => Promise.resolve(relations ? meeting : null));
+      mockAuthzReadRepository.getEffectiveRolesAndPermissions.mockResolvedValue({ roles: ['EMPLOYEE'], permissions: [] });
+      const codeOf = (userId: string) =>
+        service.getMyScheduleDetail(userId, 'm').then(() => null, (e: any) => e.response?.error?.code ?? null);
+      expect(await codeOf('nguoi-ngoai')).toBe('FORBIDDEN_NOT_PARTICIPANT');
+      expect(await codeOf('tk')).not.toBe('FORBIDDEN_NOT_PARTICIPANT');
     });
   });
 

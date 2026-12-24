@@ -4,7 +4,11 @@
  * Header Authorization: Bearer {token}. 400 = tham số sai, 403 = token thiếu quyền.
  */
 
-/** 1 lịch trong `lichcoquan` (nguyên dạng VPĐT; Users/Resources là chuỗi JSON). */
+/**
+ * 1 lịch trong `lichcoquan` (nguyên dạng VPĐT; Users/Resources là chuỗi JSON).
+ * API còn trả RequiredViewerRole (chỉ thành viên mới được mở cuộc họp): không cần đọc, vì SAVP
+ * vốn chỉ cho người trong cuộc họp và quản trị mở cuộc họp.
+ */
 export interface VpdtRawEvent {
   GroupCode: string | null;
   EventId: number;
@@ -21,6 +25,8 @@ export interface VpdtRawEvent {
   IsCancelled: boolean | null;
   Users: string | null;
   SubParticipant: string | null;
+  /** Mã cán bộ của thư ký (bổ sung 24/12/2026); phần lớn lịch để null. */
+  OrganizingUsers?: unknown;
 }
 
 export interface VpdtRawUser {

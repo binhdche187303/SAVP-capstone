@@ -379,8 +379,8 @@ describe('AlertsService (ASC-001 / UC-123)', () => {
       expect(last!.alert.payloadJson.occurrences).toEqual(violators);
     });
 
-    it('payload_json.occurrences đã có đủ 20 phần tử → bump thêm 1 vẫn giữ đúng 20, drop entry cũ nhất', async () => {
-      const seeded = Array.from({ length: 20 }, (_, i) => ({
+    it('payload_json.occurrences đã có đủ 50 phần tử → bump thêm 1 vẫn giữ đúng 50, drop entry cũ nhất', async () => {
+      const seeded = Array.from({ length: 50 }, (_, i) => ({
         userId: `u${i}`,
         sourceEventId: `evt-${i}`,
         occurredAt: `2026-08-09T00:${String(i).padStart(2, '0')}:00.000Z`,
@@ -390,7 +390,7 @@ describe('AlertsService (ASC-001 / UC-123)', () => {
         alertType: 'crowd',
         zoneId: 'zone-9',
         status: 'new',
-        occurrenceCount: 20,
+        occurrenceCount: 50,
         lastSeenAt: null as string | null,
         payloadJson: { occurrences: seeded } as Record<string, unknown>,
       };
@@ -406,9 +406,9 @@ describe('AlertsService (ASC-001 / UC-123)', () => {
       });
 
       const occurrences = r.alert.payloadJson!.occurrences as unknown[];
-      expect(occurrences).toHaveLength(20);
+      expect(occurrences).toHaveLength(50);
       expect(occurrences[0]).toEqual(seeded[1]); // entry cũ nhất (u0/evt-0) bị drop
-      expect(occurrences[19]).toEqual({
+      expect(occurrences[49]).toEqual({
         userId: null,
         sourceEventId: 'evt-new',
         occurredAt: '2026-08-09T02:00:00.000Z',
@@ -637,7 +637,7 @@ describe('AlertsService (ASC-001 / UC-123)', () => {
         expect(last!.alert.occurrenceCount).toBe(38);
         expect(last!.alert.occurrenceCount).toBeLessThan(74);
         const occurrences = last!.alert.payloadJson!.occurrences as unknown[];
-        expect(occurrences.length).toBeLessThanOrEqual(20); // vẫn tôn trọng cap cũ
+        expect(occurrences.length).toBeLessThanOrEqual(50); // vẫn tôn trọng cap
       });
 
       // [FIX 2026-08-13] Regression quan trọng nhất: last_seen_at PHẢI vẫn cập nhật ngay cả
@@ -1001,6 +1001,46 @@ describe('AlertsService (ASC-001 / UC-123)', () => {
     it('filter status → where.status đúng giá trị', async () => {
       await service.list({ page: 1, limit: 20, status: 'new' } as any);
       expect(repo.findAndCount.mock.calls[0][0].where.status).toBe('new');
+    });
+
+    it('xe: số lượt lấy theo sự kiện xe thật, không nhỏ hơn số đã đếm; loại khác giữ nguyên', async () => {
+      const rows = [
+        { id: 'x1', alertType: 'unknown_vehicle', occurrenceCount: 116 },
+        { id: 'x2', alertType: 'unknown_vehicle', occurrenceCount: 9 },
+        { id: 'n1', alertType: 'intrusion', occurrenceCount: 4 },
+      ];
+      repo.findAndCount.mockResolvedValue([rows, 3]);
+      repo.query = jest.fn().mockResolvedValue([
+        { id: 'x1', n: 154 },
+        { id: 'x2', n: 3 },
+      ]);
+      const { items } = await service.list({ page: 1, limit: 20 } as any);
+      expect(items.map((i) => i.occurrenceCount)).toEqual([154, 9, 4]);
+      expect(repo.query.mock.calls[0][1]).toEqual([['x1', 'x2']]);
+    });
+
+    it('trang không có cảnh báo xe thì không truy vấn thêm', async () => {
+      repo.findAndCount.mockResolvedValue([[{ id: 'n1', alertType: 'crowd', occurrenceCount: 4 }], 1]);
+      repo.query = jest.fn();
+      await service.list({ page: 1, limit: 20 } as any);
+      expect(repo.query).not.toHaveBeenCalled();
+    });
+
+    it('đếm lượt xe lỗi thì vẫn trả danh sách với số đã lưu', async () => {
+      repo.findAndCount.mockResolvedValue([[{ id: 'x1', alertType: 'unknown_vehicle', occurrenceCount: 4 }], 1]);
+      repo.query = jest.fn().mockRejectedValue(new Error('timeout'));
+      const { items } = await service.list({ page: 1, limit: 20 } as any);
+      expect(items[0].occurrenceCount).toBe(4);
+    });
+
+    it('listSightings: mọi lượt của xe từ sự kiện camera; không thấy cảnh báo → 404', async () => {
+      const sightings = [{ sourceEventId: 'e1', occurredAt: '2026-12-07T06:12:50Z' }];
+      repo.findOne.mockResolvedValue({ id: 'x1', alertType: 'unknown_vehicle' });
+      repo.query = jest.fn().mockResolvedValue(sightings);
+      await expect(service.listSightings('x1')).resolves.toEqual(sightings);
+      expect(repo.query.mock.calls[0][0]).toContain("'ivss_vehicle_event'");
+      repo.findOne.mockResolvedValue(null);
+      await expect(service.listSightings('khong-co')).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('sort mặc định lastSeenAt DESC (lượt mới nhất nổi lên đầu)', async () => {

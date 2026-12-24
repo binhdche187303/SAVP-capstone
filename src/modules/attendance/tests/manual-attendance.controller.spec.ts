@@ -186,10 +186,10 @@ describe('ManualAttendanceController (UC-B21)', () => {
       ).toEqual(['attendance.manual.update']);
     });
 
-    it('invalidate → attendance.invalidate (chỉ System Admin)', () => {
+    it('invalidate → cùng quyền với sửa; service chỉ cho chủ trì / thư ký / admin', () => {
       expect(
         reflector.get<string[]>(PERMISSIONS_KEY, controller.invalidate),
-      ).toEqual(['attendance.invalidate']);
+      ).toEqual(['attendance.manual.update']);
     });
   });
 });

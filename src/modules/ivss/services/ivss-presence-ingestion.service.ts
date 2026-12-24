@@ -747,6 +747,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
         );
         // Cảnh báo an ninh đang trỏ vào sự kiện cũ ⇒ chuyển sang sự kiện thay thế (cùng lượt, ảnh
         // còn), bỏ lượt trùng — nếu không cảnh báo sẽ trỏ vào sự kiện đã xoá và hiện "Không có ảnh".
+        // Tổng số lượt giảm đúng bằng số lượt trùng bị bỏ, để khớp với danh sách.
         await m.query(
           `UPDATE security_alerts sa
               SET source_event_id = CASE WHEN sa.source_event_id = ANY($1::uuid[]) THEN $2::uuid ELSE sa.source_event_id END,
@@ -756,7 +757,13 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
                         SELECT CASE WHEN o.elem->>'sourceEventId' = ANY($1::text[])
                                     THEN jsonb_set(o.elem, '{sourceEventId}', to_jsonb($2::text)) ELSE o.elem END AS elem, o.ord
                           FROM jsonb_array_elements(sa.payload_json->'occurrences') WITH ORDINALITY o(elem, ord)) y
-                       ORDER BY COALESCE(y.elem->>'sourceEventId', y.ord::text), y.ord) x)) ELSE sa.payload_json END
+                       ORDER BY COALESCE(y.elem->>'sourceEventId', y.ord::text), y.ord) x)) ELSE sa.payload_json END,
+                  occurrence_count = GREATEST(1, sa.occurrence_count - (
+                    SELECT count(*) - count(DISTINCT COALESCE(
+                             CASE WHEN o.elem->>'sourceEventId' = ANY($1::text[]) THEN $2::text
+                                  ELSE o.elem->>'sourceEventId' END, o.ord::text))
+                      FROM jsonb_array_elements(COALESCE(sa.payload_json->'occurrences', '[]'::jsonb))
+                           WITH ORDINALITY o(elem, ord)))::int
             WHERE sa.source_event_id = ANY($1::uuid[])
                OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(sa.payload_json->'occurrences', '[]'::jsonb)) oe
                            WHERE oe->>'sourceEventId' = ANY($1::text[]))`,

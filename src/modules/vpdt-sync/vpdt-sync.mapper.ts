@@ -17,6 +17,8 @@ export interface VpdtMappedEvent {
   attendeeScope: 'LIST' | 'ALL' | 'NONE';
   /** Mã CB (UserName) duy nhất, giữ thứ tự. */
   staffCodes: string[];
+  /** Mã CB của thư ký; [] = chưa gắn, null = API không trả trường này. */
+  secretaryCodes: string[] | null;
   /** Tên người chủ trì (Organizer) đã squash. */
   organizerName: string | null;
   cancelled: boolean;
@@ -80,6 +82,20 @@ export function staffCodesOf(usersRaw: string | null | undefined): string[] {
   return [...seen];
 }
 
+/** `OrganizingUsers`: một mã CB, nhiều mã cách nhau bằng dấu phẩy, hoặc mảng như `Users`. */
+export function secretaryCodesOf(raw: unknown): string[] | null {
+  if (raw === undefined) return null;
+  let items: unknown[];
+  if (Array.isArray(raw)) items = raw;
+  else if (typeof raw !== 'string' || raw === 'NULL') items = [];
+  else if (/^\s*[[{]/.test(raw)) items = parseJsonArray<unknown>(raw);
+  else items = raw.split(/[,;\s]+/);
+  const codes = items.map((x) =>
+    squash(typeof x === 'string' ? x : (x as VpdtRawUser | null)?.UserName),
+  );
+  return [...new Set(codes.filter(Boolean))];
+}
+
 export function mapVpdtEvent(e: VpdtRawEvent): VpdtMappedEvent | null {
   const start = parseVnDateTime(e.StartDate);
   if (!start || e.EventId == null) return null;
@@ -114,6 +130,7 @@ export function mapVpdtEvent(e: VpdtRawEvent): VpdtMappedEvent | null {
     attendeeComposition: composition || null,
     attendeeScope: staffCodes.length ? 'LIST' : 'NONE',
     staffCodes,
+    secretaryCodes: secretaryCodesOf(e.OrganizingUsers),
     organizerName: squash(e.Organizer) || null,
     cancelled: e.IsCancelled === true,
     updatedAt: parseVnDateTime(e.UpdatedDate),

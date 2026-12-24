@@ -76,6 +76,19 @@ export class AlertsController {
     };
   }
 
+  @Get(':id/sightings')
+  @RequireAnyPermissions('security_alert.read', 'gate.access.alert.handle')
+  @ApiOperation({
+    summary: 'Mọi lượt xe xuất hiện của 1 cảnh báo xe (lấy từ sự kiện camera)',
+  })
+  async sightings(@Param('id', ParseUUIDPipe) id: string) {
+    return {
+      success: true,
+      message: 'Security alert sightings retrieved successfully',
+      data: await this.alertsService.listSightings(id),
+    };
+  }
+
   @Post(':id/acknowledge')
   @RequireAnyPermissions(
     'security_alert.acknowledge',

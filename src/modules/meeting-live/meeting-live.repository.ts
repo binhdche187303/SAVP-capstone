@@ -1,3 +1,4 @@
+import { loadLastDirections } from '../ivss/utils/room-passes.util.js';
 import { hostNameSql } from '../../common/utils/vpdt-host.util.js';
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
@@ -205,26 +206,12 @@ export class MeetingLiveRepository {
 
   /**
    * Người trong danh sách họp (trừ người từ chối) kèm điểm danh và hướng vào/ra gần nhất.
-   * Quét ở máy điểm danh trong phòng được tính như vừa đi vào.
-   * Sự kiện lọc theo meeting_id nên hai cuộc họp chung camera không lẫn nhau; mốc event_time
-   * chỉ để dùng được index theo giờ (bảng này rất lớn).
+   * Hướng suy ra cùng quy tắc với trang thời gian có mặt (inferRoomDirections).
    */
   async attendees(meetingIds: string[]): Promise<AttendeeRow[]> {
-    return this.dataSource.query(
-      `WITH ev AS (
-         SELECT DISTINCT ON (s.meeting_id, s.user_id) s.meeting_id, s.user_id, s.direction
-           FROM (
-             SELECT e.meeting_id, e.payload_json->>'userId' AS user_id, e.payload_json->>'direction' AS direction, e.event_time
-               FROM iot_device_events e
-              WHERE e.event_type = 'ivss_face_event'
-                AND e.event_time >= (SELECT MIN(start_time) FROM meetings WHERE id = ANY($1::uuid[])) - interval '2 hours'
-                AND e.meeting_id = ANY($1::uuid[]) AND e.payload_json->>'direction' IN ('enter', 'leave')
-             UNION ALL
-             SELECT k.meeting_id, k.user_id::text, 'enter', k.event_time
-               FROM attendance_events k
-              WHERE k.source_type = 'kiosk' AND k.meeting_id = ANY($1::uuid[])) s
-          ORDER BY s.meeting_id, s.user_id, s.event_time DESC),
-       ar AS (
+    const rows: Omit<AttendeeRow, 'lastDirection'>[] =
+      await this.dataSource.query(
+        `WITH ar AS (
          SELECT DISTINCT ON (a.meeting_id, a.user_id)
                 a.meeting_id, a.user_id, a.attendance_status, a.check_in_time
            FROM attendance_records a
@@ -232,16 +219,19 @@ export class MeetingLiveRepository {
           ORDER BY a.meeting_id, a.user_id, a.check_in_time NULLS LAST)
        SELECT DISTINCT ON (mp.meeting_id, u.full_name, mp.user_id)
               mp.meeting_id::text AS "meetingId", mp.user_id::text AS "userId", u.full_name AS "fullName",
-              ar.attendance_status AS "attendanceStatus", ar.check_in_time AS "checkInTime",
-              ev.direction AS "lastDirection"
+              ar.attendance_status AS "attendanceStatus", ar.check_in_time AS "checkInTime"
          FROM meeting_participants mp
          JOIN users u ON u.id = mp.user_id
          LEFT JOIN ar ON ar.meeting_id = mp.meeting_id AND ar.user_id = mp.user_id
-         LEFT JOIN ev ON ev.meeting_id = mp.meeting_id AND ev.user_id = mp.user_id::text
         WHERE mp.meeting_id = ANY($1::uuid[]) AND mp.invitation_status <> 'declined'
         ORDER BY mp.meeting_id, u.full_name, mp.user_id`,
-      [meetingIds],
-    );
+        [meetingIds],
+      );
+    const last = await loadLastDirections(this.dataSource, meetingIds);
+    return rows.map((r) => ({
+      ...r,
+      lastDirection: last.get(`${r.meetingId}|${r.userId}`) ?? null,
+    }));
   }
 
   /** Số người đã đến / tổng số, cùng cách tính với attendees() nhưng không cần hướng vào/ra. */

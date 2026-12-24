@@ -192,25 +192,35 @@ describe('IvssPresenceQueryService (IPD-001 #41+#42)', () => {
     const directions = async () =>
       (await dur()).timeline.events.map((e) => e.direction);
 
-    it('lần đầu thấy ở camera hướng ra → vào phòng, số phút giữ nguyên', async () => {
-      wireRoom([cam('09:00', 'leave', '18')]);
-      expect(await directions()).toEqual(['enter']);
-      expect((await dur()).duration.durationMs).toBe(2 * MIN);
+    const minutes = async () => (await dur()).duration.durationMs / MIN;
+
+    it('vào rồi lại thấy ở hành lang → ra; thời gian có mặt là từ lúc vào tới lúc ra', async () => {
+      wireRoom([cam('09:00', 'leave', '18'), cam('09:43', 'leave', '18')]);
+      expect(await directions()).toEqual(['enter', 'leave']);
+      expect(await minutes()).toBe(43);
     });
 
-    it('các lần sau chỉ là ghi nhận, dù camera hướng vào hay ra', async () => {
+    it('chỉ thấy lúc vào, chưa thấy ra → tính có mặt tới hết họp, ghi là ước tính', async () => {
+      wireRoom([cam('09:10', 'leave', '18')]);
+      expect(await directions()).toEqual(['enter']);
+      expect(await minutes()).toBe(50);
+      expect((await dur()).duration.method).toBe('approx');
+    });
+
+    it('ra ngoài giữa buổi rồi vào lại: không tính lúc ở ngoài', async () => {
       wireRoom([
         cam('09:00', 'enter', '19'),
-        cam('09:10', 'leave', '18'),
         cam('09:20', 'enter', '19'),
+        cam('09:30', 'leave', '18'),
       ]);
-      expect(await directions()).toEqual(['enter', 'seen', 'seen']);
+      expect(await directions()).toEqual(['enter', 'leave', 'enter']);
+      expect(await minutes()).toBe(50);
     });
 
-    it('đã quét ở máy điểm danh trước đó → camera chỉ là ghi nhận', async () => {
+    it('vừa quét ở máy điểm danh → camera thấy ngay sau đó chỉ là ghi nhận', async () => {
       wireRoom([
         { ...ev('09:00', 'enter'), source: 'kiosk', device_name: 'Máy A107' },
-        cam('09:05', 'leave', '18'),
+        cam('09:01', 'leave', '18'),
       ]);
       expect(await directions()).toEqual(['enter', 'seen']);
     });
@@ -220,20 +230,44 @@ describe('IvssPresenceQueryService (IPD-001 #41+#42)', () => {
       expect(await directions()).toEqual(['enter', 'leave']);
     });
 
-    it('nhật ký vào/ra cuộc họp: truyền kênh của phòng để lượt camera chỉ là ghi nhận', async () => {
+    it('nhật ký vào/ra cuộc họp: lượt camera theo cùng quy tắc, lượt vào trùng mốc điểm danh không ghi hai lần', async () => {
       wireRoom([]);
+      const pass = (id: string, hhmm: string) => ({
+        ...cam(hhmm, 'leave', '18'),
+        id,
+        meeting_id: 'm1',
+        user_id: 'u1',
+        room_id: ROOM,
+        start_time: T('09:00'),
+      });
+      const log = (id: string, hhmm: string, direction: string) => ({
+        ...ev(hhmm, direction),
+        id,
+        user_id: 'u1',
+      });
       const base = dsMock.manager.query.getMockImplementation();
       dsMock.manager.query.mockImplementation((sql: string, p: unknown[]) =>
         sql.includes('SELECT user_id') && sql.includes('meeting_participants')
           ? Promise.resolve([{ user_id: 'u1' }])
-          : base(sql, p),
+          : sql.includes('LIMIT 200')
+            ? Promise.resolve([
+                log('e2', '09:43', 'leave'),
+                log('e1', '09:00', 'leave'),
+                log('diem-danh', '09:00', 'enter'),
+              ])
+            : sql.includes('AS room_id')
+              ? Promise.resolve([
+                  pass('e1', '09:00'),
+                  pass('e2', '09:43'),
+                ])
+              : base(sql, p),
       );
-      await service.getMeetingAccessEvents('m1', 'u1');
-      const [sql, params] = dsMock.manager.query.mock.calls.find((c: any[]) =>
-        c[0].includes('UNION ALL'),
-      );
-      expect(sql).toMatch(/channelId' = ANY\(\$2::text\[\]\)\s+THEN 'seen'/);
-      expect(params).toEqual(['m1', ['18', '19']]);
+      const result = await service.getMeetingAccessEvents('m1', 'u1');
+      expect(result!.events.map((e) => [e.id, e.direction])).toEqual([
+        ['e2', 'leave'],
+        ['e1', 'seen'],
+        ['diem-danh', 'enter'],
+      ]);
     });
   });
 

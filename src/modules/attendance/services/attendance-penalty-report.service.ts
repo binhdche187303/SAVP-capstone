@@ -320,15 +320,21 @@ export class AttendancePenaltyReportService {
     const deptFilter = this.deptFilterOf(scope, unitDepts, departmentId);
     const [meeting] = await this.dataSource.query(
       `SELECT m.id, m.meeting_code AS "meetingCode", m.title, m.start_time AS "startTime", m.end_time AS "endTime",
-              m.status, m.attendance_enabled AS "attendanceEnabled", rm.room_name AS "roomName", ${hostNameSql('h', 'm')} AS "hostName", s.full_name AS "secretaryName",
+              m.status, m.attendance_enabled AS "attendanceEnabled", rm.room_name AS "roomName", ${hostNameSql('h', 'm')} AS "hostName",
+              (SELECT string_agg(DISTINCT s.full_name, ', ') FROM users s
+                WHERE s.id = m.secretary_id OR s.id IN (
+                  SELECT sp.user_id FROM meeting_participants sp
+                   WHERE sp.meeting_id = m.id AND sp.participant_role = 'note_taker'
+                     AND sp.invitation_status <> 'declined')) AS "secretaryName",
               m.room_id AS "roomId", COALESCE(m.actual_end_time, m.end_time) AS "effectiveEnd",
-              ${personalHistory ? '(m.organizer_id = $2 OR m.host_id = $2 OR m.secretary_id = $2)' : 'false'} AS "isOrganizer"
+              ${personalHistory ? `(m.organizer_id = $2 OR m.host_id = $2 OR m.secretary_id = $2 OR EXISTS (
+                SELECT 1 FROM meeting_participants sp WHERE sp.meeting_id = m.id AND sp.user_id = $2
+                  AND sp.invitation_status <> 'declined' AND sp.participant_role = 'note_taker'))` : 'false'} AS "isOrganizer"
          FROM meetings m
          LEFT JOIN rooms rm ON rm.id = m.room_id
          LEFT JOIN users h ON h.id = COALESCE(m.host_id, m.organizer_id)
-         LEFT JOIN users s ON s.id = m.secretary_id
         WHERE m.id = $1 AND m.deleted_at IS NULL ${personalHistory ? `AND (
-          m.organizer_id = $2 OR m.host_id = $2 OR EXISTS (
+          m.organizer_id = $2 OR m.host_id = $2 OR m.secretary_id = $2 OR EXISTS (
             SELECT 1 FROM meeting_participants member WHERE member.meeting_id = m.id
               AND member.user_id = $2 AND member.invitation_status <> 'declined'))
           AND (m.status IN ('completed', 'cancelled', 'in_progress')

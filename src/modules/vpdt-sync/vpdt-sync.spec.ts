@@ -1,6 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { VpdtApiClient, VpdtApiError, VpdtRawEvent } from './vpdt-api.client';
-import { calendarTypeOf, mapVpdtEvent, parseVnDateTime, roomKeyOf, staffCodesOf } from './vpdt-sync.mapper';
+import { calendarTypeOf, mapVpdtEvent, parseVnDateTime, roomKeyOf, secretaryCodesOf, staffCodesOf } from './vpdt-sync.mapper';
 import { VpdtPublicApiGuard } from './vpdt-public-api.guard';
 import { VpdtSyncService } from './vpdt-sync.service';
 import { conclusionOf, statusOf } from './vpdt-public.service';
@@ -32,6 +32,19 @@ describe('vpdt mapper', () => {
     expect(staffCodesOf(ev().Users)).toEqual(['16.087', '10.001']);
     expect(staffCodesOf('NULL')).toEqual([]);
     expect(staffCodesOf('{bad')).toEqual([]);
+  });
+  it('mã thư ký: một mã, nhiều mã, mảng JSON, mảng thật', () => {
+    expect(secretaryCodesOf('16.087')).toEqual(['16.087']);
+    expect(secretaryCodesOf(' 16.087 , 10.100;16.087')).toEqual(['16.087', '10.100']);
+    expect(secretaryCodesOf('["16.087","10.100"]')).toEqual(['16.087', '10.100']);
+    expect(secretaryCodesOf('[{"UserName":" 16.087 "}]')).toEqual(['16.087']);
+    expect(secretaryCodesOf(['16.087'])).toEqual(['16.087']);
+  });
+  it('chưa gắn thư ký ⇒ rỗng; API không có trường này ⇒ null', () => {
+    for (const v of [null, '', '[]', 'NULL', '{bad']) expect(secretaryCodesOf(v)).toEqual([]);
+    expect(secretaryCodesOf(undefined)).toBeNull();
+    expect(mapVpdtEvent(ev({ OrganizingUsers: '16.087' }))!.secretaryCodes).toEqual(['16.087']);
+    expect(mapVpdtEvent(ev())!.secretaryCodes).toBeNull();
   });
   it('map đầy đủ', () => {
     const m = mapVpdtEvent(ev())!;
@@ -206,5 +219,70 @@ describe('VPĐT dời giờ cuộc họp đã tự bắt đầu', () => {
     expect(sql).toContain(`WHEN ${moved} THEN 'scheduled'`);
     expect(sql).toContain(`actual_start_time = CASE WHEN ${moved} THEN NULL`);
     expect(sql).toContain(`actual_end_time = CASE WHEN ${moved} THEN NULL`);
+  });
+});
+
+describe('thư ký từ VPĐT (OrganizingUsers)', () => {
+  const run = async (events: VpdtRawEvent[], existing: boolean) => {
+    const query = jest.fn((sql: string, _params?: unknown[]) => {
+      if (sql.includes('FROM users WHERE employee_code')) return Promise.resolve([{ id: 'sys' }]);
+      if (sql.includes('unnest($1::varchar[])'))
+        return Promise.resolve([
+          { code: '16.087', id: 'u16' },
+          { code: '10.001', id: 'u10' },
+          { code: '20.002', id: 'u20' },
+          { code: '99.999', id: null },
+        ]);
+      if (sql.includes('FOR UPDATE')) return Promise.resolve(existing ? [{ id: 'm', title: 'x' }] : []);
+      if (sql.includes('INSERT INTO meetings')) return Promise.resolve([{ id: 'm' }]);
+      return Promise.resolve([]);
+    });
+    const ds = { query, transaction: (f: (tx: unknown) => unknown) => f({ query }) };
+    const service = new VpdtSyncService(ds as any, { configured: true, lichCoQuan: () => Promise.resolve(events) } as any);
+    const result = await service.run({ from: '2026-11-30', to: '2026-12-07', trigger: 'manual' });
+    expect(result.errors).toEqual([]);
+    const call = (part: string) => query.mock.calls.find(([q]) => q.includes(part))!;
+    return { result, call };
+  };
+
+  it('lịch mới: ghi secretary_id, không tự thêm thư ký vào danh sách dự họp', async () => {
+    const { call } = await run([ev({ OrganizingUsers: '20.002' })], false);
+    const [sql, params] = call('INSERT INTO meetings');
+    expect(sql).toContain('secretary_id');
+    expect(params).toContain('u20');
+    expect(call('INSERT INTO meeting_participants')[1]).toEqual(['m', ['u16', 'u10']]);
+  });
+
+  it.each([
+    ['gắn sau', { OrganizingUsers: '20.002' }, [true, 'u20']],
+    ['bỏ gắn', { OrganizingUsers: null }, [true, null]],
+    ['API không trả trường này: giữ thư ký cũ', {}, [false, null]],
+    ['mã đầu chưa có tài khoản: lấy mã kế tiếp', { OrganizingUsers: '99.999,20.002' }, [true, 'u20']],
+  ])('lịch đã có, %s', async (_ten, field, expected) => {
+    const { call } = await run([ev(field)], true);
+    const [sql, params] = call('UPDATE meetings SET title');
+    expect(sql).toContain('secretary_id = CASE WHEN $13 THEN $14::uuid ELSE secretary_id END');
+    expect(params!.slice(12)).toEqual(expected);
+  });
+
+  it.each([
+    ['hai thư ký: đánh dấu cả hai', { OrganizingUsers: '16.087,10.001' }, ['u16', 'u10']],
+    ['bỏ gắn: trả về thành viên thường', { OrganizingUsers: null }, []],
+  ])('vai trò trong danh sách dự, %s', async (_ten, field, ids) => {
+    const { call } = await run([ev(field)], true);
+    const [sql, params] = call('UPDATE meeting_participants');
+    expect(sql).toMatch(/THEN 'note_taker' ELSE 'attendee' END/);
+    expect(sql).toMatch(/participant_role IN \('attendee', 'note_taker'\)/);
+    expect(params).toEqual(['m', ids]);
+  });
+
+  it('API không trả trường thư ký: không đụng vai trò', async () => {
+    const { call } = await run([ev({})], true);
+    expect(call('UPDATE meeting_participants')).toBeUndefined();
+  });
+
+  it('mã thư ký chưa có tài khoản được báo trong kết quả đồng bộ', async () => {
+    const { result } = await run([ev({ OrganizingUsers: '99.999' })], false);
+    expect(result.missingCodes).toEqual(['99.999']);
   });
 });

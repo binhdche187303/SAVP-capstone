@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { VPDT_SYSTEM_USER_CODE } from '../../../common/utils/vpdt-host.util.js';
 import { AuthzReadRepository } from '../../../modules/auth/repositories/authz-read.repository.js';
 import { NotificationsService } from '../../notifications/notifications.service.js';
 import {
@@ -26,7 +27,7 @@ type MeetingRow = {
   status: string;
   end_time: Date;
   host_id: string | null;
-  secretary_id: string | null;
+  secretary_ids: string[];
   attendance_enabled: boolean;
 };
 
@@ -97,7 +98,7 @@ export class AttendanceExcuseService {
     const [me] = await this.dataSource.query(`SELECT full_name FROM users WHERE id = $1`, [userId]);
     // Người duyệt: chủ trì + thư ký (trừ chính người gửi). Chủ trì tự gửi mà cuộc họp không có
     // thư ký (hoặc thư ký cũng là người gửi) ⇒ chuyển cho quản trị nghiệp vụ duyệt — không tự duyệt.
-    let reviewers = [...new Set([meeting.host_id, meeting.secretary_id].filter(
+    let reviewers = [...new Set([meeting.host_id, ...meeting.secretary_ids].filter(
       (id): id is string => !!id && id !== userId,
     ))];
     if (reviewers.length === 0) reviewers = await this.adminReviewerIds(userId);
@@ -129,7 +130,7 @@ export class AttendanceExcuseService {
     const meeting = await this.loadMeeting(meetingId);
     const isAdmin = await this.isAdmin(actorUserId);
     if (!isAdmin) {
-      if (actorUserId !== meeting.host_id && actorUserId !== meeting.secretary_id) {
+      if (actorUserId !== meeting.host_id && !meeting.secretary_ids.includes(actorUserId)) {
         throw new ForbiddenException({
           message: 'Chỉ chủ trì hoặc thư ký được duyệt lý do',
           error: 'PERMISSION_DENIED',
@@ -199,8 +200,16 @@ export class AttendanceExcuseService {
 
   private async loadMeeting(meetingId: string): Promise<MeetingRow> {
     const [meeting] = await this.dataSource.query(
-      `SELECT id, title, status, end_time, host_id, secretary_id, attendance_enabled
-         FROM meetings WHERE id = $1 AND deleted_at IS NULL`,
+      // Lịch VPĐT chỉ có organizer_id (người khớp tên chủ trì), không ghi host_id.
+      `SELECT m.id, m.title, m.status, m.end_time, COALESCE(m.host_id, o.id) AS host_id,
+              m.attendance_enabled,
+              array_remove(ARRAY[m.secretary_id] || ARRAY(
+                SELECT mp.user_id FROM meeting_participants mp
+                 WHERE mp.meeting_id = m.id AND mp.participant_role = 'note_taker'
+                   AND mp.invitation_status <> 'declined'), NULL) AS secretary_ids
+         FROM meetings m
+         LEFT JOIN users o ON o.id = m.organizer_id AND o.employee_code IS DISTINCT FROM '${VPDT_SYSTEM_USER_CODE}'
+        WHERE m.id = $1 AND m.deleted_at IS NULL`,
       [meetingId],
     );
     if (!meeting) {

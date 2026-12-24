@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsISO8601,
   IsOptional,
   IsString,
@@ -6,6 +7,10 @@ import {
   MaxLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  ManualAttendanceStatusList,
+  type ManualAttendanceStatus,
+} from './update-attendance-status.dto.js';
 
 /**
  * Input cho POST /api/v1/meetings/{meetingId}/attendance (UC-B21, spec §5 #1).
@@ -23,6 +28,17 @@ export class CreateManualAttendanceDto {
   @IsOptional()
   @IsISO8601({}, { message: 'checkInTime must be a valid ISO 8601 datetime' })
   checkInTime?: string;
+
+  @ApiPropertyOptional({
+    enum: ManualAttendanceStatusList,
+    description: 'Trạng thái chọn tay; bỏ trống = suy ra từ checkInTime',
+  })
+  @IsOptional()
+  @IsIn(ManualAttendanceStatusList, {
+    message:
+      'attendanceStatus must be one of: present, absent, late, left_early, pending_review',
+  })
+  attendanceStatus?: ManualAttendanceStatus;
 
   @ApiPropertyOptional({
     description: 'Reason/note, max 1000 chars',

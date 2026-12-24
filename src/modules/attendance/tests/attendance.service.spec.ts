@@ -229,6 +229,15 @@ describe('AttendanceService', () => {
       expect(result.canViewAttendanceSource).toBe(false);
     });
 
+    it('thư ký thứ hai (vai trò note_taker trong danh sách dự) có đủ quyền', async () => {
+      participantRepo.findOne.mockResolvedValue({
+        ...mockParticipant,
+        participantRole: ParticipantRole.NOTE_TAKER,
+      });
+      const result = await service.checkAccess(mockMeeting, 'participant-uuid');
+      expect(result.canViewAttendanceSource).toBe(true);
+    });
+
     it('should throw ForbiddenException for non-participant without admin', async () => {
       participantRepo.findOne.mockResolvedValue(null);
       participantRepo.find.mockResolvedValue([]);

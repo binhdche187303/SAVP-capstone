@@ -3,6 +3,13 @@ import { DataSource } from 'typeorm';
 import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
 import { MANAGED_DEPARTMENTS_SQL } from '../../../common/utils/department-tree.util';
 import { loadChannelsOfRoom } from '../utils/room-channels.util.js';
+import {
+  DEFAULT_PASS_GAP_SECONDS,
+  inferRoomDirections,
+  isRoomCamera,
+  loadMeetingPasses,
+  loadPassGapSeconds,
+} from '../utils/room-passes.util.js';
 
 interface RawEvt {
   /** null = lượt quét ở máy điểm danh không có ảnh. */
@@ -48,9 +55,6 @@ interface ParticipantRow {
 interface CountRow {
   n: number;
 }
-interface ConfigRow {
-  config_value: string | null;
-}
 
 export type PresenceMethod = 'interval' | 'approx';
 export interface PresenceSegment {
@@ -73,8 +77,6 @@ interface Bound {
   status: string;
   roomId: string | null;
 }
-
-const DEFAULT_GAP_SECONDS = 120;
 
 /**
  * [FIX 2026-08-13] Scope xem presence — mirror resolveScope() của
@@ -324,12 +326,18 @@ export class IvssPresenceQueryService {
       userId,
     );
 
-    const session = this.buildSession(events, bound, gapMs);
-    const presentRatio = this.ratio(session.durationMs, bound);
-    const shown = this.shownDirections(
-      events,
-      await loadChannelsOfRoom(this.dataSource.manager, bound.roomId),
+    const roomChannels = await loadChannelsOfRoom(
+      this.dataSource.manager,
+      bound.roomId,
     );
+    const shown = inferRoomDirections(
+      events,
+      roomChannels,
+      bound.startMs,
+      gapMs,
+    );
+    const session = this.sessionOf(events, roomChannels, bound, gapMs);
+    const presentRatio = this.ratio(session.durationMs, bound);
 
     return {
       duration: {
@@ -389,6 +397,10 @@ export class IvssPresenceQueryService {
       scope,
     );
 
+    const roomChannels = await loadChannelsOfRoom(
+      this.dataSource.manager,
+      bound.roomId,
+    );
     const rows: Array<{
       userId: string;
       fullName: string | null;
@@ -408,7 +420,7 @@ export class IvssPresenceQueryService {
         meetingId,
         p.user_id,
       );
-      const session = this.buildSession(events, bound, gapMs);
+      const session = this.sessionOf(events, roomChannels, bound, gapMs);
       rows.push({
         userId: p.user_id,
         fullName: p.full_name,
@@ -460,19 +472,12 @@ export class IvssPresenceQueryService {
       }
     }
 
-    const roomChannels = await loadChannelsOfRoom(
-      this.dataSource.manager,
-      bound.roomId,
-    );
     const rows: MeetingAccessEventRow[] = await this.dataSource.manager.query(
       `SELECT e.id,
               e.event_time,
               NULLIF(e.payload_json->>'userId', '')::uuid AS user_id,
               u.full_name,
-              -- Camera gắn phòng: hướng cấu hình là luồng đi trong tòa nhà ⇒ chỉ "ghi nhận";
-              -- vào/ra phòng lấy từ mốc điểm danh ở nhánh dưới.
-              CASE WHEN e.payload_json->>'channelId' = ANY($2::text[])
-                   THEN 'seen' ELSE e.payload_json->>'direction' END AS direction,
+              e.payload_json->>'direction' AS direction,
               e.payload_json->>'matchState' AS match_state,
               e.payload_json->>'similarity' AS similarity,
               r.room_name,
@@ -521,8 +526,9 @@ export class IvssPresenceQueryService {
           AND ae.event_type IN ('check_in', 'check_out')
         ORDER BY event_time DESC
         LIMIT 200`,
-      [meetingId, roomChannels],
+      [meetingId],
     );
+    const shown = await this.accessLogDirections(meetingId, rows);
 
     return {
       meetingId,
@@ -532,7 +538,7 @@ export class IvssPresenceQueryService {
         eventTime: new Date(r.event_time).toISOString(),
         userId: r.user_id,
         fullName: r.full_name ?? (r.user_id ? 'Chưa rõ danh tính' : 'Người chưa xác định'),
-        direction: r.direction,
+        direction: shown.get(r.id) ?? r.direction,
         matchState: r.match_state,
         similarity: r.similarity === null ? null : Number(r.similarity),
         zoneId: r.zone_id,
@@ -547,28 +553,64 @@ export class IvssPresenceQueryService {
   }
 
   /**
-   * Hướng để HIỂN THỊ. Camera gắn phòng (trong phòng + hành lang) có hướng cấu hình là luồng đi
-   * trong tòa nhà, không phải ra/vào phòng họp ⇒ lần đầu thấy người này là vào phòng, các lần sau
-   * chỉ là ghi nhận. Không đổi cách tính thời gian có mặt (buildSession dùng hướng gốc).
+   * Hướng vào/ra phòng của các lượt camera trong nhật ký. Mốc điểm danh đã là một dòng riêng, nên
+   * lượt camera cùng người, cùng hướng, sát mốc đó chỉ là ghi nhận để không báo hai lần.
    */
-  private shownDirections(
+  private async accessLogDirections(
+    meetingId: string,
+    rows: MeetingAccessEventRow[],
+  ): Promise<Map<string, string | null>> {
+    const passes = await loadMeetingPasses(this.dataSource.manager, [
+      meetingId,
+    ]);
+    const gapMs = (await this.getGapThresholdSeconds()) * 1000;
+    const cameraIds = new Set(passes.map((p) => p.id));
+    const marks = rows.filter((r) => !cameraIds.has(r.id));
+    const ms = (t: Date | string) => new Date(t).getTime();
+    return new Map(
+      passes
+        .filter((p) => p.source !== 'kiosk')
+        .map((p) => [
+          p.id,
+          marks.some(
+            (r) =>
+              r.user_id === p.user_id &&
+              r.direction === p.direction &&
+              Math.abs(ms(r.event_time) - ms(p.event_time)) <= gapMs,
+          )
+            ? 'seen'
+            : p.direction,
+        ]),
+    );
+  }
+
+  /** Thời gian có mặt, tính theo hướng vào/ra phòng đã suy ra để khớp với danh sách lượt hiển thị. */
+  private sessionOf(
     events: RawEvt[],
     roomChannels: string[],
-  ): Array<string | null> {
-    return events.map((e, i) =>
-      e.source === 'kiosk' ||
-      !e.channel_id ||
-      !roomChannels.includes(e.channel_id)
-        ? e.direction
-        : i === 0
-          ? 'enter'
-          : 'seen',
+    bound: Bound,
+    gapMs: number,
+  ): SessionResult {
+    const dirs = inferRoomDirections(
+      events,
+      roomChannels,
+      bound.startMs,
+      gapMs,
     );
+    const passes = events
+      .map((e, i) => ({
+        ...e,
+        direction: dirs[i],
+        roomCamera: isRoomCamera(e, roomChannels),
+      }))
+      // Lượt lặp của cùng một lần đi qua không được kéo dài thời gian sau khi đã ra.
+      .filter((e) => !e.roomCamera || e.direction !== 'seen');
+    return this.buildSession(passes, bound, gapMs);
   }
 
   // ── CORE: buildSession (B1/B2/B3 + interval/cluster/hở + dedup) ──────────
   private buildSession(
-    events: RawEvt[],
+    events: Array<RawEvt & { roomCamera: boolean }>,
     bound: Bound,
     gapMs: number,
   ): SessionResult {
@@ -603,8 +645,9 @@ export class IvssPresenceQueryService {
     }> = [];
     let method: PresenceMethod = 'interval';
     let openEnter: number | null = null;
-    // Quét ở máy điểm danh trong phòng: coi như ở lại tới khi camera thấy ra (cùng cách với trang live).
-    let openIsKiosk = false;
+    // Quét ở máy điểm danh, hoặc camera trước phòng thấy vào: coi như ở lại tới khi thấy ra
+    // (cùng cách với trang live).
+    let staysOpen = false;
     let clusterStart: number | null = null;
     let clusterLast: number | null = null;
     let lastActivity = 0;
@@ -641,7 +684,7 @@ export class IvssPresenceQueryService {
       const dir = e.direction;
       if (dir === 'enter') {
         flushCluster();
-        if (openEnter !== null && openIsKiosk) continue;
+        if (openEnter !== null && staysOpen) continue;
         if (openEnter !== null) {
           // B1: đóng enter cũ tại min(t, openEnter+gap) — KHÔNG kéo tới enter mới.
           const end = Math.max(Math.min(t, openEnter + gapMs), openEnter);
@@ -649,8 +692,8 @@ export class IvssPresenceQueryService {
           method = 'approx';
         }
         openEnter = t;
-        openIsKiosk = e.source === 'kiosk';
-        if (openIsKiosk) method = 'approx';
+        staysOpen = e.source === 'kiosk' || e.roomCamera;
+        if (e.source === 'kiosk') method = 'approx';
       } else if (dir === 'leave') {
         if (openEnter !== null) {
           flushCluster();
@@ -677,10 +720,11 @@ export class IvssPresenceQueryService {
       // OQ-3 segment hở.
       const endOrNow = Math.min(Date.now(), bound.endMs);
       const closeAt = Math.max(
-        openIsKiosk ? endOrNow : Math.min(endOrNow, lastActivity + gapMs),
+        staysOpen ? endOrNow : Math.min(endOrNow, lastActivity + gapMs),
         openEnter,
       );
       raw.push({ start: openEnter, end: closeAt, source: 'interval' });
+      if (staysOpen) method = 'approx';
     }
 
     // B3: clip vào [startMs, endMs].
@@ -850,21 +894,12 @@ export class IvssPresenceQueryService {
   /** OQ-5: system_configs[ivss.presence.gap_threshold_seconds] → default 120. */
   private async getGapThresholdSeconds(): Promise<number> {
     try {
-      const rows: ConfigRow[] = await this.dataSource.manager.query(
-        `SELECT config_value FROM system_configs
-          WHERE config_key = 'ivss.presence.gap_threshold_seconds' AND is_active = true
-          LIMIT 1`,
-      );
-      const raw = rows[0]?.config_value;
-      if (raw != null) {
-        const n = parseInt(raw, 10);
-        if (Number.isInteger(n) && n > 0) return n;
-      }
+      return await loadPassGapSeconds(this.dataSource.manager);
     } catch (e) {
       this.logger.warn(
         `read gap_threshold failed: ${e instanceof Error ? e.message : 'unknown'}`,
       );
     }
-    return DEFAULT_GAP_SECONDS;
+    return DEFAULT_PASS_GAP_SECONDS;
   }
 }
