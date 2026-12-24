@@ -13,39 +13,41 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
   let dsMock: any;
   let captured: Array<{ sql: string; params: any[] }>;
 
-  const isCountQuery = (sql: string) => sql.includes('COUNT(*)');
-  const isEventQuery = (sql: string) =>
-    sql.includes('FROM iot_device_events') && !isCountQuery(sql);
+  /** Câu gọn: mọi lượt trong ngày theo bộ lọc, chưa có tên người/phòng/camera. */
+  const isScanQuery = (sql: string) => sql.includes('AS at_ms');
+  /** Câu chi tiết: chỉ các lượt của trang đang xem. */
+  const isDetailQuery = (sql: string) => sql.includes('= ANY($1::uuid[])');
 
-  /**
-   * Mock 3 query: rooms (kiểm tồn tại) + COUNT (tổng/matched/unmatched) +
-   * SELECT event (trang hiện tại). `counts` mặc định suy ra từ `events` cho gọn —
-   * test phân trang truyền `counts` riêng để giả lập total > số dòng trong trang.
-   */
-  const wire = (
-    over: { room?: any[]; events?: any[]; counts?: any } = {},
-  ): void => {
+  /** `day` = mọi lượt trong ngày; câu chi tiết chỉ trả các lượt được hỏi, như DB thật. */
+  const wire = (over: { room?: any[]; events?: any[] } = {}): void => {
     captured = [];
     const events = over.events ?? [];
-    const counts = over.counts ?? {
-      total: String(events.length),
-      matched: String(
-        events.filter((e: any) => e.match_state === 'matched').length,
-      ),
-      unmatched: String(
-        events.filter((e: any) => String(e.match_state).startsWith('unmatched'))
-          .length,
-      ),
-    };
     dsMock.manager.query.mockImplementation((sql: string, params: any[]) => {
       captured.push({ sql, params });
       if (sql.includes('FROM rooms') && !sql.includes('iot_device_events'))
         return Promise.resolve(over.room ?? [{ room_name: 'Phòng A102' }]);
-      if (isCountQuery(sql)) return Promise.resolve([counts]);
-      if (isEventQuery(sql)) return Promise.resolve(events);
+      if (isScanQuery(sql))
+        return Promise.resolve(
+          events.map((e: any) => ({
+            id: e.id,
+            at_ms: String(new Date(e.event_time).getTime()),
+            room_id: e.room_id,
+            direction: e.direction,
+            is_matched: e.match_state === 'matched',
+            is_unmatched: String(e.match_state).startsWith('unmatched'),
+            is_stranger: e.user_id === null,
+            has_score: e.similarity !== null,
+          })),
+        );
+      if (isDetailQuery(sql))
+        return Promise.resolve(
+          events.filter((e: any) => params[0].includes(e.id)).reverse(),
+        );
       return Promise.resolve([]);
     });
   };
+  const scan = () => captured.find((c) => isScanQuery(c.sql))!;
+  const detail = () => captured.find((c) => isDetailQuery(c.sql))!;
 
   const evt = (over: any = {}) => ({
     id: 'e1',
@@ -137,9 +139,9 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
   });
 
   it('SQL: LEFT JOIN departments d ON d.id = u.department_id + SELECT avatar_url/email/department_name', async () => {
-    wire();
+    wire({ events: [evt()] });
     await service.getRoomAccessLog(ROOM_ID, { date: '2026-07-28' });
-    const q = captured.find((c) => isEventQuery(c.sql))!;
+    const q = detail();
     expect(q.sql).toContain(
       'LEFT JOIN departments d ON d.id = u.department_id',
     );
@@ -148,7 +150,7 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
     expect(q.sql).toContain('d.department_name');
   });
 
-  it('đếm matched/unmatched lấy từ COUNT query (toàn bộ kết quả lọc)', async () => {
+  it('đếm matched/unmatched trên toàn bộ kết quả lọc', async () => {
     wire({
       events: [
         evt({ id: 'e1', match_state: 'matched' }),
@@ -301,23 +303,25 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
   it('SQL: lọc đúng event_type/room_id + biên ngày [date, date+1) THEO GIỜ VN', async () => {
     wire();
     await service.getRoomAccessLog(ROOM_ID, { date: '2026-07-28' });
-    const q = captured.find((c) => isEventQuery(c.sql))!;
+    const q = scan();
     // ⚠ RDS chạy UTC — biên ngày PHẢI ép Asia/Ho_Chi_Minh, nếu không event buổi tối
     // giờ VN rơi nhầm sang ngày hôm sau.
     expect(q.sql).toContain(
-      "e.event_time >= ($2::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')",
+      "e.event_time >= ($1::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')",
     );
     expect(q.sql).toContain(
-      "(($2::date + interval '1 day')::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')",
+      "(($1::date + interval '1 day')::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')",
     );
-    // Chặn hồi quy 1: KHÔNG quay lại $2::date trần (phụ thuộc TZ phiên DB).
-    expect(q.sql).not.toMatch(/event_time\s*>=\s*\$2::date\s/);
+    // Chặn hồi quy 1: KHÔNG quay lại $1::date trần (phụ thuộc TZ phiên DB).
+    expect(q.sql).not.toMatch(/event_time\s*>=\s*\$1::date\s/);
     // Chặn hồi quy 2: KHÔNG bỏ ::timestamp. Thiếu nó, Postgres ép date→timestamptz
     // rồi AT TIME ZONE chạy ngược chiều → biên lệch +7h SAI HƯỚNG (đã kiểm bằng psql).
-    expect(q.sql).not.toMatch(/\$2::date AT TIME ZONE/);
+    expect(q.sql).not.toMatch(/\$1::date AT TIME ZONE/);
     expect(q.sql).toContain('LEFT JOIN users u');
-    expect(q.params.slice(0, 5)).toEqual([
-      ['camera_face_event', 'ivss_face_event'],
+    // Mỗi loại sự kiện một nhánh riêng để dùng được chỉ mục theo loại + thời gian.
+    expect(q.sql).toContain("e.event_type = 'ivss_face_event'");
+    expect(q.sql).toContain("e.event_type = 'camera_face_event'");
+    expect(q.params.slice(0, 4)).toEqual([
       '2026-07-28',
       ROOM_ID,
       null,
@@ -329,8 +333,8 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
     wire();
     const r = await service.getRoomAccessLog(ROOM_ID);
     expect(r.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    const q = captured.find((c) => isEventQuery(c.sql))!;
-    expect(q.params[1]).toBe(r.date);
+    const q = scan();
+    expect(q.params[0]).toBe(r.date);
   });
 
   // ── ALS-002: route toàn hệ thống (roomId = null) ──────────────────────────
@@ -347,20 +351,17 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
             c.sql.includes('FROM rooms') && c.sql.includes('room_name FROM'),
         ),
       ).toBe(false);
-      const q = captured.find((c) => isEventQuery(c.sql))!;
-      expect(q.params[2]).toBeNull();
+      const q = scan();
+      expect(q.params[1]).toBeNull();
       // Điều kiện lọc phòng phải là dạng bỏ qua được khi null.
-      expect(q.sql).toContain('$3::uuid IS NULL OR COALESCE(e.room_id, dv.room_id) = $3::uuid');
+      expect(q.sql).toContain('$2::uuid IS NULL OR COALESCE(e.room_id, dv.room_id) = $2::uuid');
     });
 
     it('chỉ lấy lượt nhận diện gắn với phòng (bỏ camera cổng/thang máy không thuộc phòng)', async () => {
       wire({ events: [evt()] });
       await service.getRoomAccessLog(null, { date: '2026-07-28' });
-      const q = captured.find((c) => isEventQuery(c.sql))!;
+      const q = scan();
       expect(q.sql).toContain('COALESCE(e.room_id, dv.room_id) IS NOT NULL');
-      // Số liệu thẻ (đếm) cũng phải dùng cùng điều kiện.
-      const count = captured.find((c) => c.sql.includes('COUNT(*)::text AS total'))!;
-      expect(count.sql).toContain('COALESCE(e.room_id, dv.room_id) IS NOT NULL');
     });
 
     it('trả roomId/roomName của TỪNG event (nhiều phòng lẫn nhau)', async () => {
@@ -375,61 +376,143 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
     });
   });
 
+  /** `n` lượt, mỗi lượt cách nhau 10 giây, mới nhất trước. */
+  const manyEvents = (n: number, over: (i: number) => any = () => ({})) =>
+    Array.from({ length: n }, (_, i) =>
+      evt({
+        id: `e${i + 1}`,
+        event_time: new Date(Date.UTC(2026, 6, 28, 10) - i * 10_000),
+        ...over(i),
+      }),
+    );
+
   // ── ALS-002: phân trang ───────────────────────────────────────────────────
   describe('phân trang', () => {
-    it('mặc định page=1 limit=20 → LIMIT/OFFSET đúng', async () => {
-      wire();
+    it('mặc định page=1 limit=20; chỉ đọc tên và camera cho đúng 20 lượt của trang', async () => {
+      wire({ events: manyEvents(45) });
+      const r = await service.getRoomAccessLog(ROOM_ID, { date: '2026-07-28' });
+      expect(detail().params[0]).toHaveLength(20);
+      expect(scan().sql).not.toMatch(/JOIN (zones|departments|rooms|camera_groups)/);
+      expect(r.pagination).toEqual({ page: 1, limit: 20, total: 45, totalPages: 3 });
+      expect(r.events.map((e) => e.id).slice(0, 3)).toEqual(['e1', 'e2', 'e3']);
+    });
+
+    it('page=3 limit=10 → lượt 21 đến 30; totalEvents là tổng cả ngày', async () => {
+      wire({ events: manyEvents(45) });
       const r = await service.getRoomAccessLog(ROOM_ID, {
         date: '2026-07-28',
+        page: 3,
+        limit: 10,
       });
-      const q = captured.find((c) => isEventQuery(c.sql))!;
-      expect(q.sql).toContain('LIMIT $6 OFFSET $7');
-      expect(q.params[5]).toBe(20);
-      expect(q.params[6]).toBe(0);
-      expect(r.pagination).toEqual({
-        page: 1,
-        limit: 20,
-        total: 0,
-        totalPages: 0,
+      expect(r.pagination).toEqual({ page: 3, limit: 10, total: 45, totalPages: 5 });
+      expect(r.totalEvents).toBe(45);
+      expect(r.events.map((e) => e.id)).toEqual(
+        Array.from({ length: 10 }, (_, i) => `e${21 + i}`),
+      );
+    });
+
+    it('trang trống → không hỏi chi tiết', async () => {
+      wire({ events: manyEvents(3) });
+      const r = await service.getRoomAccessLog(ROOM_ID, { date: '2026-07-28', page: 9 });
+      expect(r.events).toEqual([]);
+      expect(detail()).toBeUndefined();
+    });
+
+    it('lật trang trong ít giây → không quét lại cả ngày', async () => {
+      wire({ events: manyEvents(45) });
+      await service.getRoomAccessLog(ROOM_ID, { date: '2026-07-28', page: 1 });
+      await service.getRoomAccessLog(ROOM_ID, { date: '2026-07-28', page: 2 });
+      await service.getRoomAccessLog(ROOM_ID, { date: '2026-07-27', page: 1 });
+      expect(captured.filter((c) => isScanQuery(c.sql))).toHaveLength(2);
+    });
+
+    it('sortOrder=asc → cũ nhất trước', async () => {
+      wire({ events: manyEvents(5) });
+      const r = await service.getRoomAccessLog(ROOM_ID, {
+        date: '2026-07-28',
+        limit: 2,
+        sortOrder: 'asc',
+      });
+      expect(r.events.map((e) => e.id)).toEqual(['e5', 'e4']);
+    });
+  });
+
+  describe('lọc hướng / trạng thái và số đếm', () => {
+    const mixed = () =>
+      manyEvents(6, (i) => ({
+        direction: i % 2 ? 'leave' : 'enter',
+        ...(i < 2
+          ? { match_state: 'matched' }
+          : i < 5
+            ? { match_state: 'unmatched_location' }
+            : { match_state: 'unmatched_identity', user_id: null }),
+      }));
+
+    it('thẻ số liệu đếm cả ngày, không đổi theo bộ lọc hướng/trạng thái', async () => {
+      wire({ events: mixed() });
+      const r = await service.getRoomAccessLog(ROOM_ID, {
+        date: '2026-07-28',
+        status: ['stranger'],
+        direction: 'leave',
+      });
+      expect(r.statusCounts).toEqual({ matched: 2, unmatched: 3, stranger: 1 });
+      expect(r.totalEvents).toBe(6);
+      expect(r.filteredEvents).toBe(1);
+      expect(r.events.map((e) => e.id)).toEqual(['e6']);
+    });
+
+    it('số cạnh mỗi lựa chọn đếm theo các bộ lọc khác, bỏ qua chính ô đó', async () => {
+      wire({ events: mixed() });
+      const r = await service.getRoomAccessLog(ROOM_ID, {
+        date: '2026-07-28',
+        status: 'unmatched',
+        direction: ['enter'],
+      });
+      expect(r.facets).toEqual({
+        direction: { '': 3, enter: 2, leave: 1 },
+        status: { '': 3, matched: 1, unmatched: 2 },
       });
     });
 
-    it('page=3 limit=10 → OFFSET 20, totalPages tính từ total của COUNT', async () => {
-      wire({
-        events: [evt()],
-        counts: { total: '45', matched: '40', unmatched: '5' },
-      });
-      const r = await service.getRoomAccessLog(ROOM_ID, {
-        date: '2026-07-28',
-        page: 3,
-        limit: 10,
-      });
-      const q = captured.find((c) => isEventQuery(c.sql))!;
-      expect(q.params[5]).toBe(10);
-      expect(q.params[6]).toBe(20);
-      expect(r.pagination).toEqual({
-        page: 3,
-        limit: 10,
-        total: 45,
-        totalPages: 5,
-      });
-      // totalEvents = tổng toàn bộ, KHÔNG phải số dòng trong trang.
-      expect(r.totalEvents).toBe(45);
-      expect(r.events).toHaveLength(1);
+    it('hasSimilarity chỉ bật khi có lượt mang độ tin cậy', async () => {
+      wire({ events: manyEvents(2, () => ({ similarity: null })) });
+      expect((await service.getRoomAccessLog(ROOM_ID, { date: '2026-07-28' })).hasSimilarity).toBe(false);
+    });
+  });
+
+  describe('grouped: nhiều người cùng lúc là một dòng', () => {
+    const at = (s: number) => new Date(Date.UTC(2026, 6, 28, 10, 0, s));
+    const list = () => [
+      evt({ id: 'a', event_time: at(50) }),
+      evt({ id: 'b', event_time: at(48) }),
+      evt({ id: 'c', event_time: at(47) }),
+      evt({ id: 'd', event_time: at(46) }), // cách lượt đầu nhóm 4 giây
+      evt({ id: 'e', event_time: at(45), direction: 'leave' }),
+      evt({ id: 'f', event_time: at(44), direction: 'leave', room_id: 'r2' }),
+    ];
+
+    it('trang tính theo nhóm và nhóm không bị cắt giữa hai trang', async () => {
+      wire({ events: list() });
+      const p1 = await service.getRoomAccessLog(null, { date: '2026-07-28', limit: 2, grouped: true });
+      expect(p1.events.map((e) => e.id)).toEqual(['a', 'b', 'c', 'd']);
+      expect(p1.pagination).toEqual({ page: 1, limit: 2, total: 4, totalPages: 2 });
+      expect(p1.multiPersonGroups).toBe(1);
+      const p2 = await service.getRoomAccessLog(null, { date: '2026-07-28', limit: 2, page: 2, grouped: true });
+      expect(p2.events.map((e) => e.id)).toEqual(['e', 'f']);
     });
   });
 
   // ── ALS-002: search theo tên ──────────────────────────────────────────────
   describe('search theo users.full_name', () => {
-    it('có search → truyền vào param $4, SQL dùng ILIKE', async () => {
+    it('có search → truyền vào param $3, SQL dùng ILIKE', async () => {
       wire();
       await service.getRoomAccessLog(ROOM_ID, {
         date: '2026-07-28',
         search: 'Long',
       });
-      const q = captured.find((c) => isEventQuery(c.sql))!;
-      expect(q.params[3]).toBe('Long');
-      expect(q.sql).toContain("u.full_name ILIKE '%' || $4::text || '%'");
+      const q = scan();
+      expect(q.params[2]).toBe('Long');
+      expect(q.sql).toContain("u.full_name ILIKE '%' || $3::text || '%'");
     });
 
     it('search rỗng/chỉ khoảng trắng → coi như không lọc (param null)', async () => {
@@ -438,8 +521,8 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
         date: '2026-07-28',
         search: '   ',
       });
-      const q = captured.find((c) => isEventQuery(c.sql))!;
-      expect(q.params[3]).toBeNull();
+      const q = scan();
+      expect(q.params[2]).toBeNull();
     });
   });
 
@@ -447,25 +530,22 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
   describe('meetingId', () => {
     const MEETING_ID = '11111111-1111-4111-8111-111111111111';
 
-    it('truyền meetingId đúng → SQL nhận param $5 + clause AND với date, không OR', async () => {
+    it('truyền meetingId đúng → SQL nhận param $4 + clause AND với date, không OR', async () => {
       wire({ events: [evt({ meeting_id: MEETING_ID })] });
       const r = await service.getRoomAccessLog(ROOM_ID, {
         date: '2026-07-28',
         meetingId: MEETING_ID,
       });
-      const q = captured.find((c) => isEventQuery(c.sql))!;
+      const q = scan();
       expect(q.sql).toContain(
-        'AND ($5::uuid IS NULL OR e.meeting_id = $5::uuid)',
+        'AND ($4::uuid IS NULL OR e.meeting_id = $4::uuid)',
       );
-      expect(q.params[4]).toBe(MEETING_ID);
+      expect(q.params[3]).toBe(MEETING_ID);
       expect(r.events[0].meetingId).toBe(MEETING_ID);
     });
 
     it('meetingId không tồn tại → mảng rỗng, không lỗi (mock giả lập COUNT/SELECT rỗng)', async () => {
-      wire({
-        events: [],
-        counts: { total: '0', matched: '0', unmatched: '0' },
-      });
+      wire({ events: [] });
       const r = await service.getRoomAccessLog(ROOM_ID, {
         date: '2026-07-28',
         meetingId: MEETING_ID,
@@ -474,11 +554,11 @@ describe('IvssRoomAccessLogService (RAL-001 / Màn 2 + ALS-002)', () => {
       expect(r.totalEvents).toBe(0);
     });
 
-    it('không truyền meetingId → param $5 = null, giữ hành vi cũ (mọi event trong ngày)', async () => {
+    it('không truyền meetingId → param $4 = null, giữ hành vi cũ (mọi event trong ngày)', async () => {
       wire({ events: [evt()] });
       const r = await service.getRoomAccessLog(ROOM_ID, { date: '2026-07-28' });
-      const q = captured.find((c) => isEventQuery(c.sql))!;
-      expect(q.params[4]).toBeNull();
+      const q = scan();
+      expect(q.params[3]).toBeNull();
       expect(r.events).toHaveLength(1);
     });
   });

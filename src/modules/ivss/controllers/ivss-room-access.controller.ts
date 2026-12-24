@@ -53,6 +53,10 @@ export class IvssRoomAccessController {
       page: query.page,
       limit: query.limit,
       search: query.search,
+      direction: query.direction,
+      status: query.status,
+      sortOrder: query.sortOrder,
+      grouped: query.grouped,
     });
     return { success: true, message: 'Access log retrieved', data };
   }
@@ -73,6 +77,10 @@ export class IvssRoomAccessController {
       page: query.page,
       limit: query.limit,
       search: query.search,
+      direction: query.direction,
+      status: query.status,
+      sortOrder: query.sortOrder,
+      grouped: query.grouped,
     });
     return { success: true, message: 'Room access log retrieved', data };
   }

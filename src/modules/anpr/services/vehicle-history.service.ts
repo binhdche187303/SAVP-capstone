@@ -1,12 +1,21 @@
 import { filterValues } from '../../../common/utils/filter-selection.js';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ShortCache } from '../../../common/utils/short-cache.util.js';
 import { normalizePlate } from '../utils/normalize-plate.js';
 import type { ListVehicleHistoryQueryDto } from '../dto/list-vehicle-history-query.dto.js';
 import {
   CONTROL_LIST_FLAG_COLUMNS,
   CONTROL_LIST_FLAG_JOIN,
 } from '../utils/control-list-flag.sql.js';
+import {
+  CHANNEL_CAMERA_SQL,
+  CHANNEL_ZONE_SQL,
+  NOT_PEDESTRIAN_SQL,
+  VEHICLE_EVENT_TYPES,
+  vehicleArms,
+  vehiclePageSql,
+} from '../utils/vehicle-event.sql.js';
 
 interface HistoryRow {
   id: string;
@@ -33,15 +42,34 @@ interface HistoryRow {
   zone_name: string | null;
   camera_name: string | null;
 }
+/** Số lượt của một tổ hợp kết quả nhận diện / loại xe / cổng / camera. */
 interface CountRow {
-  total: number;
+  match_state: string | null;
+  vehicle_type: string | null;
+  zone_id: string | null;
+  camera_name: string | null;
+  n: number;
 }
+
+type FacetField = 'matchState' | 'vehicleType' | 'cameraName' | 'zoneId';
+
+/** Số lượt cạnh từng lựa chọn của ô lọc (theo các ô lọc KHÁC); khoá '' = tất cả. */
+export type VehicleHistoryFacets = Record<FacetField, Record<string, number>>;
+
+const FACET_COLUMNS: Record<FacetField, keyof Omit<CountRow, 'n'>> = {
+  matchState: 'match_state',
+  vehicleType: 'vehicle_type',
+  cameraName: 'camera_name',
+  zoneId: 'zone_id',
+};
 
 export interface PaginationMeta {
   page: number;
   limit: number;
   total: number;
   totalPages: number;
+  /** CHỈ admin (listAll). */
+  facets?: VehicleHistoryFacets;
 }
 
 export interface VehicleHistoryItem {
@@ -93,29 +121,20 @@ export interface VehicleOwnerInfo {
   department: string | null;
 }
 
-const VEHICLE_EVENT_TYPES = ['ivss_vehicle_event', 'camera_vehicle_event'];
-const VEHICLE_EVENT_TYPE_SQL = VEHICLE_EVENT_TYPES.map(
-  (_, idx) => `$${idx + 1}`,
-).join(', ');
-
-/**
- * Camera nhận diện cả người đi bộ (vehicleType = 'pedestrian') — không có biển số nên loại khỏi
- * mọi màn kiểm soát xe (danh sách, số đếm, phân trang). Chuỗi cố định, không có input người dùng.
- */
-const NOT_PEDESTRIAN_SQL = `LOWER(COALESCE(iot_device_events.payload_json->>'vehicleType', '')) <> 'pedestrian'`;
+const CHANNEL_SQL = `iot_device_events.payload_json->>'channelId'`;
 
 /** Cùng một phạm vi cổng cho danh sách, số đếm và lựa chọn camera. Không suy đoán qua tên. */
-const GATE_CAMERA_SQL = `EXISTS (
-  SELECT 1 FROM zones gate_zone
-   WHERE gate_zone.zone_type = 'gate' AND gate_zone.deleted_at IS NULL
-     AND (gate_zone.id = iot_device_events.zone_id
-       OR gate_zone.id = anpr_device.zone_id
-       OR EXISTS (
-         SELECT 1 FROM system_configs gate_map
-          WHERE gate_map.config_key = 'ivss.channel_zone_map'
-            AND gate_map.is_active = true
-            AND gate_map.config_json->>(iot_device_events.payload_json->>'channelId') = gate_zone.id::text
-       ))
+const GATE_CAMERA_SQL = `(
+  iot_device_events.zone_id = ANY(ARRAY(
+    SELECT gate_zone.id FROM zones gate_zone
+     WHERE gate_zone.zone_type = 'gate' AND gate_zone.deleted_at IS NULL))
+  OR iot_device_events.device_id = ANY(ARRAY(
+    SELECT gate_device.id FROM iot_devices gate_device
+      JOIN zones gate_zone ON gate_zone.id = gate_device.zone_id
+     WHERE gate_zone.zone_type = 'gate' AND gate_zone.deleted_at IS NULL))
+  OR ${CHANNEL_SQL} = ANY(ARRAY(
+    SELECT gate_map.channel FROM (${CHANNEL_ZONE_SQL}) gate_map
+     WHERE gate_map.zone_type = 'gate'))
 )`;
 
 /** Giữ nguyên tên nguồn dùng để lọc, kể cả tên không dấu và mã Gate2A-3. */
@@ -133,6 +152,8 @@ const CAMERA_NAME_SQL = `COALESCE((SELECT camera.camera_name
  *
  * 2 method: listForUser (xe CỦA MÌNH, payload_json->>'userId'=current) / listAll (admin, tất cả).
  * Raw SQL mirror UC6 (bind index động + COUNT). DATA-01 C1-isolation: CHỈ event_type='ivss_vehicle_event'.
+ * Tốc độ (2026-12-24): mỗi lần gọi 2 câu — (1) câu trang chỉ dò tên cho đúng một trang, (2) câu
+ * đếm gom theo tổ hợp camera/cổng/loại xe/kết quả rồi tính tổng và số cạnh ô lọc ở đây, nhớ 10 giây.
  * Ràng buộc: plateNumber filter qua normalizePlate (UC1) TRƯỚC khi so (DB lưu đã normalize).
  * SEC-03 bind tham số. KHÔNG dùng VehicleRegistrationService.
  *
@@ -143,8 +164,8 @@ const CAMERA_NAME_SQL = `COALESCE((SELECT camera.camera_name
  *
  * owner/ownerName (yêu cầu FE 2026-08-08): LEFT JOIN users/departments qua
  * payload_json->>'userId', CHỈ khi includeUserId=true (listAll — mirror lý do privacy
- * của userId, xem VehicleHistoryItem.owner). KHÁC control-list — JOIN users PHẢI có ở
- * CẢ COUNT lẫn rows, vì `where` có thể tham chiếu u.full_name (filter ownerName).
+ * của userId, xem VehicleHistoryItem.owner). Khi lọc theo tên chủ xe, JOIN users PHẢI có ở
+ * CẢ COUNT lẫn bước cắt trang, vì `where` tham chiếu u.full_name.
  *
  * `iot_device_events.` prefix BẮT BUỘC trên MỌI cột (KHÔNG chỉ để rõ ràng) — sau khi
  * JOIN, users CÓ cột `id` trùng tên; để trần sẽ ném lỗi
@@ -154,6 +175,9 @@ const CAMERA_NAME_SQL = `COALESCE((SELECT camera.camera_name
  */
 @Injectable()
 export class VehicleHistoryService {
+  private readonly counts = new ShortCache<CountRow[]>(10_000);
+  private readonly cameraNames = new ShortCache<string[]>(60_000);
+
   constructor(private readonly dataSource: DataSource) {}
 
   /** USER: chỉ event matched của current user. Output KHÔNG userId. */
@@ -162,7 +186,7 @@ export class VehicleHistoryService {
     query: ListVehicleHistoryQueryDto,
   ): Promise<{ items: VehicleHistoryItem[]; meta: PaginationMeta }> {
     const params: unknown[] = [...VEHICLE_EVENT_TYPES, userId];
-    let where = `iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL}) AND ${NOT_PEDESTRIAN_SQL} AND iot_device_events.payload_json->>'userId' = $${params.length}`;
+    let where = `${NOT_PEDESTRIAN_SQL} AND iot_device_events.payload_json->>'userId' = $${params.length}`;
     where = this.applyFilters(query, params, where);
     return this.paginate(where, params, query, false);
   }
@@ -172,14 +196,9 @@ export class VehicleHistoryService {
     query: ListVehicleHistoryQueryDto,
   ): Promise<{ items: VehicleHistoryItem[]; meta: PaginationMeta }> {
     const params: unknown[] = [...VEHICLE_EVENT_TYPES];
-    let where = `iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL}) AND ${NOT_PEDESTRIAN_SQL} AND ${GATE_CAMERA_SQL}`;
-    if (query.matchState) {
-      params.push(filterValues(query.matchState));
-      where += ` AND iot_device_events.payload_json->>'matchState' = ANY($${params.length}::text[])`;
-    }
-    // ownerName (yêu cầu FE 2026-08-08): lọc theo users.full_name — CHỈ khả dụng ở
-    // listAll vì `where` này CHỈ dùng cho query có JOIN users (paginate() JOIN users
-    // khi includeUserId=true). listForUser KHÔNG gọi nhánh này (DTO field bị bỏ qua).
+    let where = `${NOT_PEDESTRIAN_SQL} AND ${GATE_CAMERA_SQL}`;
+    // ownerName (yêu cầu FE 2026-08-08): lọc theo users.full_name — CHỈ khả dụng ở listAll
+    // (listForUser KHÔNG gọi nhánh này, DTO field bị bỏ qua).
     if (query.ownerName) {
       params.push(`%${query.ownerName}%`);
       where += ` AND u.full_name ILIKE $${params.length}`;
@@ -203,15 +222,15 @@ export class VehicleHistoryService {
   }
 
   /** Tất cả camera đã gán cổng (kể cả 0 lượt), cộng camera trong lịch sử cổng. */
-  async listCameraNames(): Promise<string[]> {
+  listCameraNames(): Promise<string[]> {
+    return this.cameraNames.get('', () => this.loadCameraNames());
+  }
+
+  private async loadCameraNames(): Promise<string[]> {
     const rows: Array<{ camera_name: string }> =
       await this.dataSource.manager.query(
         `WITH configured_cameras AS (
-           SELECT DISTINCT ON (camera.mapped_channel) camera.camera_name, camera.mapped_channel
-             FROM system_configs sc
-             CROSS JOIN LATERAL jsonb_each_text(COALESCE(sc.config_json, '{}'::jsonb)) camera(camera_name, mapped_channel)
-            WHERE sc.config_key = 'hgvision.camera_channel_map' AND sc.is_active = true
-            ORDER BY camera.mapped_channel, camera.camera_name
+           ${CHANNEL_CAMERA_SQL}
          ), inventory_cameras AS (
            SELECT COALESCE(mapped.camera_name, NULLIF(device.device_name, '')) AS camera_name
              FROM iot_devices device
@@ -238,12 +257,16 @@ export class VehicleHistoryService {
            SELECT camera_name FROM inventory_cameras
            UNION
            -- Giữ khả năng lọc camera trong dữ liệu cũ tại cổng.
-           SELECT ${CAMERA_NAME_SQL} AS camera_name
-             FROM iot_device_events
-             LEFT JOIN iot_devices anpr_device ON anpr_device.id = iot_device_events.device_id
-            WHERE iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL})
-              AND ${NOT_PEDESTRIAN_SQL}
-              AND ${GATE_CAMERA_SQL}
+           SELECT COALESCE(camera.camera_name, NULLIF(anpr_device.device_name, '')) AS camera_name
+             FROM (SELECT DISTINCT seen.channel, seen.device_id FROM (
+          ${vehicleArms(
+            `DISTINCT ${CHANNEL_SQL} AS channel, iot_device_events.device_id`,
+            '',
+            `${NOT_PEDESTRIAN_SQL} AND ${GATE_CAMERA_SQL}`,
+          )}
+             ) seen) history
+             LEFT JOIN configured_cameras camera ON camera.mapped_channel = history.channel
+             LEFT JOIN iot_devices anpr_device ON anpr_device.id = history.device_id
          ) gate_cameras
          WHERE camera_name IS NOT NULL
          ORDER BY camera_name`,
@@ -252,7 +275,7 @@ export class VehicleHistoryService {
     return rows.map((r) => r.camera_name);
   }
 
-  /** Filter động (mutate params): from/to/direction/plateNumber(normalized). Bind index tiếp nối. */
+  /** Điều kiện chung của câu trang và câu đếm: from/to/direction/plateNumber(normalized). Bind index tiếp nối. */
   private applyFilters(
     query: ListVehicleHistoryQueryDto,
     params: unknown[],
@@ -275,27 +298,97 @@ export class VehicleHistoryService {
       params.push(normalizePlate(query.plateNumber));
       where += ` AND iot_device_events.payload_json->>'plateNumber' = $${params.length}`;
     }
-    if (query.vehicleType) {
-      params.push(
-        filterValues(query.vehicleType).map((value) => value.toLowerCase()),
+    return where;
+  }
+
+  /** Các ô lọc có số đếm bên cạnh. listForUser không lọc theo kết quả nhận diện. */
+  private facetFilters(
+    query: ListVehicleHistoryQueryDto,
+    isAdmin: boolean,
+  ): Partial<Record<FacetField, string[]>> {
+    const picked: Partial<Record<FacetField, string[]>> = {};
+    if (isAdmin && query.matchState)
+      picked.matchState = filterValues(query.matchState);
+    if (query.vehicleType)
+      picked.vehicleType = filterValues(query.vehicleType).map((value) =>
+        value.toLowerCase(),
       );
+    if (query.cameraName) picked.cameraName = filterValues(query.cameraName);
+    if (query.zoneId) picked.zoneId = filterValues(query.zoneId);
+    return picked;
+  }
+
+  /** Cùng nghĩa với cách tính cột ở loadCounts, viết để lọc nhanh từng lượt xe. */
+  private applyFacetFilters(
+    picked: Partial<Record<FacetField, string[]>>,
+    params: unknown[],
+    where: string,
+  ): string {
+    if (picked.matchState) {
+      params.push(picked.matchState);
+      where += ` AND iot_device_events.payload_json->>'matchState' = ANY($${params.length}::text[])`;
+    }
+    if (picked.vehicleType) {
+      params.push(picked.vehicleType);
       where += ` AND LOWER(COALESCE(NULLIF(iot_device_events.payload_json->>'vehicleType', ''), vr.vehicle_type)) = ANY($${params.length}::text[])`;
     }
-    if (query.cameraName) {
-      params.push(filterValues(query.cameraName));
-      where += ` AND ${CAMERA_NAME_SQL} = ANY($${params.length}::text[])`;
+    if (picked.cameraName) {
+      params.push(picked.cameraName);
+      where += ` AND (${CHANNEL_SQL} = ANY(ARRAY(
+          SELECT named.mapped_channel FROM (${CHANNEL_CAMERA_SQL}) named
+           WHERE named.camera_name = ANY($${params.length}::text[])))
+        OR (iot_device_events.device_id = ANY(ARRAY(
+              SELECT named_device.id FROM iot_devices named_device
+               WHERE named_device.device_name = ANY($${params.length}::text[])))
+            AND COALESCE(${CHANNEL_SQL} = ANY(ARRAY(
+              SELECT named.mapped_channel FROM (${CHANNEL_CAMERA_SQL}) named)), false) = false))`;
     }
-    if (query.zoneId) {
-      params.push(filterValues(query.zoneId));
-      where += ` AND COALESCE(iot_device_events.zone_id::text, (SELECT z.id::text
-          FROM system_configs sc
-          JOIN zones z ON z.id::text = sc.config_json->>(iot_device_events.payload_json->>'channelId')
-         WHERE sc.config_key = 'ivss.channel_zone_map'
-           AND sc.is_active = true
-           AND z.deleted_at IS NULL
-         LIMIT 1)) = ANY($${params.length}::text[])`;
+    if (picked.zoneId) {
+      params.push(picked.zoneId);
+      where += ` AND (iot_device_events.zone_id::text = ANY($${params.length}::text[])
+        OR (iot_device_events.zone_id IS NULL AND ${CHANNEL_SQL} = ANY(ARRAY(
+              SELECT channel_map.channel FROM (${CHANNEL_ZONE_SQL}) channel_map
+               WHERE channel_map.zone_id::text = ANY($${params.length}::text[])))))`;
     }
     return where;
+  }
+
+  /** Số lượt theo từng tổ hợp, cho mọi lựa chọn của các ô lọc cùng lúc. */
+  private loadCounts(
+    joins: string,
+    where: string,
+    params: unknown[],
+  ): Promise<CountRow[]> {
+    const arms = vehicleArms(
+      `${CHANNEL_SQL} AS channel,
+              iot_device_events.device_id,
+              iot_device_events.zone_id,
+              LOWER(COALESCE(NULLIF(iot_device_events.payload_json->>'vehicleType', ''), vr.vehicle_type)) AS vehicle_type,
+              iot_device_events.payload_json->>'matchState' AS match_state`,
+      joins,
+      where,
+    );
+    return this.counts.get(JSON.stringify([where, params]), () =>
+      this.dataSource.manager.query(
+        `SELECT grouped.match_state,
+              grouped.vehicle_type,
+              COALESCE(grouped.zone_id, channel_map.zone_id)::text AS zone_id,
+              COALESCE(named.camera_name, NULLIF(anpr_device.device_name, '')) AS camera_name,
+              SUM(grouped.n)::int AS n
+         FROM (
+           SELECT seen.channel, seen.device_id, seen.zone_id, seen.vehicle_type, seen.match_state, COUNT(*) AS n
+             FROM (
+          ${arms}
+             ) seen
+            GROUP BY 1, 2, 3, 4, 5
+         ) grouped
+         LEFT JOIN (${CHANNEL_CAMERA_SQL}) named ON named.mapped_channel = grouped.channel
+         LEFT JOIN (${CHANNEL_ZONE_SQL}) channel_map ON channel_map.channel = grouped.channel
+         LEFT JOIN iot_devices anpr_device ON anpr_device.id = grouped.device_id
+        GROUP BY 1, 2, 3, 4`,
+        params,
+      ),
+    );
   }
 
   private async paginate(
@@ -321,24 +414,22 @@ export class VehicleHistoryService {
     const departmentJoin = includeUserId
       ? `LEFT JOIN departments d ON d.id = u.department_id`
       : '';
+    // Biển đang dùng là duy nhất (UQ_vehicle_plate_number_active) → không nhân dòng.
     const vehicleRegistrationJoin = `
       LEFT JOIN vehicle_registrations vr
              ON vr.plate_number = iot_device_events.payload_json->>'plateNumber'
             AND vr.deleted_at IS NULL`;
+    const ownerFilterJoin = where.includes('u.full_name') ? ownerJoin : '';
 
-    // total: COUNT cùng WHERE (KHÔNG limit/offset). Cần CÙNG JOIN users như rows query
-    // vì `where` có thể tham chiếu u.full_name (filter ownerName, chỉ listAll truyền).
-    const countRows: CountRow[] = await this.dataSource.manager.query(
-      `SELECT COUNT(*)::int AS total
-         FROM iot_device_events
-         ${vehicleRegistrationJoin}
-         LEFT JOIN iot_devices anpr_device ON anpr_device.id = iot_device_events.device_id
-         ${ownerJoin}
-         ${departmentJoin}
-        WHERE ${where}`,
-      params,
+    const picked = this.facetFilters(query, includeUserId);
+    const pageParams = [...params];
+    const pageWhere = this.applyFacetFilters(picked, pageParams, where);
+    const pageSql = vehiclePageSql(
+      `${picked.vehicleType ? vehicleRegistrationJoin : ''} ${ownerFilterJoin}`,
+      pageWhere,
+      pageParams.length + 1,
+      pageParams.length + 2,
     );
-    const total = countRows[0]?.total ?? 0;
 
     // rows: limit/offset SAU filter params → bind index liên tục.
     // STT 19: cờ danh sách đen qua CONTROL_LIST_FLAG_JOIN (LATERAL vehicle_control_list).
@@ -355,8 +446,14 @@ export class VehicleHistoryService {
               u.email           AS owner_email,
               d.department_name AS owner_department`
       : '';
-    const rows: HistoryRow[] = await this.dataSource.manager.query(
-      `SELECT iot_device_events.id,
+    const [countRows, rows]: [CountRow[], HistoryRow[]] = await Promise.all([
+      this.loadCounts(
+        `${vehicleRegistrationJoin} ${ownerFilterJoin}`,
+        where,
+        params,
+      ),
+      this.dataSource.manager.query(
+        `SELECT iot_device_events.id,
               iot_device_events.payload_json->>'plateNumber'        AS plate_number,
               (iot_device_events.payload_json->>'channelId')::int   AS channel_id,
               -- [FIX 2026-08-11, B4] Ưu tiên gateDirection (channel_direction_map, giá trị
@@ -387,7 +484,10 @@ export class VehicleHistoryService {
                    AND z.deleted_at IS NULL
                  LIMIT 1)) AS zone_name
               ,${CAMERA_NAME_SQL} AS camera_name
-         FROM iot_device_events
+         FROM (
+          ${pageSql}
+         ) page_ids
+         JOIN iot_device_events ON iot_device_events.id = page_ids.id
          ${CONTROL_LIST_FLAG_JOIN}
          ${vehicleRegistrationJoin}
          ${ownerJoin}
@@ -395,11 +495,30 @@ export class VehicleHistoryService {
          LEFT JOIN iot_devices anpr_device ON anpr_device.id = iot_device_events.device_id
          LEFT JOIN zones event_zone ON event_zone.id = iot_device_events.zone_id
                                    AND event_zone.deleted_at IS NULL
-        WHERE ${where}
-        ORDER BY iot_device_events.event_time DESC
-        LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-      [...params, limit, offset],
-    );
+        ORDER BY iot_device_events.event_time DESC, iot_device_events.id DESC`,
+        [...pageParams, limit, offset],
+      ),
+    ]);
+
+    /** Số lượt thoả mọi ô lọc đang chọn, trừ ô `skip`. */
+    const matching = (skip?: FacetField) =>
+      countRows.filter((c) =>
+        (Object.keys(picked) as FacetField[]).every(
+          (field) =>
+            field === skip ||
+            picked[field]!.includes(c[FACET_COLUMNS[field]] as string),
+        ),
+      );
+    const total = matching().reduce((sum, c) => sum + c.n, 0);
+    const countBy = (field: FacetField) => {
+      const out: Record<string, number> = { '': 0 };
+      for (const c of matching(field)) {
+        out[''] += c.n;
+        const value = c[FACET_COLUMNS[field]];
+        if (value) out[value] = (out[value] ?? 0) + c.n;
+      }
+      return out;
+    };
 
     return {
       items: rows.map((r) => {
@@ -437,7 +556,20 @@ export class VehicleHistoryService {
         }
         return item;
       }),
-      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        ...(includeUserId && {
+          facets: {
+            matchState: countBy('matchState'),
+            vehicleType: countBy('vehicleType'),
+            cameraName: countBy('cameraName'),
+            zoneId: countBy('zoneId'),
+          },
+        }),
+      },
     };
   }
 }

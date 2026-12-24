@@ -76,7 +76,8 @@ export class AttendanceExcuseService {
     }
     const [record] = await this.dataSource.query(
       `SELECT attendance_status, is_late, left_early FROM attendance_records
-        WHERE meeting_id = $1 AND user_id = $2 ORDER BY updated_at DESC, created_at DESC LIMIT 1`,
+        WHERE meeting_id = $1 AND user_id = $2 AND attendance_status <> 'invalidated'
+        ORDER BY updated_at DESC, created_at DESC LIMIT 1`,
       [meetingId, userId],
     );
     if (record && record.attendance_status === 'present' && !record.is_late && !record.left_early) {

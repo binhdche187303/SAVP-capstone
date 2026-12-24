@@ -12,6 +12,13 @@ export interface NewAttendance {
 }
 
 /**
+ * Bản ghi camera nhìn thấy khi tìm theo (cuộc họp, người). Kết quả camera đã bị hủy vẫn tính, để
+ * camera không tự ghi lại điều người ta vừa bỏ; bản ghi tay đã bị hủy thì coi như chưa có.
+ */
+export const CAMERA_RECORD_FILTER = `NOT (attendance_status = 'invalidated' AND attendance_source = 'manual')
+             ORDER BY (attendance_status = 'invalidated')`;
+
+/**
  * Tạo bản ghi điểm danh nếu người này chưa có bản ghi nào trong cuộc họp; đã có thì trả null.
  * attendance_records không có ràng buộc duy nhất, nên camera, job đối soát và máy điểm danh
  * cùng thấy một người một lúc sẽ tạo hai bản ghi nếu không khóa. Khóa phải nằm ở câu lệnh
@@ -33,7 +40,10 @@ export async function insertAttendanceOnce(
        SELECT $1::uuid, $2::uuid, $8::varchar, 'camera', $3::timestamptz, $3::timestamptz,
               $7::timestamptz, true, $4::boolean, $5::int, $6::varchar
         WHERE NOT EXISTS (
-          SELECT 1 FROM attendance_records WHERE meeting_id = $1::uuid AND user_id = $2::uuid)
+          SELECT 1 FROM attendance_records
+           WHERE meeting_id = $1::uuid AND user_id = $2::uuid
+             AND (attendance_status <> 'invalidated'
+                  OR ($8::varchar <> 'kiosk' AND attendance_source <> 'manual')))
        RETURNING id`,
       [
         rec.meetingId,

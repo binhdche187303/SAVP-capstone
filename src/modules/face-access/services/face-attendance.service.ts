@@ -11,7 +11,10 @@ import {
 } from '../../../common/ports/visitor-face-event-hook.js';
 import { WebsocketService } from '../../websocket/websocket.service.js';
 import { PersonWatchlistCheckService } from '../../alerts/services/person-watchlist-check.service.js';
-import { insertAttendanceOnce } from '../../attendance/utils/insert-attendance-once.util.js';
+import {
+  CAMERA_RECORD_FILTER,
+  insertAttendanceOnce,
+} from '../../attendance/utils/insert-attendance-once.util.js';
 import {
   getAttendanceEarlyLeaveMinutes,
   getAttendanceLateGraceMinutes,
@@ -158,7 +161,7 @@ export class FaceAttendanceService implements FaceVerifyHook {
 
     // Upsert record (NC-3).
     const existing: Array<{ id: string }> = await this.dataSource.manager.query(
-      `SELECT id FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 LIMIT 1`,
+      `SELECT id FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 AND ${CAMERA_RECORD_FILTER} LIMIT 1`,
       [meetingId, userId],
     );
 
@@ -265,7 +268,8 @@ export class FaceAttendanceService implements FaceVerifyHook {
       check_out_time: Date | string | null;
     }> = await this.dataSource.manager.query(
       `SELECT id, check_in_time, check_out_time
-         FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 LIMIT 1`,
+         FROM attendance_records
+        WHERE meeting_id = $1 AND user_id = $2 AND attendance_status <> 'invalidated' LIMIT 1`,
       [meeting.id, userId],
     );
     const rec = rows[0];

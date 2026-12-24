@@ -61,21 +61,33 @@ export interface AccessLogPaginationDto {
   totalPages: number;
 }
 
+/** matched = đúng người đúng bối cảnh, unmatched = người quen sai phòng/giờ, stranger = không nhận ra. */
+export type IdentityStatus = 'matched' | 'unmatched' | 'stranger';
+
+/** Số lượt theo giá trị của một ô lọc; khóa '' là "Tất cả". */
+export type FacetCounts = Record<string, number>;
+
 export interface RoomAccessLogResponseDto {
   /** null ở route toàn hệ thống (GET /ivss/access-log). */
   roomId: string | null;
   /** null ở route toàn hệ thống. */
   roomName: string | null;
   date: string;
-  /**
-   * Tổng số event khớp bộ lọc (TOÀN BỘ, không chỉ trang hiện tại) — bằng
-   * `pagination.total`. Giữ tên cũ cho FE đang đọc field này.
-   */
+  /** Tổng lượt theo ngày/phòng/cuộc họp/tên, CHƯA áp bộ lọc hướng và trạng thái (thẻ số liệu). */
   totalEvents: number;
   /** Đếm trên TOÀN BỘ kết quả lọc, không phải chỉ trang hiện tại. */
   matchedCount: number;
   /** Đếm theo ngữ nghĩa `isUnmatched` (matchState 'unmatched*'), toàn bộ kết quả lọc. */
   unmatchedCount: number;
+  statusCounts: Record<IdentityStatus, number>;
+  /** Số cạnh từng lựa chọn; mỗi ô đếm theo các bộ lọc khác, bỏ qua chính nó. */
+  facets: { direction: FacetCounts; status: FacetCounts };
+  /** Số lượt sau khi áp đủ mọi bộ lọc. */
+  filteredEvents: number;
+  /** Số nhóm có từ 2 người (chỉ tính khi `grouped`). */
+  multiPersonGroups: number;
+  hasSimilarity: boolean;
+  /** `total` là số nhóm khi `grouped`, ngược lại là số lượt. */
   pagination: AccessLogPaginationDto;
   events: RoomAccessLogEventDto[];
 }

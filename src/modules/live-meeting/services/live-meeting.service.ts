@@ -12,7 +12,7 @@ import {
   BadRequestException,
   HttpException,
 } from '@nestjs/common';
-import { DataSource, In } from 'typeorm';
+import { DataSource, In, Not } from 'typeorm';
 import { lockRoomsForBooking } from '../../../common/utils/room-booking-lock.util.js';
 
 import {
@@ -2866,7 +2866,11 @@ export class LiveMeetingService {
       const arRepo = this.dataSource.getRepository(AttendanceRecordEntity);
       const attendanceRecord = await arRepo
         .findOne({
-          where: { meetingId, userId: mp.userId },
+          where: {
+            meetingId,
+            userId: mp.userId,
+            attendanceStatus: Not(AttendanceRecordStatus.INVALIDATED),
+          },
           order: { updatedAt: 'DESC' as any },
         })
         .catch(() => null);
@@ -3191,7 +3195,10 @@ export class LiveMeetingService {
       }
 
       // Fallback: attendance_events
-      if (!arStatus && !earliestCheckIn) {
+      const invalidated = records.some(
+        (r) => r.attendanceStatus === AttendanceRecordStatus.INVALIDATED,
+      );
+      if (!arStatus && !earliestCheckIn && !invalidated) {
         const eventResult = await attendanceEventRepo
           .createQueryBuilder('ae')
           .select('MIN(ae.eventTime)', 'minEventTime')
@@ -3421,6 +3428,7 @@ export class LiveMeetingService {
            FROM attendance_records
           WHERE meeting_id = $1::uuid
             AND user_id = $2::uuid
+            AND attendance_status <> 'invalidated'
           ORDER BY created_at ASC
           LIMIT 1
           FOR UPDATE`,

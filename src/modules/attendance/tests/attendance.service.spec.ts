@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import {
   NotFoundException,
   ForbiddenException,
@@ -369,6 +369,32 @@ describe('AttendanceService', () => {
   });
 
   // ===== T025: buildSummary =====
+  it('ghi tay Vắng mặt (không có giờ vào) lúc đang họp → hiện Vắng mặt ngay', () => {
+    const record = {
+      attendanceStatus: AttendanceRecordStatus.ABSENT,
+      checkInTime: null,
+    } as AttendanceRecordEntity;
+    expect(
+      service.deriveAttendanceStatus(record, MeetingStatus.IN_PROGRESS, new Date())
+        .attendanceStatus,
+    ).toBe('absent');
+  });
+
+  it('getParticipantsWithAttendance: bản ghi đã hủy hiệu lực coi như chưa có bản ghi', async () => {
+    participantRepo.find.mockResolvedValue([
+      { id: 'p', userId: 'u', user: { fullName: 'A' } } as never,
+    ]);
+    attendanceRepo.find.mockResolvedValue([]);
+    await service.getParticipantsWithAttendance('m');
+    expect(attendanceRepo.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          attendanceStatus: Not(AttendanceRecordStatus.INVALIDATED),
+        }),
+      }),
+    );
+  });
+
   describe('buildSummary', () => {
     it('should calculate summary correctly for mixed status', () => {
       const { AttendanceItemDto } = require('../dto/attendance-item.dto.js');

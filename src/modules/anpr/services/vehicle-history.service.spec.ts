@@ -26,11 +26,20 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
   let dsMock: any;
   let captured: Array<{ sql: string; params: any[] }>;
 
-  const wire = (rows: any[] = [row()], total = 1) => {
+  /** Câu đếm trả số lượt theo từng tổ hợp camera / cổng / loại xe / kết quả nhận diện. */
+  const group = (n: number, over: any = {}) => ({
+    match_state: 'matched',
+    vehicle_type: 'car',
+    zone_id: 'z1',
+    camera_name: 'Gate1-1',
+    n,
+    ...over,
+  });
+  const wire = (rows: any[] = [row()], total: number | any[] = 1) => {
     captured = [];
     dsMock.manager.query.mockImplementation((sql: string, params: any[]) => {
       captured.push({ sql, params });
-      if (sql.includes('COUNT(*)')) return Promise.resolve([{ total }]);
+      if (sql.includes('COUNT(*)')) return Promise.resolve(Array.isArray(total) ? total : [group(total)]);
       return Promise.resolve(rows);
     });
   };
@@ -67,7 +76,8 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
     wire();
     const r = await service.listAll(q());
     const sql = rowsCall()!.sql;
-    expect(sql).toContain('iot_device_events.event_type IN ($1, $2)');
+    expect(sql).toContain('iot_device_events.event_type = $1');
+    expect(sql).toContain('iot_device_events.event_type = $2');
     expect(sql).toContain("gate_zone.zone_type = 'gate'");
     expect(sql).not.toContain("payload_json->>'userId' = $");
     expect(sql).toContain(
@@ -88,11 +98,12 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
     expect(rowsCall()!.sql).toContain(cond);
   });
 
-  it('C1-isolation: event_type IN (ivss/camera_vehicle_event) (KHÔNG face)', async () => {
+  it('C1-isolation: chỉ event_type ivss/camera_vehicle_event (KHÔNG face)', async () => {
     wire();
     await service.listAll(q());
     const { sql, params } = rowsCall()!;
-    expect(sql).toContain('iot_device_events.event_type IN ($1, $2)');
+    expect(sql).toContain('iot_device_events.event_type = $1');
+    expect(sql).toContain('iot_device_events.event_type = $2');
     expect(params.slice(0, 2)).toEqual([
       'ivss_vehicle_event',
       'camera_vehicle_event',
@@ -372,22 +383,22 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
     ]);
   });
 
-  it('bind index listAll: matchState=$3, from=$4, LIMIT $5 OFFSET $6 (không lệch)', async () => {
+  it('bind index listAll: from=$3, matchState=$4, LIMIT $5 OFFSET $6 (không lệch)', async () => {
     wire();
     await service.listAll(
       q({ matchState: 'matched', from: '2026-06-01T00:00:00.000Z' }),
     );
     const c = rowsCall()!;
     expect(c.sql).toContain(
-      "iot_device_events.payload_json->>'matchState' = ANY($3::text[])",
+      "iot_device_events.payload_json->>'matchState' = ANY($4::text[])",
     );
-    expect(c.sql).toContain('iot_device_events.event_time >= $4');
+    expect(c.sql).toContain('iot_device_events.event_time >= $3');
     expect(c.sql).toContain('LIMIT $5 OFFSET $6');
     expect(c.params).toEqual([
       'ivss_vehicle_event',
       'camera_vehicle_event',
-      ['matched'],
       '2026-06-01T00:00:00.000Z',
+      ['matched'],
       20,
       0,
     ]);
@@ -397,6 +408,61 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
     wire();
     await service.listAll(q({ to: '2026-06-30T00:00:00.000Z' }));
     expect(rowsCall()!.sql).toContain('iot_device_events.event_time <= $3');
+  });
+
+  describe('đếm một lần, cắt trang trước', () => {
+    const groups = () => [
+      group(10),
+      group(4, { match_state: 'unmatched', camera_name: 'Gate2-1', zone_id: 'z2' }),
+      group(3, { match_state: 'unmatched', vehicle_type: 'motorbike' }),
+      group(2, { match_state: 'unmatched', vehicle_type: 'motorcycle', camera_name: null, zone_id: null }),
+    ];
+
+    it('một câu đếm cho tổng, 3 thẻ và số cạnh mọi ô lọc', async () => {
+      wire([row()], groups());
+      const r = await service.listAll(q({ matchState: 'unmatched', vehicleType: ['motorbike', 'motorcycle'] }));
+      expect(captured).toHaveLength(2);
+      expect(r.meta.total).toBe(5);
+      expect(r.meta.facets).toEqual({
+        matchState: { '': 5, unmatched: 5 },
+        vehicleType: { '': 9, car: 4, motorbike: 3, motorcycle: 2 },
+        cameraName: { '': 5, 'Gate1-1': 3 },
+        zoneId: { '': 5, z1: 3 },
+      });
+    });
+
+    it('lọc theo camera và cổng: tổng đúng bằng số lượt của camera/cổng đó', async () => {
+      wire([row()], groups());
+      expect((await service.listAll(q({ cameraName: 'Gate2-1' }))).meta.total).toBe(4);
+      expect((await service.listAll(q({ zoneId: ['z1', 'z2'] }))).meta.total).toBe(17);
+    });
+
+    it('lật trang hoặc đổi ô lọc → không đếm lại; đổi khoảng thời gian → đếm lại', async () => {
+      wire([row()], groups());
+      await service.listAll(q());
+      await service.listAll(q({ page: 2 }));
+      await service.listAll(q({ matchState: 'matched' }));
+      const counts = () => captured.filter((c) => c.sql.includes('COUNT(*)')).length;
+      expect(counts()).toBe(1);
+      await service.listAll(q({ from: '2026-06-01T00:00:00.000Z' }));
+      expect(counts()).toBe(2);
+    });
+
+    it('cắt trang TRƯỚC khi dò chủ xe, danh sách kiểm soát, tên cổng/camera', async () => {
+      wire();
+      await service.listAll(q());
+      const sql = rowsCall()!.sql;
+      const cut = sql.indexOf('LIMIT $3 OFFSET $4');
+      expect(cut).toBeGreaterThan(-1);
+      const beforeCut = sql.slice(sql.indexOf('FROM ('), cut);
+      for (const late of ['users u', 'departments', 'vehicle_control_list', 'event_zone'])
+        expect(beforeCut).not.toContain(late);
+    });
+
+    it('listForUser không trả số đếm theo camera/cổng', async () => {
+      wire();
+      expect((await service.listForUser('u1', q())).meta).not.toHaveProperty('facets');
+    });
   });
 
   it('meta total (COUNT, total=25 limit=20 → totalPages=2)', async () => {
@@ -474,12 +540,13 @@ describe('VehicleHistoryService (VHI-001 / UC7)', () => {
       const countSql = countCall()!.sql;
       const historySql = rowsCall()!.sql;
       for (const sql of [cameraSql, countSql, historySql]) {
-        expect(sql).toContain('gate_zone.id = iot_device_events.zone_id');
-        expect(sql).toContain('gate_zone.id = anpr_device.zone_id');
-        expect(sql).toContain("gate_map.config_json->>(iot_device_events.payload_json->>'channelId') = gate_zone.id::text");
-        expect(sql).toContain('ORDER BY camera.camera_name');
+        // Cấu hình cổng tra một lần cho cả câu (ARRAY(...)), không tra lại cho từng lượt xe.
+        expect(sql).toContain('iot_device_events.zone_id = ANY(ARRAY(');
+        expect(sql).toContain('iot_device_events.device_id = ANY(ARRAY(');
+        expect(sql).toContain("iot_device_events.payload_json->>'channelId' = ANY(ARRAY(");
+        expect(sql).toContain("gate_zone.zone_type = 'gate'");
       }
-      expect(countCall()!.params).toContainEqual(['Gate2A-3', 'Cong 1 huong vao']);
+      expect(rowsCall()!.params).toContainEqual(['Gate2A-3', 'Cong 1 huong vao']);
     });
   });
 });

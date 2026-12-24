@@ -1,10 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ShortCache } from '../../../common/utils/short-cache.util.js';
 import type { ListUnknownVehiclesQueryDto } from '../dto/list-unknown-vehicles-query.dto.js';
 import {
   CONTROL_LIST_FLAG_COLUMNS,
   CONTROL_LIST_FLAG_JOIN,
 } from '../utils/control-list-flag.sql.js';
+import {
+  NOT_PEDESTRIAN_SQL,
+  VEHICLE_EVENT_TYPES,
+  vehicleArms,
+  vehiclePageSql,
+} from '../utils/vehicle-event.sql.js';
 
 interface UnknownRow {
   id: string;
@@ -21,20 +28,8 @@ interface UnknownRow {
   camera_name: string | null;
   sighting_count?: number | null;
 }
-interface CountRow {
-  total: number;
-}
-
-const VEHICLE_EVENT_TYPES = ['ivss_vehicle_event', 'camera_vehicle_event'];
-const VEHICLE_EVENT_TYPE_SQL = VEHICLE_EVENT_TYPES.map(
-  (_, idx) => `$${idx + 1}`,
-).join(', ');
-
-/**
- * Camera nhận diện cả người đi bộ (vehicleType = 'pedestrian') — không có biển số nên loại khỏi
- * mọi màn kiểm soát xe (danh sách, số đếm, phân trang). Chuỗi cố định, không có input người dùng.
- */
-const NOT_PEDESTRIAN_SQL = `LOWER(COALESCE(iot_device_events.payload_json->>'vehicleType', '')) <> 'pedestrian'`;
+/** Một dòng duy nhất: mọi số đếm của màn (xem loadCounts). */
+type CountRow = Partial<Record<string, number | null>>;
 
 export interface PaginationMeta {
   page: number;
@@ -103,6 +98,8 @@ export interface UnknownVehicleItem {
  */
 @Injectable()
 export class VehicleUnknownService {
+  private readonly counts = new ShortCache<CountRow[]>(10_000);
+
   constructor(private readonly dataSource: DataSource) {}
 
   async listUnknown(query: ListUnknownVehiclesQueryDto): Promise<{
@@ -116,11 +113,10 @@ export class VehicleUnknownService {
     const offset = (page - 1) * limit;
 
     // WHERE base = literal (KHÔNG user input). Time-range build động → bind ($1, $2...).
-    // `iot_device_events.` prefix BẮT BUỘC (KHÔNG chỉ để rõ ràng) — dùng chung cho cả
-    // COUNT (không JOIN) lẫn rows (có LATERAL vehicle_control_list tham chiếu thẳng
-    // iot_device_events.*). Xem VehicleHistoryService cho lý do đầy đủ.
+    // `iot_device_events.` prefix BẮT BUỘC (KHÔNG chỉ để rõ ràng) — LATERAL
+    // vehicle_control_list tham chiếu thẳng iot_device_events.*. Xem VehicleHistoryService.
     const params: unknown[] = [...VEHICLE_EVENT_TYPES];
-    let where = `iot_device_events.event_type IN (${VEHICLE_EVENT_TYPE_SQL}) AND ${NOT_PEDESTRIAN_SQL} AND iot_device_events.payload_json->>'matchState' = 'unmatched'`;
+    let where = `${NOT_PEDESTRIAN_SQL} AND iot_device_events.payload_json->>'matchState' = 'unmatched'`;
     if (query.from) {
       params.push(query.from);
       where += ` AND iot_device_events.event_time >= $${params.length}`;
@@ -134,59 +130,51 @@ export class VehicleUnknownService {
       params.push(`%${plateQuery}%`);
       where += ` AND REGEXP_REPLACE(UPPER(COALESCE(iot_device_events.payload_json->>'plateNumber', '')), '[^A-Z0-9]', '', 'g') LIKE $${params.length}`;
     }
-    // Điều kiện trước bộ lọc hướng — dùng đếm số lượt theo từng hướng (faceted count).
-    const preDirectionWhere = where;
-    const preDirectionParams = [...params];
-    if (query.direction) {
-      params.push(DIRECTION_VALUES[query.direction]);
-      where += ` AND ${DIRECTION_SQL} = ANY($${params.length}::text[])`;
-    }
-    // Số liệu thống kê tính trên bộ lọc cơ bản (trước bộ lọc danh sách kiểm soát) để thẻ
-    // "Thuộc danh sách kiểm soát" luôn cho thấy tỷ lệ trên tổng.
-    const baseWhere = where;
-    const baseParams = [...params];
+    const directionCondition = query.direction
+      ? `${DIRECTION_SQL} = ANY($${params.push(DIRECTION_VALUES[query.direction])}::text[])`
+      : 'TRUE';
     // Bộ lọc danh sách kiểm soát cần JOIN vehicle_control_list (cột vcl.list_type).
-    const needsFlagJoin = !!query.flag;
     const flagCondition =
       query.flag === 'controlled'
-        ? ' AND vcl.list_type IS NOT NULL'
+        ? 'vcl.list_type IS NOT NULL'
         : query.flag === 'normal'
-          ? ' AND vcl.list_type IS NULL'
-          : '';
-    where += flagCondition;
-
-    // Chế độ gom theo biển (thẻ "Biển số khác nhau" / "Xuất hiện nhiều lần"): mỗi biển 1 dòng —
-    // lần xuất hiện gần nhất — kèm tổng số lần xuất hiện trong phạm vi bộ lọc hiện tại.
-    const view = query.view;
-    const pickJoin = view
-      ? `JOIN (
-           SELECT DISTINCT ON (scoped.plate) scoped.id, scoped.sighting_count
-             FROM (
-               SELECT iot_device_events.id,
-                      iot_device_events.payload_json->>'plateNumber' AS plate,
-                      iot_device_events.event_time,
-                      COUNT(*) OVER (PARTITION BY iot_device_events.payload_json->>'plateNumber') AS sighting_count
-                 FROM iot_device_events
-                 ${needsFlagJoin ? CONTROL_LIST_FLAG_JOIN : ''}
-                WHERE ${where}
-             ) scoped
-            ${view === 'repeat' ? 'WHERE scoped.sighting_count > 1' : ''}
-            ORDER BY scoped.plate, scoped.event_time DESC
-         ) pick ON pick.id = iot_device_events.id`
-      : '';
-
-    // total: COUNT cùng WHERE (KHÔNG limit/offset).
-    const countRows: CountRow[] = await this.dataSource.manager.query(
-      `SELECT COUNT(*)::int AS total FROM iot_device_events ${needsFlagJoin ? CONTROL_LIST_FLAG_JOIN : ''} ${pickJoin} WHERE ${where}`,
-      params,
-    );
-    const total = countRows[0]?.total ?? 0;
+          ? 'vcl.list_type IS NULL'
+          : 'TRUE';
+    const pageJoins = query.flag ? CONTROL_LIST_FLAG_JOIN : '';
+    const pageWhere = `${where} AND ${directionCondition} AND ${flagCondition}`;
 
     // rows: thêm limit/offset SAU params động → bind index liên tục.
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
-    const rows: UnknownRow[] = await this.dataSource.manager.query(
-      `SELECT iot_device_events.id,
+
+    // Chế độ gom theo biển (thẻ "Biển số khác nhau" / "Xuất hiện nhiều lần"): mỗi biển 1 dòng —
+    // lần xuất hiện gần nhất — kèm tổng số lần xuất hiện trong phạm vi bộ lọc hiện tại.
+    const view = query.view;
+    const pageSql = view
+      ? `SELECT latest.id, latest.sighting_count FROM (
+           SELECT DISTINCT ON (scoped.plate) scoped.id, scoped.event_time, scoped.sighting_count
+             FROM (
+               SELECT seen.*, COUNT(*) OVER (PARTITION BY seen.plate) AS sighting_count
+                 FROM (
+          ${vehicleArms(
+            `iot_device_events.id, iot_device_events.event_time,
+                  iot_device_events.payload_json->>'plateNumber' AS plate`,
+            pageJoins,
+            pageWhere,
+          )}
+                 ) seen
+             ) scoped
+            ${view === 'repeat' ? 'WHERE scoped.sighting_count > 1' : ''}
+            ORDER BY scoped.plate, scoped.event_time DESC, scoped.id DESC
+          ) latest
+          ORDER BY latest.event_time DESC, latest.id DESC
+          LIMIT $${limitIdx} OFFSET $${offsetIdx}`
+      : vehiclePageSql(pageJoins, pageWhere, limitIdx, offsetIdx);
+
+    const [countRows, rows]: [CountRow[], UnknownRow[]] = await Promise.all([
+      this.loadCounts(where, directionCondition, flagCondition, params),
+      this.dataSource.manager.query(
+        `SELECT iot_device_events.id,
               iot_device_events.payload_json->>'plateNumber'        AS plate_number,
               (iot_device_events.payload_json->>'channelId')::int   AS channel_id,
               -- [FIX 2026-08-11, B4] Ưu tiên gateDirection (channel_direction_map, giá trị
@@ -201,7 +189,7 @@ export class VehicleUnknownService {
               iot_device_events.payload_json->>'plateColor'         AS plate_color,
               iot_device_events.payload_json->>'vehicleType'        AS vehicle_type,
               ${CONTROL_LIST_FLAG_COLUMNS}
-              ,${view ? 'pick.sighting_count::int' : 'NULL::int'} AS sighting_count
+              ,${view ? 'page_ids.sighting_count::int' : 'NULL::int'} AS sighting_count
               ,COALESCE(event_zone.zone_name, (SELECT z.zone_name
                   FROM system_configs sc
                   JOIN zones z ON z.id::text = sc.config_json->>(iot_device_events.payload_json->>'channelId')
@@ -216,78 +204,41 @@ export class VehicleUnknownService {
                    AND sc.is_active = true
                    AND camera.mapped_channel = iot_device_events.payload_json->>'channelId'
                  LIMIT 1), NULLIF(anpr_device.device_name, '')) AS camera_name
-         FROM iot_device_events
+         FROM (
+          ${pageSql}
+         ) page_ids
+         JOIN iot_device_events ON iot_device_events.id = page_ids.id
          ${CONTROL_LIST_FLAG_JOIN}
-         ${pickJoin}
          LEFT JOIN iot_devices anpr_device ON anpr_device.id = iot_device_events.device_id
          LEFT JOIN zones event_zone ON event_zone.id = iot_device_events.zone_id
                                    AND event_zone.deleted_at IS NULL
-        WHERE ${where}
-        ORDER BY iot_device_events.event_time DESC
-        LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-      [...params, limit, offset],
+        ORDER BY iot_device_events.event_time DESC, iot_device_events.id DESC`,
+        [...params, limit, offset],
+      ),
+    ]);
+
+    const count = (key: string) => Number(countRows[0]?.[key] ?? 0);
+    const total = count(
+      view === 'distinct'
+        ? 'plate_groups'
+        : view === 'repeat'
+          ? 'plate_groups_repeat'
+          : 'total',
     );
-
-    // Thẻ số liệu: tổng lượt, lượt thuộc danh sách kiểm soát, số biển khác nhau, số biển lặp lại.
-    const statRows: Array<Record<string, number | string | null>> =
-      await this.dataSource.manager.query(
-        `SELECT COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE base.list_type IS NOT NULL)::int AS controlled,
-              COUNT(DISTINCT base.plate)::int AS distinct_plates,
-              COUNT(DISTINCT base.plate) FILTER (WHERE base.plate_count > 1)::int AS repeat_plates
-         FROM (
-           SELECT iot_device_events.payload_json->>'plateNumber' AS plate,
-                  vcl.list_type,
-                  COUNT(*) OVER (PARTITION BY iot_device_events.payload_json->>'plateNumber') AS plate_count
-             FROM iot_device_events
-             ${CONTROL_LIST_FLAG_JOIN}
-            WHERE ${baseWhere}
-         ) base`,
-        baseParams,
-      );
-    const stat = statRows[0] ?? {};
+    // Thẻ số liệu tính TRƯỚC bộ lọc danh sách kiểm soát, để thẻ "Thuộc danh sách kiểm soát"
+    // luôn cho thấy tỷ lệ trên tổng.
     const stats: UnknownVehicleStats = {
-      total: Number(stat.total ?? 0),
-      controlled: Number(stat.controlled ?? 0),
-      distinctPlates: Number(stat.distinct_plates ?? 0),
-      repeatPlates: Number(stat.repeat_plates ?? 0),
+      total: count('stat_total'),
+      controlled: count('stat_controlled'),
+      distinctPlates: count('distinct_plates'),
+      repeatPlates: count('repeat_plates'),
     };
-
-    // Số đếm cạnh từng lựa chọn của bộ lọc (faceted): mỗi ô đếm theo các bộ lọc KHÁC, bỏ qua chính nó.
-    // Mảng hướng là hằng số trong code (không phải dữ liệu người dùng).
-    const inValues = DIRECTION_VALUES.in.map((v) => `'${v}'`).join(', ');
-    const outValues = DIRECTION_VALUES.out.map((v) => `'${v}'`).join(', ');
-    const directionRows: Array<Record<string, number | null>> =
-      await this.dataSource.manager.query(
-        `SELECT COUNT(*)::int AS dir_all,
-              COUNT(*) FILTER (WHERE ${DIRECTION_SQL} IN (${inValues}))::int AS dir_in,
-              COUNT(*) FILTER (WHERE ${DIRECTION_SQL} IN (${outValues}))::int AS dir_out
-         FROM iot_device_events
-         ${needsFlagJoin ? CONTROL_LIST_FLAG_JOIN : ''}
-        WHERE ${preDirectionWhere}${flagCondition}`,
-        preDirectionParams,
-      );
-    const viewRows: Array<Record<string, number | null>> =
-      await this.dataSource.manager.query(
-        `SELECT COUNT(*)::int AS view_all,
-              COUNT(DISTINCT scoped.plate)::int AS view_distinct,
-              COUNT(DISTINCT scoped.plate) FILTER (WHERE scoped.plate_count > 1)::int AS view_repeat
-         FROM (
-           SELECT iot_device_events.payload_json->>'plateNumber' AS plate,
-                  COUNT(*) OVER (PARTITION BY iot_device_events.payload_json->>'plateNumber') AS plate_count
-             FROM iot_device_events
-             ${needsFlagJoin ? CONTROL_LIST_FLAG_JOIN : ''}
-            WHERE ${where}
-         ) scoped`,
-        params,
-      );
-    const dir = directionRows[0] ?? {};
-    const vw = viewRows[0] ?? {};
+    // Số cạnh từng lựa chọn (faceted): mỗi ô đếm theo các bộ lọc KHÁC, bỏ qua chính nó.
     const facets: UnknownVehicleFacets = {
       direction: {
-        all: Number(dir.dir_all ?? 0),
-        in: Number(dir.dir_in ?? 0),
-        out: Number(dir.dir_out ?? 0),
+        all: count('dir_all'),
+        in: count('dir_in'),
+        out: count('dir_out'),
       },
       flag: {
         all: stats.total,
@@ -295,9 +246,9 @@ export class VehicleUnknownService {
         normal: Math.max(0, stats.total - stats.controlled),
       },
       view: {
-        all: Number(vw.view_all ?? 0),
-        distinct: Number(vw.view_distinct ?? 0),
-        repeat: Number(vw.view_repeat ?? 0),
+        all: count('total'),
+        distinct: count('view_distinct'),
+        repeat: count('view_repeat'),
       },
     };
 
@@ -321,5 +272,56 @@ export class VehicleUnknownService {
       })),
       meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
+  }
+
+  /**
+   * Mọi số đếm của màn trong MỘT lần đọc: gom theo biển trước, mỗi biển mang số lượt của từng
+   * phạm vi lọc (stat = chưa lọc danh sách kiểm soát, dir = chưa lọc hướng, full = lọc đủ).
+   * Lượt không đọc được biển (plate NULL) có tính vào số lượt, không tính vào "biển số khác nhau".
+   */
+  private loadCounts(
+    where: string,
+    directionCondition: string,
+    flagCondition: string,
+    params: unknown[],
+  ): Promise<CountRow[]> {
+    const inList = (values: string[]) => values.map((v) => `'${v}'`).join(', ');
+    const sql = `WITH seen AS (
+          ${vehicleArms(
+            `iot_device_events.payload_json->>'plateNumber' AS plate,
+              ${DIRECTION_SQL} AS direction,
+              vcl.list_type IS NOT NULL AS listed,
+              COALESCE(${directionCondition}, false) AS dir_ok,
+              ${flagCondition} AS flag_ok`,
+            CONTROL_LIST_FLAG_JOIN,
+            where,
+          )}
+         ), plates AS (
+           SELECT plate,
+                  COUNT(*) FILTER (WHERE dir_ok) AS stat_n,
+                  COUNT(*) FILTER (WHERE dir_ok AND listed) AS controlled_n,
+                  COUNT(*) FILTER (WHERE flag_ok) AS dir_n,
+                  COUNT(*) FILTER (WHERE flag_ok AND direction IN (${inList(DIRECTION_VALUES.in)})) AS in_n,
+                  COUNT(*) FILTER (WHERE flag_ok AND direction IN (${inList(DIRECTION_VALUES.out)})) AS out_n,
+                  COUNT(*) FILTER (WHERE dir_ok AND flag_ok) AS full_n
+             FROM seen
+            GROUP BY plate
+         )
+         SELECT COALESCE(SUM(full_n), 0)::int AS total,
+                COALESCE(SUM(stat_n), 0)::int AS stat_total,
+                COALESCE(SUM(controlled_n), 0)::int AS stat_controlled,
+                COUNT(plate) FILTER (WHERE stat_n > 0)::int AS distinct_plates,
+                COUNT(plate) FILTER (WHERE stat_n > 1)::int AS repeat_plates,
+                COALESCE(SUM(dir_n), 0)::int AS dir_all,
+                COALESCE(SUM(in_n), 0)::int AS dir_in,
+                COALESCE(SUM(out_n), 0)::int AS dir_out,
+                COUNT(plate) FILTER (WHERE full_n > 0)::int AS view_distinct,
+                COUNT(plate) FILTER (WHERE full_n > 1)::int AS view_repeat,
+                COUNT(*) FILTER (WHERE full_n > 0)::int AS plate_groups,
+                COUNT(*) FILTER (WHERE full_n > 1)::int AS plate_groups_repeat
+           FROM plates`;
+    return this.counts.get(JSON.stringify([sql, params]), () =>
+      this.dataSource.manager.query(sql, params),
+    );
   }
 }

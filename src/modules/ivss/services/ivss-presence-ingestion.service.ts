@@ -13,7 +13,10 @@ import { StorageService } from '../../storage/storage.service.js';
 import { RestrictedZoneIntrusionService } from '../../restricted-zone/services/restricted-zone-intrusion.service.js';
 import { saveEventSnapshot } from '../../../common/utils/save-event-snapshot.util.js';
 import { getAttendanceLateGraceMinutes } from '../../attendance/utils/get-late-grace-minutes.util.js';
-import { insertAttendanceOnce } from '../../attendance/utils/insert-attendance-once.util.js';
+import {
+  CAMERA_RECORD_FILTER,
+  insertAttendanceOnce,
+} from '../../attendance/utils/insert-attendance-once.util.js';
 import {
   IVSS_CHANNEL_PRESENCE_ZONE_MAP_KEY,
   type PresenceSkippedReason,
@@ -990,7 +993,7 @@ export class IvssPresenceIngestionService implements IvssEventHandlerPort {
 
       const existing: Array<{ id: string }> =
         await this.dataSource.manager.query(
-          `SELECT id FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 LIMIT 1`,
+          `SELECT id FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 AND ${CAMERA_RECORD_FILTER} LIMIT 1`,
           [input.meetingId, input.userId],
         );
 

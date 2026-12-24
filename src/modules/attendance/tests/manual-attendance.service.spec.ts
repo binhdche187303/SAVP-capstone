@@ -510,6 +510,30 @@ describe('ManualAttendanceService (UC-B21)', () => {
       });
     });
 
+    it('bản ghi đã hủy hiệu lực không chặn việc ghi lại', async () => {
+      attendanceRepo.findOne.mockImplementation((o) =>
+        Promise.resolve(
+          JSON.stringify(o.where).includes('invalidated')
+            ? null
+            : makeRecord({
+                attendanceStatus: AttendanceRecordStatus.INVALIDATED,
+              }),
+        ),
+      );
+      asRoles(['SYSTEM_ADMIN']);
+      meetingRepo.findOne.mockResolvedValue(makeMeeting());
+      participantRepo.findOne.mockResolvedValue(makeParticipant());
+      const r = await service.createManual(
+        'meeting-uuid-1',
+        { userId: TARGET_USER, attendanceStatus: 'present' },
+        'sysadmin',
+      );
+      expect(r.attendanceStatus).toBe('present');
+      expect(attendanceRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ isPresent: true }),
+      );
+    });
+
     it('Đến muộn: số phút tính theo giờ đến', async () => {
       const res = await mark({
         attendanceStatus: 'late',
@@ -642,6 +666,45 @@ describe('ManualAttendanceService (UC-B21)', () => {
 
   // ============ updateStatus ============
   describe('updateStatus', () => {
+    it('ghi lại người sửa để camera và máy điểm danh không ghi đè, có mặt theo đúng trạng thái', async () => {
+      attendanceRepo.findOne.mockResolvedValue(
+        makeRecord({ verifiedBy: null, verifiedAt: null, isPresent: true }),
+      );
+      meetingRepo.findOne.mockResolvedValue(makeMeeting());
+      asRoles(['SYSTEM_ADMIN']);
+      await service.updateStatus(
+        'meeting-uuid-1',
+        'record-uuid-1',
+        { attendanceStatus: 'absent' },
+        ACTOR_ADMIN,
+      );
+      expect(attendanceRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          verifiedBy: ACTOR_ADMIN,
+          verifiedAt: expect.any(Date),
+          isPresent: false,
+        }),
+      );
+    });
+
+    it('bản ghi đã hủy hiệu lực thì không sửa được nữa', async () => {
+      attendanceRepo.findOne.mockResolvedValue(
+        makeRecord({ attendanceStatus: AttendanceRecordStatus.INVALIDATED }),
+      );
+      meetingRepo.findOne.mockResolvedValue(makeMeeting());
+      asRoles(['SYSTEM_ADMIN']);
+      await expectErr(
+        service.updateStatus(
+          'meeting-uuid-1',
+          'record-uuid-1',
+          { attendanceStatus: 'present' },
+          ACTOR_ADMIN,
+        ),
+        ConflictException,
+        'ALREADY_INVALIDATED',
+      );
+    });
+
     it('AC-003 happy: đổi status absent→late', async () => {
       asHost();
       meetingRepo.findOne.mockResolvedValue(makeMeeting());
@@ -898,6 +961,93 @@ describe('ManualAttendanceService (UC-B21)', () => {
           }),
         }),
       );
+    });
+
+    describe('trở về trước khi ghi tay', () => {
+      const seenAt = past('2020-01-01T09:25:00Z');
+      const cancel = async (
+        record: AttendanceRecordEntity,
+        rejected: AttendanceRecordEntity | null = null,
+      ) => {
+        attendanceRepo.findOne
+          .mockResolvedValueOnce(record)
+          .mockResolvedValueOnce(rejected);
+        meetingRepo.findOne.mockResolvedValue(makeMeeting());
+        asRoles(['SYSTEM_ADMIN']);
+        await service.invalidate(
+          'meeting-uuid-1',
+          'record-uuid-1',
+          { reason: 'ghi nhầm' },
+          'sysadmin',
+        );
+        return attendanceRepo.save.mock.calls[0][0] as AttendanceRecordEntity;
+      };
+
+      it('bản ghi camera đã bị sửa tay → về kết quả của camera', async () => {
+        const saved = await cancel(
+          makeRecord({
+            checkInMethod: CheckInMethod.DOOR_CAMERA,
+            attendanceSource: AttendanceSource.CAMERA,
+            checkInTime: past(),
+            firstDetectedAt: seenAt,
+            verifiedBy: ACTOR_HOST,
+            note: 'sửa tay',
+            violationRuleCode: 'LATE',
+          }),
+        );
+        expect(saved).toMatchObject({
+          attendanceStatus: 'late',
+          isLate: true,
+          lateMinutes: 25,
+          leftEarly: false,
+          isPresent: true,
+          checkInTime: seenAt,
+          checkInMethod: 'door_camera',
+          attendanceSource: 'camera',
+          verifiedBy: null,
+          verifiedAt: null,
+          note: null,
+          violationRuleCode: null,
+        });
+        expect(auditLogs.logAction).toHaveBeenCalledWith(
+          expect.objectContaining({
+            metadataJson: expect.objectContaining({ restoredFromCamera: true }),
+          }),
+        );
+      });
+
+      it('ghi tay trước rồi camera mới thấy → cũng về kết quả của camera', async () => {
+        const saved = await cancel(makeRecord({ firstDetectedAt: seenAt }));
+        expect(saved).toMatchObject({
+          attendanceStatus: 'late',
+          checkInMethod: 'door_camera',
+          attendanceSource: 'camera',
+        });
+      });
+
+      it('camera chưa thấy → hủy hẳn', async () => {
+        const saved = await cancel(makeRecord({ firstDetectedAt: null }));
+        expect(saved.attendanceStatus).toBe('invalidated');
+      });
+
+      it('kết quả camera chưa ai sửa → hủy hẳn, không tính lại từ camera', async () => {
+        const saved = await cancel(
+          makeRecord({
+            attendanceSource: AttendanceSource.CAMERA,
+            firstDetectedAt: seenAt,
+            verifiedBy: null,
+          }),
+        );
+        expect(saved.attendanceStatus).toBe('invalidated');
+      });
+
+      it('kết quả camera của người này đã bị hủy từ trước → không lấy lại', async () => {
+        const saved = await cancel(
+          makeRecord({ firstDetectedAt: seenAt }),
+          makeRecord({ id: 'bo', attendanceStatus: AttendanceRecordStatus.INVALIDATED }),
+        );
+        expect(saved.attendanceStatus).toBe('invalidated');
+      });
     });
   });
 });

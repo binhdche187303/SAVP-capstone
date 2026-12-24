@@ -175,7 +175,8 @@ export class AttendanceKioskRepository {
     const rows: KioskRecord[] = await this.dataSource.query(
       `SELECT id::text AS "id", is_present AS "isPresent", verified_by IS NOT NULL AS "confirmed",
               check_in_time AS "checkInTime"
-         FROM attendance_records WHERE meeting_id = $1 AND user_id = $2
+         FROM attendance_records
+        WHERE meeting_id = $1 AND user_id = $2 AND attendance_status <> 'invalidated'
         ORDER BY is_present DESC, check_in_time NULLS LAST LIMIT 1`,
       [meetingId, userId],
     );

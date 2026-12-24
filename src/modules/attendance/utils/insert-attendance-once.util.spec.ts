@@ -34,6 +34,13 @@ describe('insertAttendanceOnce', () => {
     expect(outside).not.toHaveBeenCalled();
   });
 
+  it('bản ghi đã hủy: camera chỉ ghi lại khi bản bị hủy là ghi tay; máy điểm danh luôn ghi lại', async () => {
+    const { calls } = await run([{ id: 'rec' }]);
+    expect(calls[1][0]).toMatch(
+      /attendance_status <> 'invalidated'\s+OR \(\$8::varchar <> 'kiosk' AND attendance_source <> 'manual'\)/,
+    );
+  });
+
   it('đã có bản ghi → null', async () => {
     expect((await run([])).id).toBeNull();
   });

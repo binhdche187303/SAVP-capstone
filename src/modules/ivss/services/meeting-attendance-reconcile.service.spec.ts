@@ -177,6 +177,57 @@ describe('MeetingAttendanceReconcileService', () => {
     });
   });
 
+  describe('gắn lại lượt camera vào đúng cuộc họp', () => {
+    const relinks = () =>
+      calls.filter((c) => c.sql.includes('UPDATE iot_device_events'));
+    const seen = (unlinked: string[] | null) => {
+      sightings = [
+        {
+          user_id: 'u1',
+          first_at: new Date('2026-12-18T08:27:00Z'),
+          last_at: new Date('2026-12-18T08:34:00Z'),
+          device_id: 'bridge',
+          unlinked_ids: unlinked,
+        },
+      ];
+    };
+
+    it('lượt đang gắn cuộc họp khác hoặc chưa gắn → chuyển về cuộc họp của người đó', async () => {
+      seen(['ev-1', 'ev-2']);
+      await service.reconcile();
+      expect(relinks()).toHaveLength(1);
+      expect(relinks()[0].params).toEqual([
+        ['ev-1', 'ev-2'],
+        'm-a102',
+        ROOM_A102,
+      ]);
+      expect(relinks()[0].sql).toContain("'matchState', 'matched'");
+    });
+
+    it('đã có bản ghi điểm danh → vẫn gắn lại lượt camera', async () => {
+      existing = [{ id: 'rec-old' }];
+      seen(['ev-1']);
+      await service.reconcile();
+      expect(relinks()).toHaveLength(1);
+    });
+
+    it('mọi lượt đã gắn đúng → không ghi gì', async () => {
+      seen(null);
+      await service.reconcile();
+      expect(relinks()).toHaveLength(0);
+    });
+
+    it('không lấy lượt đã được tính cho một cuộc họp khác của chính người đó', async () => {
+      await service.reconcile();
+      const q = calls.find((c) =>
+        c.sql.includes('FROM meeting_participants mp'),
+      )!;
+      expect(q.sql).toMatch(
+        /FILTER \(\s*WHERE e\.meeting_id IS NULL\s+OR e\.payload_json->>'matchState' IS DISTINCT FROM 'matched'\s*\)/,
+      );
+    });
+  });
+
   it('máy điểm danh vừa ghi trước → không đếm, không thêm sự kiện', async () => {
     sightings = [
       { user_id: 'u1', first_at: start, last_at: start, device_id: 'bridge' },

@@ -142,7 +142,7 @@ export class ManagerSummaryService {
           FROM meeting_participants mp
           INNER JOIN meetings m ON m.id = mp.meeting_id
           INNER JOIN users u ON u.id = mp.user_id
-          LEFT JOIN attendance_records ar ON ar.meeting_id = m.id AND ar.user_id = mp.user_id
+          LEFT JOIN attendance_records ar ON ar.meeting_id = m.id AND ar.user_id = mp.user_id AND ar.attendance_status <> 'invalidated'
           WHERE m.status = 'completed'
             AND m.deleted_at IS NULL
             AND mp.invitation_status <> 'declined'

@@ -26,12 +26,12 @@ describe('VehicleUnknownService (VUN-001 / UC6)', () => {
     captured = [];
     dsMock.manager.query.mockImplementation((sql: string, params: any[]) => {
       captured.push({ sql, params });
-      if (sql.includes('COUNT(*)')) return Promise.resolve([{ total }]);
+      if (sql.includes('AS stat_total')) return Promise.resolve([{ total }]);
       return Promise.resolve(rows);
     });
   };
 
-  const countCall = () => captured.find((c) => c.sql.includes('COUNT(*)'));
+  const countCall = () => captured.find((c) => c.sql.includes('AS stat_total'));
   const rowsCall = () =>
     captured.find((c) =>
       c.sql.includes('ORDER BY iot_device_events.event_time DESC'),
@@ -101,7 +101,8 @@ describe('VehicleUnknownService (VUN-001 / UC6)', () => {
     wire();
     await service.listUnknown(q());
     const { sql, params } = rowsCall()!;
-    expect(sql).toContain('iot_device_events.event_type IN ($1, $2)');
+    expect(sql).toContain('iot_device_events.event_type = $1');
+    expect(sql).toContain('iot_device_events.event_type = $2');
     expect(params.slice(0, 2)).toEqual([
       'ivss_vehicle_event',
       'camera_vehicle_event',
@@ -165,12 +166,6 @@ describe('VehicleUnknownService (VUN-001 / UC6)', () => {
       const r = await service.listUnknown(q());
       expect(r.items[0].isBlacklisted).toBe(false);
       expect(r.items[0].listType).toBeNull();
-    });
-
-    it('COUNT query KHÔNG cần JOIN (isBlacklisted không phải filter, chỉ hiển thị)', async () => {
-      wire();
-      await service.listUnknown(q());
-      expect(countCall()!.sql).not.toContain('vehicle_control_list');
     });
   });
 
@@ -238,7 +233,7 @@ describe('VehicleUnknownService (VUN-001 / UC6)', () => {
         20,
         0,
       ]);
-      // COUNT dùng CÙNG WHERE params (KHÔNG limit/offset).
+      // Câu đếm dùng CÙNG WHERE params (KHÔNG limit/offset).
       expect(countCall()!.params).toEqual([
         'ivss_vehicle_event',
         'camera_vehicle_event',
@@ -264,7 +259,7 @@ describe('VehicleUnknownService (VUN-001 / UC6)', () => {
 
   it('query rỗng (KHÔNG page/limit) → default 1/20; COUNT [] → total 0', async () => {
     dsMock.manager.query.mockImplementation((sql: string) => {
-      if (sql.includes('COUNT(*)')) return Promise.resolve([]); // empty → ?? 0
+      if (sql.includes('AS stat_total')) return Promise.resolve([]); // empty → ?? 0
       return Promise.resolve([]);
     });
     const r = await service.listUnknown({} as any);
@@ -277,7 +272,7 @@ describe('VehicleUnknownService (VUN-001 / UC6)', () => {
     wire();
     await service.listUnknown(q({ from: '2026-06-01T00:00:00.000Z' }));
     for (const c of captured) {
-      expect(c.sql).toMatch(/^\s*SELECT/);
+      expect(c.sql).toMatch(/^\s*(SELECT|WITH)/);
       expect(c.sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i);
       // giá trị from qua bind param, KHÔNG nối chuỗi vào SQL.
       expect(c.sql).not.toContain('2026-06-01');
@@ -286,8 +281,6 @@ describe('VehicleUnknownService (VUN-001 / UC6)', () => {
 
   // ── Bộ lọc + thẻ số liệu của tab "Biển số lạ" ──
   describe('bộ lọc biển số / hướng / danh sách kiểm soát + stats', () => {
-    const statsCall = () => captured.find((c) => c.sql.includes('distinct_plates'));
-
     it('q: chuẩn hoá biển số (bỏ dấu gạch/chấm, viết hoa) và bind qua tham số', async () => {
       wire();
       await service.listUnknown(q({ q: '59m-323.27' }));
@@ -305,7 +298,7 @@ describe('VehicleUnknownService (VUN-001 / UC6)', () => {
       expect(c.params[2]).toEqual(['in', 'enter', 'entry']);
     });
 
-    it('flag=controlled: COUNT có JOIN vehicle_control_list + điều kiện list_type IS NOT NULL', async () => {
+    it('flag=controlled: câu đếm và câu trang cùng lọc theo danh sách kiểm soát', async () => {
       wire();
       await service.listUnknown(q({ flag: 'controlled' }));
       expect(countCall()!.sql).toContain('vehicle_control_list');
@@ -313,67 +306,69 @@ describe('VehicleUnknownService (VUN-001 / UC6)', () => {
       expect(rowsCall()!.sql).toContain('vcl.list_type IS NOT NULL');
     });
 
-    it('stats tính trên bộ lọc cơ bản (KHÔNG áp flag) và trả về số', async () => {
+    const counts = {
+      total: 5,
+      stat_total: 8,
+      stat_controlled: 1,
+      distinct_plates: 7,
+      repeat_plates: 1,
+      dir_all: 9,
+      dir_in: 6,
+      dir_out: 3,
+      view_distinct: 4,
+      view_repeat: 2,
+      plate_groups: 4,
+      plate_groups_repeat: 2,
+    };
+    const wireCounts = () => {
       captured = [];
       dsMock.manager.query.mockImplementation((sql: string, params: any[]) => {
         captured.push({ sql, params });
-        if (sql.includes('distinct_plates')) {
-          return Promise.resolve([{ total: 8, controlled: 1, distinct_plates: 7, repeat_plates: 1 }]);
-        }
-        if (sql.includes('COUNT(*)')) return Promise.resolve([{ total: 1 }]);
-        return Promise.resolve([row()]);
+        return Promise.resolve(
+          sql.includes('AS stat_total') ? [counts] : [row({ sighting_count: 2 })],
+        );
       });
-      const r = await service.listUnknown(q({ flag: 'controlled' }));
-      expect(statsCall()!.sql).not.toContain('vcl.list_type IS NOT NULL');
+    };
+
+    it('một câu đếm trả đủ tổng, thẻ số liệu và số cạnh các ô lọc', async () => {
+      wireCounts();
+      const r = await service.listUnknown(q({ direction: 'in', flag: 'controlled' }));
+      expect(captured).toHaveLength(2);
+      expect(r.meta.total).toBe(5);
       expect(r.stats).toEqual({ total: 8, controlled: 1, distinctPlates: 7, repeatPlates: 1 });
+      expect(r.facets).toEqual({
+        direction: { all: 9, in: 6, out: 3 },
+        flag: { all: 8, controlled: 1, normal: 7 },
+        view: { all: 5, distinct: 4, repeat: 2 },
+      });
     });
 
-    it('view=distinct: COUNT + rows JOIN bảng con DISTINCT ON biển, trả sightingCount', async () => {
-      // Câu rows ở chế độ gom cũng chứa "COUNT(*) OVER" → phân biệt theo phần mở đầu câu truy vấn.
-      captured = [];
-      dsMock.manager.query.mockImplementation((sql: string, params: any[]) => {
-        captured.push({ sql, params });
-        if (sql.includes('distinct_plates')) return Promise.resolve([{}]);
-        if (sql.trimStart().startsWith('SELECT COUNT(*)::int AS total FROM iot_device_events')) return Promise.resolve([{ total: 1 }]);
-        return Promise.resolve([row({ sighting_count: 2 })]);
-      });
-      const r = await service.listUnknown(q({ view: 'distinct' }));
-      expect(countCall()!.sql).toContain('DISTINCT ON (scoped.plate)');
-      expect(rowsCall()!.sql).toContain('pick ON pick.id = iot_device_events.id');
-      expect(rowsCall()!.sql).not.toContain('scoped.sighting_count > 1');
+    it('lật trang → không đếm lại', async () => {
+      wireCounts();
+      await service.listUnknown(q());
+      await service.listUnknown(q({ page: 2 }));
+      expect(captured.filter((c) => c.sql.includes('AS stat_total'))).toHaveLength(1);
+    });
+
+    it.each([['distinct', 4], ['repeat', 2]])('view=%s: mỗi biển một dòng, tổng là số biển', async (view, total) => {
+      wireCounts();
+      const r = await service.listUnknown(q({ view }));
+      expect(rowsCall()!.sql).toContain('DISTINCT ON (scoped.plate)');
+      expect(rowsCall()!.sql.includes('WHERE scoped.sighting_count > 1')).toBe(view === 'repeat');
+      expect(r.meta.total).toBe(total);
       expect(r.items[0].sightingCount).toBe(2);
     });
 
-    it('view=repeat: chỉ giữ biển xuất hiện từ 2 lần', async () => {
+    it('cắt trang TRƯỚC khi dò tên cổng, camera', async () => {
       wire();
-      await service.listUnknown(q({ view: 'repeat' }));
-      expect(rowsCall()!.sql).toContain('WHERE scoped.sighting_count > 1');
+      await service.listUnknown(q());
+      const sql = rowsCall()!.sql;
+      const inner = sql.slice(sql.indexOf('FROM ('), sql.indexOf('LIMIT $3 OFFSET $4'));
+      expect(inner).toContain('iot_device_events.event_type = $1');
+      expect(inner).not.toMatch(/zones|system_configs|vehicle_control_list/);
     });
 
-    it('facets: ô Hướng đếm KHÔNG áp bộ lọc hướng; ô Danh sách kiểm soát lấy từ stats', async () => {
-      captured = [];
-      dsMock.manager.query.mockImplementation((sql: string, params: any[]) => {
-        captured.push({ sql, params });
-        if (sql.includes('dir_in')) return Promise.resolve([{ dir_all: 8, dir_in: 7, dir_out: 1 }]);
-        if (sql.includes('view_distinct')) return Promise.resolve([{ view_all: 7, view_distinct: 6, view_repeat: 1 }]);
-        if (sql.includes('distinct_plates')) {
-          return Promise.resolve([{ total: 8, controlled: 1, distinct_plates: 7, repeat_plates: 1 }]);
-        }
-        if (sql.includes('COUNT(*)')) return Promise.resolve([{ total: 7 }]);
-        return Promise.resolve([row()]);
-      });
-      const r = await service.listUnknown(q({ direction: 'in' }));
-      const dirCall = captured.find((c) => c.sql.includes('dir_in'))!;
-      expect(dirCall.sql).not.toContain('ANY($');
-      expect(dirCall.params).toEqual(['ivss_vehicle_event', 'camera_vehicle_event']);
-      expect(r.facets).toEqual({
-        direction: { all: 8, in: 7, out: 1 },
-        flag: { all: 8, controlled: 1, normal: 7 },
-        view: { all: 7, distinct: 6, repeat: 1 },
-      });
-    });
-
-    it('không có view → không JOIN bảng con, item không có sightingCount', async () => {
+    it('không có view → không gom theo biển, item không có sightingCount', async () => {
       wire();
       const r = await service.listUnknown(q());
       expect(rowsCall()!.sql).not.toContain('DISTINCT ON');

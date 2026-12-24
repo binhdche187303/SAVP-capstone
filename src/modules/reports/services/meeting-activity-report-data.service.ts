@@ -283,6 +283,7 @@ export class MeetingActivityReportDataService {
          JOIN attendance_records ar
            ON ar.meeting_id = m.id
           AND ar.user_id = mp.user_id
+          AND ar.attendance_status <> 'invalidated'
           AND ar.check_in_time <= m.start_time
         WHERE m.status = 'completed'
           AND mp.invitation_status <> 'declined'

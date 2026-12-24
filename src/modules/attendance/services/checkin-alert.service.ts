@@ -302,6 +302,7 @@ export class CheckInAlertService {
              SELECT 1 FROM attendance_records ar
              WHERE ar.meeting_id = mp.meeting_id
                AND ar.user_id = mp.user_id
+               AND ar.attendance_status <> 'invalidated'
                AND (ar.check_in_time IS NOT NULL OR ar.is_present = true)
            )`,
         [meeting.id, InvitationStatus.DECLINED],
@@ -700,6 +701,7 @@ export class CheckInAlertService {
         `SELECT 1 FROM attendance_records
          WHERE meeting_id = $1
            AND user_id = $2
+           AND attendance_status <> 'invalidated'
            AND (check_in_time IS NOT NULL OR is_present = true)
          LIMIT 1`,
         [meetingId, userId],

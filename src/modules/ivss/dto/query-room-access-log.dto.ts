@@ -1,6 +1,10 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type, Transform } from 'class-transformer';
+import type { FilterSelection } from '../../../common/utils/filter-selection.js';
+import type { IdentityStatus } from './room-access-log-response.dto.js';
 import {
+  IsBoolean,
+  IsIn,
   IsInt,
   IsArray,
   ArrayMaxSize,
@@ -23,7 +27,7 @@ import {
  *
  * `page`/`limit` (ALS-002): trước đây endpoint trả TOÀN BỘ event trong ngày, không
  * phân trang — phòng đông người/ngày cao điểm trả hàng nghìn dòng. `limit` chặn trên
- * 100 để 1 request không kéo cả ngày.
+ * 1000: màn hình chỉ xin 10-50 dòng, mức cao dành cho xuất báo cáo.
  *
  * `search` (ALS-002): lọc theo `users.full_name` (ILIKE). Event chưa khớp danh tính
  * (full_name NULL) bị loại khi có `search` — đúng ý nghĩa "tìm theo tên người".
@@ -62,14 +66,14 @@ export class QueryRoomAccessLogDto {
   page?: number = 1;
 
   @ApiPropertyOptional({
-    description: 'Số bản ghi mỗi trang (tối đa 100)',
+    description: 'Số bản ghi mỗi trang (tối đa 1000)',
     default: 20,
   })
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'limit phải là số nguyên' })
   @Min(1, { message: 'limit phải >= 1' })
-  @Max(100, { message: 'limit tối đa 100' })
+  @Max(1000, { message: 'limit tối đa 1000' })
   limit?: number = 20;
 
   @ApiPropertyOptional({
@@ -80,4 +84,29 @@ export class QueryRoomAccessLogDto {
   @IsString()
   @MaxLength(200, { message: 'search tối đa 200 ký tự' })
   search?: string;
+
+  @ApiPropertyOptional({ description: 'Lọc theo hướng (chọn nhiều)' })
+  @IsOptional()
+  @IsIn(['enter', 'leave', 'seen'], { each: true })
+  direction?: FilterSelection;
+
+  @ApiPropertyOptional({ description: 'Lọc theo trạng thái nhận diện (chọn nhiều)' })
+  @IsOptional()
+  @IsIn(['matched', 'unmatched', 'stranger'], { each: true })
+  status?: FilterSelection<IdentityStatus>;
+
+  @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'desc' })
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  sortOrder?: 'asc' | 'desc';
+
+  @ApiPropertyOptional({
+    description: 'Chia trang theo nhóm nhiều người cùng lúc (một nhóm = một dòng)',
+  })
+  @IsOptional()
+  @Transform(({ obj }: { obj: { grouped?: unknown } }) =>
+    obj.grouped === true || obj.grouped === 'true',
+  )
+  @IsBoolean()
+  grouped?: boolean;
 }

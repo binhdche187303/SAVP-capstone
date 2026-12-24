@@ -1,7 +1,14 @@
 import { realCameraJoin, realCameraSelect } from '../utils/real-camera.sql.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import {
+  filterValues,
+  type FilterSelection,
+} from '../../../common/utils/filter-selection.js';
+import { ShortCache } from '../../../common/utils/short-cache.util.js';
 import type {
+  FacetCounts,
+  IdentityStatus,
   RoomAccessLogEventDto,
   RoomAccessLogResponseDto,
 } from '../dto/room-access-log-response.dto.js';
@@ -32,10 +39,16 @@ interface RoomRow {
   room_name: string;
 }
 
-interface CountRow {
-  total: string;
-  matched: string;
-  unmatched: string;
+/** Một lượt trong ngày, chỉ gồm cột cần để đếm, lọc và chia trang. */
+interface ScanRow {
+  id: string;
+  at_ms: string;
+  room_id: string | null;
+  direction: string | null;
+  is_matched: boolean | null;
+  is_unmatched: boolean | null;
+  is_stranger: boolean;
+  has_score: boolean;
 }
 
 export interface RoomAccessLogQueryOptions {
@@ -45,9 +58,18 @@ export interface RoomAccessLogQueryOptions {
   page?: number;
   limit?: number;
   search?: string;
+  direction?: FilterSelection;
+  status?: FilterSelection<IdentityStatus>;
+  sortOrder?: 'asc' | 'desc';
+  /** Chia trang theo nhóm "nhiều người cùng lúc" (một nhóm = một dòng) thay vì theo lượt. */
+  grouped?: boolean;
 }
 
-const FACE_EVENT_TYPES = ['camera_face_event', 'ivss_face_event'];
+const FACE_EVENT_TYPES = ['ivss_face_event', 'camera_face_event'];
+/** Cùng phòng, cùng hướng, cách lượt đầu nhóm không quá 3 giây = nhiều người trong một khung hình. */
+const GROUP_WINDOW_MS = 3000;
+/** Trang tự làm mới mỗi vài giây và người xem lật trang liên tục: dùng chung một lần quét. */
+const SCAN_CACHE_MS = 2000;
 /** Múi giờ nghiệp vụ — dùng cho CẢ mặc định `date` lẫn biên ngày trong SQL. */
 const BUSINESS_TIMEZONE = 'Asia/Ho_Chi_Minh';
 const DEFAULT_PAGE = 1;
@@ -66,6 +88,8 @@ const DEFAULT_LIMIT = 20;
  */
 @Injectable()
 export class IvssRoomAccessLogService {
+  private readonly scans = new ShortCache<ScanRow[]>(SCAN_CACHE_MS);
+
   constructor(private readonly dataSource: DataSource) {}
 
   /**
@@ -118,7 +142,6 @@ export class IvssRoomAccessLogService {
     const page = options.page ?? DEFAULT_PAGE;
     const limit = options.limit ?? DEFAULT_LIMIT;
     const search = options.search?.trim() ? options.search.trim() : null;
-    const offset = (page - 1) * limit;
 
     let roomName: string | null = null;
     if (roomId) {
@@ -141,7 +164,7 @@ export class IvssRoomAccessLogService {
     // vì lọc theo tên thì dòng không có tên hiển nhiên không khớp).
     //
     // Biên ngày: [00:00, 24:00) GIỜ VIỆT NAM, KHÔNG phụ thuộc timezone phiên DB.
-    // ⚠ RDS production chạy UTC. Để `$2::date` trần thì "ngày 28/7" bị hiểu là
+    // ⚠ RDS production chạy UTC. Để `$1::date` trần thì "ngày 28/7" bị hiểu là
     // 00:00→24:00 UTC = 07:00 sáng 28 → 07:00 sáng 29 giờ VN ⇒ event buổi tối giờ VN
     // rơi nhầm sang ngày hôm sau.
     //
@@ -151,76 +174,29 @@ export class IvssRoomAccessLogService {
     // lệch +7h SAI HƯỚNG, còn tệ hơn bản gốc. Có `::timestamp` thì phép đổi đúng
     // chiều: '00:00 ngày đó giờ VN' → timestamptz '2026-07-28 17:00:00+00'.
     // Đã nghiệm thu bằng psql với SET TIME ZONE 'UTC'.
-    let whereSql = `
-        WHERE e.event_type = ANY($1::text[])
-          AND e.event_time >= ($2::date::timestamp AT TIME ZONE '${BUSINESS_TIMEZONE}')
-          AND e.event_time <  (($2::date + interval '1 day')::timestamp AT TIME ZONE '${BUSINESS_TIMEZONE}')
-          AND ($3::uuid IS NULL OR COALESCE(e.room_id, dv.room_id) = $3::uuid)
-          AND ($4::text IS NULL OR u.full_name ILIKE '%' || $4::text || '%')
-          AND ($5::uuid IS NULL OR e.meeting_id = $5::uuid)`;
-    // [FE-2026-08-09] LEFT JOIN departments cho department_name — dùng chung điều kiện
-    // JOIN users u đã có sẵn, KHÔNG thêm round-trip/N+1 (vẫn 1 query phẳng cho cả trang).
-    const fromSql = `
-         FROM iot_device_events e
-         LEFT JOIN users u
-                ON u.id = NULLIF(e.payload_json->>'userId', '')::uuid
-         LEFT JOIN departments d ON d.id = u.department_id
-         LEFT JOIN iot_devices dv ON dv.id = e.device_id
-         LEFT JOIN rooms r ON r.id = COALESCE(e.room_id, dv.room_id)
-         LEFT JOIN zones zn ON zn.id = COALESCE(e.zone_id, dv.zone_id) AND zn.deleted_at IS NULL`;
-    const filterParams: unknown[] = [FACE_EVENT_TYPES, day, roomId, search, meetingId];
-    if (options.roomIds?.length) {
-      filterParams.push(options.roomIds);
-      whereSql += ` AND COALESCE(e.room_id, dv.room_id) = ANY($${filterParams.length}::uuid[])`;
-    }
-    // Đây là nhật ký ra/vào PHÒNG: "Tất cả phòng" chỉ lấy lượt nhận diện gắn với một phòng (phòng của
-    // event, hoặc phòng của camera ghi nhận). Camera cổng/thang máy/hành lang không thuộc phòng nào → bỏ.
-    whereSql += ` AND COALESCE(e.room_id, dv.room_id) IS NOT NULL`;
-
-    // Đếm trên TOÀN BỘ kết quả lọc (không chỉ trang hiện tại) — matched/unmatched phải
-    // phản ánh cả ngày, nếu đếm trong trang thì số liệu vô nghĩa khi phân trang.
-    const countRows: CountRow[] = await this.dataSource.manager.query(
-      `SELECT COUNT(*)::text AS total,
-              COUNT(*) FILTER (
-                WHERE e.payload_json->>'matchState' = 'matched'
-              )::text AS matched,
-              COUNT(*) FILTER (
-                WHERE e.payload_json->>'matchState' LIKE 'unmatched%'
-              )::text AS unmatched
-         ${fromSql}
-         ${whereSql}`,
-      filterParams,
+    const scanned = await this.scans.get(
+      JSON.stringify([day, roomId, search, meetingId, options.roomIds ?? []]),
+      () => this.scanDay(day, roomId, search, meetingId, options.roomIds),
     );
-    const total = parseInt(countRows[0]?.total ?? '0', 10);
-    const matchedCount = parseInt(countRows[0]?.matched ?? '0', 10);
-    const unmatchedCount = parseInt(countRows[0]?.unmatched ?? '0', 10);
 
-    const rows: AccessLogRow[] = await this.dataSource.manager.query(
-      `SELECT e.id,
-              e.event_time,
-              e.payload_json->>'userId'     AS user_id,
-              u.full_name                   AS full_name,
-              u.avatar_url                  AS avatar_url,
-              u.email                       AS email,
-              d.department_name             AS department_name,
-              COALESCE(e.room_id, dv.room_id) AS room_id,
-              r.room_name                   AS room_name,
-              e.payload_json->>'direction'  AS direction,
-              e.payload_json->>'matchState' AS match_state,
-              e.payload_json->>'similarity' AS similarity,
-              e.meeting_id                  AS meeting_id,
-              (SELECT mt.title FROM meetings mt WHERE mt.id = e.meeting_id) AS meeting_title,
-              ${realCameraSelect('rc', 'dv')},
-              zn.zone_name                  AS zone_name,
-              (SELECT array_agg(cg.group_name ORDER BY cg.group_name)
-                 FROM camera_group_members cgm JOIN camera_groups cg ON cg.id = cgm.group_id
-                WHERE cgm.device_id = COALESCE(rc.id, e.device_id)) AS group_names
-         ${fromSql}${realCameraJoin('rc', 'e.payload_json', 'dv')}
-         ${whereSql}
-        ORDER BY e.event_time DESC
-        LIMIT $${filterParams.length + 1} OFFSET $${filterParams.length + 2}`,
-      [...filterParams, limit, offset],
-    );
+    const directions = filterValues(options.direction);
+    const statuses = filterValues(options.status);
+    const byDirection = (e: ScanRow) =>
+      !directions.length || directions.includes(e.direction ?? '');
+    const byStatus = (e: ScanRow) =>
+      !statuses.length || statuses.includes(statusOf(e));
+    const filtered = scanned.filter((e) => byDirection(e) && byStatus(e));
+    if (options.sortOrder === 'asc') filtered.reverse();
+
+    // Cắt trang trước, rồi mới đọc tên người/phòng/camera cho đúng các lượt của trang.
+    const units = options.grouped
+      ? groupSimultaneous(filtered)
+      : filtered.map((e) => [e]);
+    const ids = units
+      .slice((page - 1) * limit, page * limit)
+      .flat()
+      .map((e) => e.id);
+    const rows = await this.loadDetails(ids);
 
     const events: RoomAccessLogEventDto[] = rows.map((r) => {
       const similarity = r.similarity === null ? null : Number(r.similarity);
@@ -257,16 +233,151 @@ export class IvssRoomAccessLogService {
       roomId,
       roomName,
       date: day,
-      totalEvents: total,
-      matchedCount,
-      unmatchedCount,
+      totalEvents: scanned.length,
+      matchedCount: scanned.filter((e) => e.is_matched).length,
+      unmatchedCount: scanned.filter((e) => e.is_unmatched).length,
+      statusCounts: {
+        matched: 0,
+        unmatched: 0,
+        stranger: 0,
+        ...countBy(scanned, statusOf, false),
+      },
+      facets: {
+        direction: countBy(scanned.filter(byStatus), (e) => e.direction),
+        status: countBy(scanned.filter(byDirection), statusOf),
+      },
+      filteredEvents: filtered.length,
+      multiPersonGroups: options.grouped
+        ? units.filter((g) => g.length > 1).length
+        : 0,
+      hasSimilarity: filtered.some((e) => e.has_score),
       pagination: {
         page,
         limit,
-        total,
-        totalPages: limit > 0 ? Math.ceil(total / limit) : 0,
+        total: units.length,
+        totalPages: limit > 0 ? Math.ceil(units.length / limit) : 0,
       },
       events,
     };
   }
+
+  /** Mọi lượt của một ngày theo bộ lọc chính, mới nhất trước. */
+  private scanDay(
+    day: string,
+    roomId: string | null,
+    search: string | null,
+    meetingId: string | null,
+    roomIds?: string[],
+  ): Promise<ScanRow[]> {
+    const params: unknown[] = [day, roomId, search, meetingId];
+    // Mỗi loại sự kiện một nhánh có đủ mốc giờ: gộp thành ANY(...) thì không dùng được chỉ mục
+    // riêng của từng loại (partial index theo event_type).
+    const inDay = FACE_EVENT_TYPES.map(
+      (type) => `(e.event_type = '${type}'
+              AND e.event_time >= ($1::date::timestamp AT TIME ZONE '${BUSINESS_TIMEZONE}')
+              AND e.event_time <  (($1::date + interval '1 day')::timestamp AT TIME ZONE '${BUSINESS_TIMEZONE}'))`,
+    ).join(' OR ');
+    let roomsSql = '';
+    if (roomIds?.length) {
+      params.push(roomIds);
+      roomsSql = ` AND COALESCE(e.room_id, dv.room_id) = ANY($${params.length}::uuid[])`;
+    }
+    return this.dataSource.manager.query(
+      `SELECT e.id,
+              floor(EXTRACT(EPOCH FROM e.event_time) * 1000)::text AS at_ms,
+              COALESCE(e.room_id, dv.room_id)                 AS room_id,
+              e.payload_json->>'direction'                    AS direction,
+              e.payload_json->>'matchState' = 'matched'       AS is_matched,
+              e.payload_json->>'matchState' LIKE 'unmatched%' AS is_unmatched,
+              e.payload_json->>'userId' IS NULL               AS is_stranger,
+              e.payload_json->>'similarity' IS NOT NULL       AS has_score
+         FROM iot_device_events e
+         LEFT JOIN users u
+                ON u.id = NULLIF(e.payload_json->>'userId', '')::uuid
+         LEFT JOIN iot_devices dv ON dv.id = e.device_id
+        WHERE (${inDay})
+          AND ($2::uuid IS NULL OR COALESCE(e.room_id, dv.room_id) = $2::uuid)
+          AND ($3::text IS NULL OR u.full_name ILIKE '%' || $3::text || '%')
+          AND ($4::uuid IS NULL OR e.meeting_id = $4::uuid)${roomsSql}
+          -- Đây là nhật ký ra/vào PHÒNG: camera cổng, thang máy, hành lang không thuộc phòng nào thì bỏ.
+          AND COALESCE(e.room_id, dv.room_id) IS NOT NULL
+        ORDER BY e.event_time DESC, e.id DESC`,
+      params,
+    );
+  }
+
+  /** Tên người, phòng, camera, cuộc họp của đúng các lượt cần hiện, theo thứ tự `ids`. */
+  private async loadDetails(ids: string[]): Promise<AccessLogRow[]> {
+    if (ids.length === 0) return [];
+    const rows: AccessLogRow[] = await this.dataSource.manager.query(
+      `SELECT e.id,
+              e.event_time,
+              e.payload_json->>'userId'     AS user_id,
+              u.full_name                   AS full_name,
+              u.avatar_url                  AS avatar_url,
+              u.email                       AS email,
+              d.department_name             AS department_name,
+              COALESCE(e.room_id, dv.room_id) AS room_id,
+              r.room_name                   AS room_name,
+              e.payload_json->>'direction'  AS direction,
+              e.payload_json->>'matchState' AS match_state,
+              e.payload_json->>'similarity' AS similarity,
+              e.meeting_id                  AS meeting_id,
+              (SELECT mt.title FROM meetings mt WHERE mt.id = e.meeting_id) AS meeting_title,
+              ${realCameraSelect('rc', 'dv')},
+              zn.zone_name                  AS zone_name,
+              (SELECT array_agg(cg.group_name ORDER BY cg.group_name)
+                 FROM camera_group_members cgm JOIN camera_groups cg ON cg.id = cgm.group_id
+                WHERE cgm.device_id = COALESCE(rc.id, e.device_id)) AS group_names
+         FROM iot_device_events e
+         LEFT JOIN users u
+                ON u.id = NULLIF(e.payload_json->>'userId', '')::uuid
+         LEFT JOIN departments d ON d.id = u.department_id
+         LEFT JOIN iot_devices dv ON dv.id = e.device_id
+         LEFT JOIN rooms r ON r.id = COALESCE(e.room_id, dv.room_id)
+         LEFT JOIN zones zn ON zn.id = COALESCE(e.zone_id, dv.zone_id) AND zn.deleted_at IS NULL${realCameraJoin('rc', 'e.payload_json', 'dv')}
+        WHERE e.id = ANY($1::uuid[])`,
+      [ids],
+    );
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ids.flatMap((id) => byId.get(id) ?? []);
+  }
+}
+
+function statusOf(e: ScanRow): IdentityStatus {
+  if (e.is_stranger) return 'stranger';
+  return e.is_unmatched ? 'unmatched' : 'matched';
+}
+
+/** Số lượt theo từng giá trị; khóa '' là tổng (lựa chọn "Tất cả"). */
+function countBy(
+  rows: ScanRow[],
+  valueOf: (e: ScanRow) => string | null,
+  withTotal = true,
+): FacetCounts {
+  const counts: FacetCounts = withTotal ? { '': rows.length } : {};
+  for (const e of rows) {
+    const v = valueOf(e);
+    if (v) counts[v] = (counts[v] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function groupSimultaneous(rows: ScanRow[]): ScanRow[][] {
+  const groups: ScanRow[][] = [];
+  for (const e of rows) {
+    const last = groups[groups.length - 1];
+    const head = last?.[0];
+    if (
+      head &&
+      head.room_id === e.room_id &&
+      head.direction === e.direction &&
+      Math.abs(Number(head.at_ms) - Number(e.at_ms)) <= GROUP_WINDOW_MS
+    ) {
+      last.push(e);
+    } else {
+      groups.push([e]);
+    }
+  }
+  return groups;
 }

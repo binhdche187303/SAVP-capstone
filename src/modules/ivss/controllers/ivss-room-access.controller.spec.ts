@@ -30,6 +30,10 @@ describe('IvssRoomAccessController (RAL-001 / ALS-002)', () => {
       meetingId: MEETING_ID,
       page: 2,
       limit: 50,
+      direction: ['enter'],
+      status: 'stranger',
+      sortOrder: 'asc',
+      grouped: true,
       search: 'Long',
     });
     expect(svc.getRoomAccessLog).toHaveBeenCalledWith(null, {
@@ -37,6 +41,10 @@ describe('IvssRoomAccessController (RAL-001 / ALS-002)', () => {
       meetingId: MEETING_ID,
       page: 2,
       limit: 50,
+      direction: ['enter'],
+      status: 'stranger',
+      sortOrder: 'asc',
+      grouped: true,
       search: 'Long',
     });
     expect(r.success).toBe(true);

@@ -68,7 +68,7 @@ export class RoomUtilizationReportProvider implements ReportProvider {
                             LEAST(MAX(COALESCE(ar.check_out_time, ar.last_detected_at, ar.check_in_time)), m.end_time + interval '30 minutes')
                           - GREATEST(MIN(COALESCE(ar.check_in_time, ar.first_detected_at)), m.start_time - interval '30 minutes'))) / 3600
                      FROM attendance_records ar
-                    WHERE ar.meeting_id = m.id
+                    WHERE ar.meeting_id = m.id AND ar.attendance_status <> 'invalidated'
                       AND COALESCE(ar.check_in_time, ar.first_detected_at) IS NOT NULL),
                   CASE WHEN m.status = 'completed' AND m.actual_start_time IS NOT NULL AND m.actual_end_time IS NOT NULL
                        THEN EXTRACT(EPOCH FROM (m.actual_end_time - m.actual_start_time)) / 3600 END,

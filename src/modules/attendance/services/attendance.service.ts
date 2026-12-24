@@ -280,7 +280,12 @@ export class AttendanceService {
     const latestByUser = new Map<string, AttendanceRecordEntity>();
     if (activeUserIds.length > 0) {
       const allRecords = await this.attendanceRecordRepo.find({
-        where: { meetingId, userId: In(activeUserIds) },
+        where: {
+          meetingId,
+          userId: In(activeUserIds),
+          // Bản ghi đã hủy hiệu lực coi như chưa có bản ghi.
+          attendanceStatus: Not(AttendanceRecordStatus.INVALIDATED),
+        },
         order: { updatedAt: 'DESC', createdAt: 'DESC' },
       });
       for (const rec of allRecords) {
@@ -320,6 +325,11 @@ export class AttendanceService {
     meetingStatus: MeetingStatus,
     meetingStartTime: Date,
   ): AttendanceStatusResult {
+    // Ghi tay Vắng mặt không có giờ vào, vẫn là kết luận.
+    if (record?.attendanceStatus === AttendanceRecordStatus.ABSENT) {
+      return { attendanceStatus: 'absent', isLate: false, lateMinutes: 0 };
+    }
+
     // 1. No record or no check-in time
     if (!record || !record.checkInTime) {
       const isCompleted = meetingStatus === MeetingStatus.COMPLETED;
@@ -361,9 +371,6 @@ export class AttendanceService {
         isLate: true,
         lateMinutes: record.lateMinutes ?? 0,
       };
-    }
-    if (record.attendanceStatus === AttendanceRecordStatus.ABSENT) {
-      return { attendanceStatus: 'absent', isLate: false, lateMinutes: 0 };
     }
 
     // 5-6. Derive from check_in_time vs start_time

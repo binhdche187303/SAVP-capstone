@@ -98,9 +98,13 @@ export class ManualAttendanceService {
       });
     }
 
-    // pre-check trùng (meetingId,userId) mọi nguồn — 409 (FR-002).
+    // pre-check trùng (meetingId,userId) mọi nguồn — 409 (FR-002). Bản ghi đã hủy không tính.
     const existing = await this.attendanceRecordRepo.findOne({
-      where: { meetingId, userId: dto.userId },
+      where: {
+        meetingId,
+        userId: dto.userId,
+        attendanceStatus: Not(AttendanceRecordStatus.INVALIDATED),
+      },
     });
     if (existing) {
       throw new ConflictException({
@@ -142,6 +146,7 @@ export class ManualAttendanceService {
       lateMinutes: flags.lateMinutes,
       leftEarly: flags.leftEarly,
       attendanceStatus: this.deriveStatus(flags),
+      isPresent: true,
       verifiedBy: actorUserId,
       verifiedAt: now,
       note: dto.note ?? null,
@@ -203,7 +208,9 @@ export class ManualAttendanceService {
     this.assertLeftEarlyNote(dto.attendanceStatus, reason);
 
     const record = await this.loadRecord(meetingId, recordId);
+    this.assertNotInvalidated(record);
     const fromStatus = record.attendanceStatus;
+    this.markEditedBy(record, actorUserId);
     if (reason) record.note = reason;
     this.applyStatus(record, dto.attendanceStatus, meeting.startTime);
     if (dto.violationRuleCode !== undefined) {
@@ -242,6 +249,8 @@ export class ManualAttendanceService {
     await this.assertHostOrAdmin(meeting, actorUserId);
 
     const record = await this.loadRecord(meetingId, recordId);
+    this.assertNotInvalidated(record);
+    this.markEditedBy(record, actorUserId);
 
     const newCheckIn = dto.checkInTime
       ? new Date(dto.checkInTime)
@@ -355,16 +364,14 @@ export class ManualAttendanceService {
     }
 
     // (5) đã INVALIDATED → 409.
-    if (record.attendanceStatus === AttendanceRecordStatus.INVALIDATED) {
-      throw new ConflictException({
-        message: 'Attendance record is already invalidated',
-        error: 'ALREADY_INVALIDATED',
-      });
-    }
+    this.assertNotInvalidated(record);
 
-    // (6) set INVALIDATED (giữ row).
+    // (6) Bỏ phần ghi tay: camera đã nhận ra người này thì về kết quả camera, không thì INVALIDATED (giữ row).
     const previousStatus = record.attendanceStatus;
-    record.attendanceStatus = AttendanceRecordStatus.INVALIDATED;
+    const previousSource = record.attendanceSource;
+    const restoredFromCamera = await this.restoreCameraResult(record, meeting);
+    if (!restoredFromCamera)
+      record.attendanceStatus = AttendanceRecordStatus.INVALIDATED;
     const saved = await this.attendanceRecordRepo.save(record);
 
     await this.writeAudit({
@@ -376,7 +383,8 @@ export class ManualAttendanceService {
         recordId: saved.id,
         meetingId,
         previousStatus,
-        attendanceSource: saved.attendanceSource,
+        attendanceSource: previousSource,
+        restoredFromCamera,
         reason: dto.reason,
         actorUserId,
       },
@@ -386,6 +394,70 @@ export class ManualAttendanceService {
   }
 
   // ===== Helpers =====
+
+  private assertNotInvalidated(record: AttendanceRecordEntity): void {
+    if (record.attendanceStatus === AttendanceRecordStatus.INVALIDATED) {
+      throw new ConflictException({
+        message: 'Kết quả điểm danh này đã được hủy trước đó.',
+        error: 'ALREADY_INVALIDATED',
+      });
+    }
+  }
+
+  /** `verified_by` khác null = đã có người ghi/sửa tay; camera và máy điểm danh không ghi đè nữa. */
+  private markEditedBy(record: AttendanceRecordEntity, actorId: string): void {
+    record.verifiedBy = actorId;
+    record.verifiedAt = new Date();
+  }
+
+  /**
+   * Trả bản ghi đã bị ghi/sửa tay về đúng kết quả camera, tính từ lần thấy đầu tiên.
+   * false: không có phần ghi tay, camera chưa thấy, hoặc kết quả camera của người này đã bị hủy trước đó.
+   */
+  private async restoreCameraResult(
+    record: AttendanceRecordEntity,
+    meeting: MeetingEntity,
+  ): Promise<boolean> {
+    const seenAt = record.firstDetectedAt;
+    if (!record.verifiedBy || !seenAt) return false;
+    const rejected = await this.attendanceRecordRepo.findOne({
+      where: {
+        meetingId: record.meetingId,
+        userId: record.userId,
+        attendanceStatus: AttendanceRecordStatus.INVALIDATED,
+        attendanceSource: Not(AttendanceSource.MANUAL),
+      },
+    });
+    if (rejected) return false;
+
+    const manager = this.attendanceRecordRepo.manager;
+    const flags = computeLateFlags(
+      seenAt,
+      meeting.startTime,
+      record.checkOutTime,
+      meeting.endTime,
+      await getAttendanceLateGraceMinutes(manager, this.configService),
+      await getAttendanceEarlyLeaveMinutes(manager),
+    );
+    if (record.attendanceSource === AttendanceSource.MANUAL) {
+      record.attendanceSource = AttendanceSource.CAMERA;
+      record.checkInMethod = CheckInMethod.DOOR_CAMERA;
+    }
+    record.checkInTime = seenAt;
+    record.isPresent = true;
+    record.isLate = flags.isLate;
+    // Làm tròn như luồng camera để ra đúng số phút cũ.
+    record.lateMinutes = flags.isLate
+      ? Math.round((seenAt.getTime() - meeting.startTime.getTime()) / 60_000)
+      : 0;
+    record.leftEarly = flags.leftEarly;
+    record.attendanceStatus = this.deriveStatus(flags);
+    record.violationRuleCode = null;
+    record.note = null;
+    record.verifiedBy = null;
+    record.verifiedAt = null;
+    return true;
+  }
 
   private assertLeftEarlyNote(
     status: ManualAttendanceStatus,
@@ -410,6 +482,7 @@ export class ManualAttendanceService {
   ): void {
     record.attendanceStatus = status as AttendanceRecordStatus;
     if (status === 'pending_review') return;
+    record.isPresent = status !== 'absent';
     record.leftEarly = status === 'left_early';
     if (status !== 'left_early') record.isLate = status === 'late';
     if (status !== 'absent') record.checkInTime ??= startTime;

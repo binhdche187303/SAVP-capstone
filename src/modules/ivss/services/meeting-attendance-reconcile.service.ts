@@ -4,7 +4,10 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { loadRoomChannels } from '../utils/room-channels.util.js';
 import { getAttendanceLateGraceMinutes } from '../../attendance/utils/get-late-grace-minutes.util.js';
-import { insertAttendanceOnce } from '../../attendance/utils/insert-attendance-once.util.js';
+import {
+  CAMERA_RECORD_FILTER,
+  insertAttendanceOnce,
+} from '../../attendance/utils/insert-attendance-once.util.js';
 
 const DEFAULT_LOOKBACK_HOURS = 48;
 const DEFAULT_EARLY_MINUTES = 15;
@@ -29,6 +32,8 @@ interface SightingRow {
   first_at: Date | string;
   last_at: Date | string;
   device_id: string | null;
+  /** Lượt chưa gắn cuộc họp, hoặc đang gắn cuộc họp mà người này không phải thành viên. */
+  unlinked_ids: string[] | null;
 }
 
 /**
@@ -44,7 +49,9 @@ interface SightingRow {
  * - chỉ TẠO bản ghi khi người đó chưa có bản ghi nào cho cuộc họp;
  * - bản ghi đã có (camera trực tiếp / sửa tay / có lý do) giữ nguyên trạng thái, chỉ nới
  *   first/last_detected_at. Ngoại lệ: bản ghi do máy điểm danh tạo mà camera đã thấy người đó
- *   sớm hơn (định danh muộn) thì dời giờ vào về giờ camera thấy, trừ khi đã có người sửa tay.
+ *   sớm hơn (định danh muộn) thì dời giờ vào về giờ camera thấy, trừ khi đã có người sửa tay;
+ * - lượt camera dùng để điểm danh được gắn lại vào đúng cuộc họp. Camera dùng chung nhiều phòng
+ *   có thể đã gắn nó vào cuộc họp đang diễn ra ở phòng kia, khi đó thời gian có mặt sẽ là 0.
  *
  * Camera ↔ phòng: `ivss.channel_room_map` (cùng nguồn luồng trực tiếp) + phòng phụ
  * `iot_devices.metadata_json.served_room_ids` của camera gắn phòng chính.
@@ -143,7 +150,11 @@ export class MeetingAttendanceReconcileService {
       `SELECT mp.user_id::text AS user_id,
               min(e.event_time) AS first_at,
               max(e.event_time) AS last_at,
-              (array_agg(e.device_id ORDER BY e.event_time))[1] AS device_id
+              (array_agg(e.device_id ORDER BY e.event_time))[1] AS device_id,
+              array_agg(e.id::text) FILTER (
+                WHERE e.meeting_id IS NULL
+                   OR e.payload_json->>'matchState' IS DISTINCT FROM 'matched'
+              ) AS unlinked_ids
          FROM meeting_participants mp
          JOIN iot_device_events e
            ON e.payload_json->>'userId' = mp.user_id::text
@@ -162,6 +173,9 @@ export class MeetingAttendanceReconcileService {
       [mt.id, start, end, earlyMin, channels, mt.room_id],
     );
 
+    const unlinked = sightings.flatMap((s) => s.unlinked_ids ?? []);
+    if (unlinked.length > 0) await this.linkSightings(unlinked, mt);
+
     let created = 0;
     for (const s of sightings) {
       const firstAt = new Date(s.first_at);
@@ -175,7 +189,7 @@ export class MeetingAttendanceReconcileService {
         : 0;
       const existing: ExistingRow[] = await m.query(
         `SELECT id, check_in_method, check_in_time, attendance_status, verified_by
-           FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 LIMIT 1`,
+           FROM attendance_records WHERE meeting_id = $1 AND user_id = $2 AND ${CAMERA_RECORD_FILTER} LIMIT 1`,
         [mt.id, s.user_id],
       );
       if (existing[0]?.id) {
@@ -225,6 +239,26 @@ export class MeetingAttendanceReconcileService {
       );
     }
     return created;
+  }
+
+  /** Mọi màn hình đọc hiện diện theo `meeting_id` + `matchState`; nguồn gốc cũ giữ trong payload. */
+  private async linkSightings(ids: string[], mt: MeetingRow): Promise<void> {
+    await this.dataSource.manager.query(
+      `UPDATE iot_device_events e
+          SET meeting_id = $2::uuid,
+              room_id = $3::uuid,
+              processed_status = 'processed',
+              payload_json = e.payload_json || jsonb_build_object(
+                'meetingId', $2::text,
+                'roomId', $3::text,
+                'matchState', 'matched',
+                'cameraRoomId', COALESCE(e.payload_json->>'cameraRoomId', e.room_id::text),
+                'relinkedFrom', jsonb_build_object(
+                  'meetingId', e.meeting_id,
+                  'matchState', e.payload_json->>'matchState'))
+        WHERE e.id = ANY($1::uuid[])`,
+      [ids, mt.id, mt.room_id],
+    );
   }
 
   private async getEarlyCheckinMinutes(): Promise<number> {
