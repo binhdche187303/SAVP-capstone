@@ -157,6 +157,32 @@ describe('AttendanceService', () => {
     authzRead = module.get(AuthzReadRepository);
   });
 
+  it('người vắng không có bản ghi: điểm lấy theo miễn trừ của từng người', async () => {
+    const person = (id: string) => ({
+      id: `p-${id}`, userId: id, participantRole: 'member',
+      user: { id, fullName: id, deletedAt: null, department: null },
+    });
+    meetingRepo.findOne.mockResolvedValue({
+      ...mockMeeting, id: 'm1', status: MeetingStatus.COMPLETED,
+      startTime: new Date('2026-12-01T01:00:00Z'), endTime: new Date('2026-12-01T02:00:00Z'),
+    });
+    participantRepo.find.mockResolvedValue([person('lanh-dao'), person('nhan-vien')]);
+    attendanceRepo.find.mockResolvedValue([]);
+    attendanceRepo.manager = {
+      query: jest.fn((sql: string) => Promise.resolve(
+        sql.includes('fn_attendance_rule_points')
+          ? [{ user_id: 'lanh-dao', points: 0 }, { user_id: 'nhan-vien', points: -2 }]
+          : [{ rule_code: 'ABSENT', rule_name: 'Vắng mặt', penalty_points: -2 }],
+      )),
+    };
+    jest.spyOn(service, 'checkAccess').mockResolvedValue({ canViewAttendanceSource: true, isManagerOfParticipantIds: null } as any);
+    const res = await service.getAttendanceList('m1', 'admin', { page: 1, limit: 20 } as any);
+    const items = res.data.items ?? res.data.participants ?? res.data;
+    expect(items.map((i: any) => [i.userId, i.attendanceStatus, i.penaltyPoints])).toEqual(
+      expect.arrayContaining([['lanh-dao', 'absent', 0], ['nhan-vien', 'absent', -2]]),
+    );
+  });
+
   // ===== T022: validateAndGetMeeting =====
   describe('validateAndGetMeeting', () => {
     it('should return meeting when found with valid status', async () => {

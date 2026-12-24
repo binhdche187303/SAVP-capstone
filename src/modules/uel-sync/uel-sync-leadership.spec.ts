@@ -1,21 +1,16 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call */
 import { UelSyncService } from './uel-sync.service.js';
 
-describe('UelSyncService — chức danh BGH và điểm chuyên cần', () => {
-  const run = async (changedRows: Array<{ id: string }>) => {
-    // TypeORM trả [dòng, số dòng] cho UPDATE … RETURNING.
-    const query = jest.fn().mockResolvedValue([changedRows, changedRows.length]);
+describe('UelSyncService — chức danh BGH', () => {
+  it('ghi chức danh theo UEL, không đè chức danh gán tay; điểm chuyên cần do trigger CSDL tính lại', async () => {
+    const query = jest.fn().mockResolvedValue([[{ id: 'u1' }], 1]);
     const service: any = Object.create(UelSyncService.prototype);
     service.db = { query };
-    await service.syncLeadershipTitle('u1', 'HIEU_TRUONG');
-    return query.mock.calls.filter(([sql]: [string]) => sql.includes('UPDATE attendance_records'));
-  };
-
-  it('mới thành Hiệu trưởng → tính lại điểm chuyên cần', async () => {
-    expect(await run([{ id: 'u1' }])).toHaveLength(1);
-  });
-
-  it('chức danh không đổi hoặc gán tay → không đụng điểm chuyên cần', async () => {
-    expect(await run([])).toHaveLength(0);
+    await service.syncLeadershipTitle('u1', 'PHO_HIEU_TRUONG');
+    expect(query).toHaveBeenCalledTimes(1);
+    const [sql, params] = query.mock.calls[0];
+    expect(sql).toContain('UPDATE users');
+    expect(sql).toContain("leadership_title_source IS DISTINCT FROM 'manual'");
+    expect(params).toEqual(['u1', 'PHO_HIEU_TRUONG']);
   });
 });

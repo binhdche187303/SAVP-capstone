@@ -11,6 +11,8 @@ import { AttendanceExcuseService } from './services/attendance-excuse.service.js
 import { AttendancePenaltyReportController } from './controllers/attendance-penalty-report.controller.js';
 import { AttendancePenaltyReportService } from './services/attendance-penalty-report.service.js';
 import { ViolationRulesService } from './services/violation-rules.service.js';
+import { PenaltyExemptionsController } from './controllers/penalty-exemptions.controller.js';
+import { PenaltyExemptionsService } from './services/penalty-exemptions.service.js';
 import { AttendanceService } from './services/attendance.service.js';
 import { CheckInAlertService } from './services/checkin-alert.service.js';
 import { ManualAttendanceService } from './services/manual-attendance.service.js';
@@ -43,6 +45,7 @@ import { AuthModule } from '../auth/auth.module.js';
     CheckInAlertController,
     ManualAttendanceController,
     ViolationRulesController,
+    PenaltyExemptionsController,
     AttendanceExcuseController,
     AttendancePenaltyReportController,
   ],
@@ -51,6 +54,7 @@ import { AuthModule } from '../auth/auth.module.js';
     CheckInAlertService,
     ManualAttendanceService,
     ViolationRulesService,
+    PenaltyExemptionsService,
     AttendanceExcuseService,
     AttendancePenaltyReportService,
   ],

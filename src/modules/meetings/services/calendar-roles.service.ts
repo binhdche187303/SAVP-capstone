@@ -8,7 +8,7 @@ export const SCHOOL_APPROVER_DEPT_KEY = 'meeting.school_approver_department_id';
  * Chỉ cán bộ (EMPLOYEE / MANAGER / TEACHER) mới làm chủ trì, văn thư, lãnh đạo được.
  * Trước đây 2 danh sách dưới lấy MỌI tài khoản (cả ~25.000 sinh viên) → 6–7MB và lộ email SV.
  */
-const STAFF_ROLE_FILTER = `EXISTS (SELECT 1 FROM user_roles sr JOIN roles srr ON srr.id = sr.role_id
+export const STAFF_ROLE_FILTER = `EXISTS (SELECT 1 FROM user_roles sr JOIN roles srr ON srr.id = sr.role_id
                        WHERE sr.user_id = u.id AND sr.is_active
                          AND (sr.expired_at IS NULL OR sr.expired_at > now())
                          AND srr.role_code IN ('EMPLOYEE', 'MANAGER', 'TEACHER'))`;
@@ -151,9 +151,9 @@ export class CalendarRolesService {
       );
       // Chỉ người đổi chức danh (thêm / đổi / gỡ) mới thành 'manual' — đồng bộ UEL không ghi đè;
       // người giữ nguyên giữ nguồn cũ (vd 'uel_api' tiếp tục theo chuc_vu).
+      // Điểm chuyên cần theo miễn trừ của chức danh do trigger trg_leadership_penalty_recalc tính lại.
       const nextTitle = new Map(dto.leaders.map((l) => [l.userId, l.leadershipTitle]));
       const prevTitle = new Map(prevLeaders.map((p) => [p.id, p.leadership_title]));
-      const principalIds: string[] = [];
       for (const id of new Set([...prevTitle.keys(), ...nextTitle.keys()])) {
         const next = nextTitle.get(id) ?? null;
         if ((prevTitle.get(id) ?? null) === next) continue;
@@ -161,14 +161,6 @@ export class CalendarRolesService {
           `UPDATE users SET leadership_title = $2, leadership_title_source = 'manual', updated_at = NOW()
             WHERE id = $1`,
           [id, next],
-        );
-        if (next === 'HIEU_TRUONG' || prevTitle.get(id) === 'HIEU_TRUONG') principalIds.push(id);
-      }
-      // Trigger fn_attendance_penalty xét leadership_title ⇒ tính lại điểm khi đổi Hiệu trưởng.
-      if (principalIds.length) {
-        await m.query(
-          `UPDATE attendance_records SET penalty_points = NULL WHERE user_id = ANY($1)`,
-          [principalIds],
         );
       }
       for (const l of dto.leaders) {

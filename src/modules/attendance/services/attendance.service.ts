@@ -54,8 +54,6 @@ interface ParticipantWithUser {
   avatarUrl: string | null;
   departmentName: string | null;
   positionTitle: string | null;
-  /** Hiệu trưởng không bị trừ điểm chuyên cần. */
-  isPrincipal?: boolean;
   participantRole: string;
   email: string | null;
   employeeCode: string | null;
@@ -304,7 +302,6 @@ export class AttendanceService {
         avatarUrl: p.user.avatarUrl,
         departmentName: p.user.department?.departmentName ?? null,
         positionTitle: p.user.positionTitle,
-        isPrincipal: p.user.leadershipTitle === 'HIEU_TRUONG',
         participantRole: p.participantRole,
         email: p.user.email,
         employeeCode: p.user.employeeCode,
@@ -554,6 +551,13 @@ export class AttendanceService {
           `SELECT rule_code, rule_name, penalty_points FROM attendance_violation_rules`,
         );
       const ruleByCode = new Map(ruleRows.map((r) => [r.rule_code, r]));
+      // Điểm vắng từng người: đã xét miễn trừ (cấu hình ở màn Cấu hình điểm danh).
+      const absentRows: Array<{ user_id: string; points: number | null }> =
+        await this.attendanceRecordRepo.manager.query(
+          `SELECT u AS user_id, fn_attendance_rule_points(u, 'ABSENT') AS points FROM unnest($1::uuid[]) u`,
+          [participants.map((p) => p.userId)],
+        );
+      const absentPoints = new Map(absentRows.map((r) => [r.user_id, r.points]));
       const statusToRule: Record<string, string> = {
         present: 'PRESENT',
         late: 'LATE',
@@ -592,10 +596,10 @@ export class AttendanceService {
           checkInMethod: p.attendanceRecord?.checkInMethod ?? null,
           isLate: derived.isLate,
           lateMinutes: derived.lateMinutes,
-          penaltyPoints: excused || p.isPrincipal ? 0 :
+          penaltyPoints: excused ? 0 :
             p.attendanceRecord?.penaltyPoints ??
             (derived.attendanceStatus === 'absent'
-              ? (ruleByCode.get('ABSENT')?.penalty_points ?? null)
+              ? (absentPoints.get(p.userId) ?? null)
               : null),
           violationRuleCode: excused ? 'EXCUSED' : (p.attendanceRecord?.violationRuleCode ?? null),
           violationRuleName:
