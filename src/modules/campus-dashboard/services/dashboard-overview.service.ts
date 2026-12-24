@@ -1,6 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { CampusDashboardRepository } from '../repositories/campus-dashboard.repository.js';
-import { resolveOccupancyStatus } from '../utils/resolve-occupancy-status.util.js';
+import {
+  CampusDashboardRepository,
+  type ZoneGateTraffic,
+  type ZoneLineFlow,
+} from '../repositories/campus-dashboard.repository.js';
+import {
+  resolveOccupancyStatus,
+  type LatestOccupancy,
+} from '../utils/resolve-occupancy-status.util.js';
+import { startOfVnDay } from '../utils/start-of-vn-day.util.js';
 import { resolveCameraStatus } from '../utils/resolve-camera-status.util.js';
 import { toZoneCoordinates } from '../utils/to-zone-coordinates.util.js';
 import type { QueryDashboardOverviewDto } from '../dto/query-dashboard-overview.dto.js';
@@ -13,9 +21,10 @@ import type {
 import type { ZoneEntity } from '../../zones/entities/zone.entity.js';
 import type { IoTDeviceEntity } from '../../iot/entities/iot-device.entity.js';
 
-/** startOfDay theo server local timezone (mirror pattern UC-126 §2.4). */
-function startOfDay(now: Date): Date {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+interface ZoneNumbers {
+  occupancy: Map<string, LatestOccupancy>;
+  lineFlow: Map<string, ZoneLineFlow>;
+  gate: Map<string, ZoneGateTraffic>;
 }
 
 /**
@@ -40,21 +49,27 @@ export class DashboardOverviewService {
     }
 
     const stalenessMinutes = await this.repo.loadStalenessMinutes();
-    const devices = await this.repo.loadDevicesByZone(zones.map((z) => z.id));
-    const todayStart = startOfDay(now);
+    const zoneIds = zones.map((z) => z.id);
+    const todayStart = startOfVnDay(now);
+    const [devices, occupancy, lineFlow, gate] = await Promise.all([
+      this.repo.loadDevicesByZone(zoneIds),
+      this.repo.loadLatestOccupancy(
+        zoneIds,
+        new Date(now.getTime() - stalenessMinutes * 60_000),
+      ),
+      this.repo.loadLineFlowToday(zoneIds, todayStart),
+      this.repo.loadGateTrafficToday(zoneIds, todayStart),
+    ]);
 
-    const zoneOverviews: ZoneOverviewDto[] = [];
-    for (const zone of zones) {
-      zoneOverviews.push(
-        await this.buildZoneOverview(
-          zone,
-          devices,
-          stalenessMinutes,
-          now,
-          todayStart,
-        ),
-      );
-    }
+    const zoneOverviews = zones.map((zone) =>
+      this.buildZoneOverview(
+        zone,
+        devices,
+        { occupancy, lineFlow, gate },
+        stalenessMinutes,
+        now,
+      ),
+    );
 
     return {
       generatedAt: now.toISOString(),
@@ -62,26 +77,27 @@ export class DashboardOverviewService {
     };
   }
 
-  private async buildZoneOverview(
+  private buildZoneOverview(
     zone: ZoneEntity,
     allDevices: IoTDeviceEntity[],
+    numbers: ZoneNumbers,
     stalenessMinutes: number,
     now: Date,
-    todayStart: Date,
-  ): Promise<ZoneOverviewDto> {
+  ): ZoneOverviewDto {
     const devicesInZone = allDevices.filter((d) => d.zoneId === zone.id);
-    const latestEvent = await this.repo.loadLatestCountEvent(zone.id);
     const occupancy = resolveOccupancyStatus(
       devicesInZone,
-      latestEvent,
+      numbers.occupancy.get(zone.id) ?? null,
       stalenessMinutes,
       now,
     );
     const cameraStatus = resolveCameraStatus(devicesInZone);
-    const [entriesToday, exitsToday] = await Promise.all([
-      this.repo.countGateLogsToday(zone.id, 'enter', todayStart),
-      this.repo.countGateLogsToday(zone.id, 'leave', todayStart),
-    ]);
+    const flow = numbers.lineFlow.get(zone.id);
+    const gate = numbers.gate.get(zone.id);
+    const lastDataMs = Math.max(
+      flow?.lastAt.getTime() ?? 0,
+      gate?.lastAt.getTime() ?? 0,
+    );
 
     return {
       zoneId: zone.id,
@@ -90,7 +106,16 @@ export class DashboardOverviewService {
       zoneType: zone.zoneType,
       coordinates: toZoneCoordinates(zone),
       occupancy,
-      gateTraffic: { entriesToday, exitsToday },
+      lineFlow: flow
+        ? { inToday: flow.inToday, outToday: flow.outToday }
+        : null,
+      gateTraffic: {
+        entriesToday: gate?.entries ?? 0,
+        exitsToday: gate?.exits ?? 0,
+        vehicleEntriesToday: gate?.vehicleEntries ?? 0,
+        vehicleExitsToday: gate?.vehicleExits ?? 0,
+      },
+      lastDataAt: lastDataMs ? new Date(lastDataMs).toISOString() : null,
       cameraStatus,
       cameras: devicesInZone.map((d) => ({
         id: d.id,

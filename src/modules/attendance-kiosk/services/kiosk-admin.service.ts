@@ -1,10 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AuditLogSeverity } from '../../administration/entities/audit-log.entity.js';
 import { AuditLogsService } from '../../administration/services/audit-logs.service.js';
-import {
-  generateLinkToken,
-  hashLinkToken,
-} from '../../meeting-live/utils/live-secret.util.js';
+import { hashLinkToken } from '../../meeting-live/utils/live-secret.util.js';
 import { kioskError } from '../attendance-kiosk.constants.js';
 import { AttendanceKioskRepository } from '../attendance-kiosk.repository.js';
 import type {
@@ -12,6 +9,7 @@ import type {
   KioskInput,
   KioskListItem,
 } from '../attendance-kiosk.types.js';
+import { generateKioskCode } from '../utils/kiosk-code.util.js';
 
 /** Quản trị hệ thống tạo máy, sửa, tạo lại link, thu hồi, xóa. */
 @Injectable()
@@ -27,7 +25,7 @@ export class KioskAdminService {
     input: KioskInput,
   ): Promise<Kiosk & { token: string }> {
     const roomName = await this.requireRoom(input.roomId);
-    const token = generateLinkToken();
+    const token = generateKioskCode();
     const id = await this.repo.insert({
       ...input,
       tokenHash: hashLinkToken(token),
@@ -44,7 +42,7 @@ export class KioskAdminService {
   }
 
   async renew(actorId: string, id: string): Promise<{ token: string }> {
-    const token = generateLinkToken();
+    const token = generateKioskCode();
     this.requireChanged(await this.repo.renew(id, hashLinkToken(token)));
     await this.log(actorId, 'renewed', id);
     return { token };

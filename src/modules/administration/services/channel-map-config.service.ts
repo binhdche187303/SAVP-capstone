@@ -1,3 +1,4 @@
+import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -140,12 +141,12 @@ export class ChannelMapConfigService {
           : SystemConfigValueType.NUMBER;
 
       if (target) {
-        const updated: Array<{
+        const updated = returnedRows<{
           config_key: string;
           config_value: string | null;
           config_json: Record<string, unknown> | null;
           updated_at: Date;
-        }> = await em.query(
+        }>(await em.query(
           `UPDATE system_configs
              SET config_value = $2, config_json = $3::jsonb, value_type = $4,
                  config_group = $5, description = $6, is_active = true,
@@ -161,7 +162,7 @@ export class ChannelMapConfigService {
             entry.description,
             userId ?? null,
           ],
-        );
+        ));
         result = updated[0];
       } else {
         const inserted: Array<{

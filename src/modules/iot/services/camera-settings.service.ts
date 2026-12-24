@@ -1,3 +1,4 @@
+import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, In } from 'typeorm';
@@ -82,12 +83,12 @@ export class CameraSettingsService {
     dto: SaveCameraLayoutDto,
   ): Promise<{ updated: number }> {
     if (dto.reset) {
-      const rows: { id: string }[] = await this.dataSource.query(
+      const rows = returnedRows<{ id: string }>(await this.dataSource.query(
         `UPDATE iot_devices SET metadata_json = metadata_json - 'layout', updated_at = now()
          WHERE metadata_json->'layout'->>'floor_key' = $1
          RETURNING id`,
         [dto.floorKey],
-      );
+      ));
       return { updated: rows.length };
     }
 

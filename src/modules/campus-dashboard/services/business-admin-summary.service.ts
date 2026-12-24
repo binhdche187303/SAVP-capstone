@@ -1,21 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MoreThanOrEqual, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { SecurityAlertEntity } from '../../alerts/entities/security-alert.entity.js';
 import { CampusDashboardRepository } from '../repositories/campus-dashboard.repository.js';
 import { resolveOccupancyStatus } from '../utils/resolve-occupancy-status.util.js';
+import { startOfVnDay } from '../utils/start-of-vn-day.util.js';
+import type { ZoneEntity } from '../../zones/entities/zone.entity.js';
 import type {
   BusinessAdminSummaryResponseDto,
+  GateTrafficTodayDto,
   SecurityAlertsBySeverityDto,
   ZoneOccupancySummaryDto,
 } from '../dto/business-admin-summary-response.dto.js';
-
-const VEHICLE_CONTROL_MATCH_ALERT_TYPE = 'vehicle_control_match';
-
-/** startOfDay theo server local timezone (mirror pattern UC-126 §2.4). */
-function startOfDay(now: Date): Date {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
-}
 
 /**
  * BusinessAdminSummaryService (CDB-RS-001) — dashboard tổng hợp toàn tổ chức cho
@@ -34,36 +30,51 @@ export class BusinessAdminSummaryService {
 
   async getSummary(): Promise<BusinessAdminSummaryResponseDto> {
     const now = new Date();
-    const todayStart = startOfDay(now);
+    const todayStart = startOfVnDay(now);
+    const zones = await this.repo.loadZoneHierarchy({});
 
     const [
       gateTrafficToday,
       securityAlertsBySeverity,
       zoneOccupancy,
-      vehicleControlHitsToday,
+      vehicleControlToday,
     ] = await Promise.all([
-      this.computeGateTrafficToday(todayStart),
+      this.computeGateTrafficToday(zones, todayStart),
       this.computeSecurityAlertsBySeverity(todayStart),
-      this.computeZoneOccupancy(now),
-      this.countVehicleControlHitsToday(todayStart),
+      this.computeZoneOccupancy(zones, now, todayStart),
+      this.repo.loadVehicleControlSince(todayStart),
     ]);
 
     return {
       gateTrafficToday,
       securityAlertsBySeverity,
       zoneOccupancy,
-      vehicleControlHitsToday,
+      vehicleControlHitsToday: vehicleControlToday.cars,
+      vehicleControlToday,
     };
   }
 
   private async computeGateTrafficToday(
+    zones: ZoneEntity[],
     todayStart: Date,
-  ): Promise<{ entriesToday: number; exitsToday: number }> {
-    const [entriesToday, exitsToday] = await Promise.all([
-      this.repo.countGateLogsAllZonesToday('enter', todayStart),
-      this.repo.countGateLogsAllZonesToday('leave', todayStart),
-    ]);
-    return { entriesToday, exitsToday };
+  ): Promise<GateTrafficTodayDto> {
+    const byZone = await this.repo.loadGateTrafficToday(
+      zones.map((z) => z.id),
+      todayStart,
+    );
+    const total: GateTrafficTodayDto = {
+      entriesToday: 0,
+      exitsToday: 0,
+      vehicleEntriesToday: 0,
+      vehicleExitsToday: 0,
+    };
+    for (const g of byZone.values()) {
+      total.entriesToday += g.entries;
+      total.exitsToday += g.exits;
+      total.vehicleEntriesToday += g.vehicleEntries;
+      total.vehicleExitsToday += g.vehicleExits;
+    }
+    return total;
   }
 
   /** GROUP BY severity trong ngày — luôn đủ 4 key kể cả khi DB không có alert mức đó. */
@@ -96,47 +107,36 @@ export class BusinessAdminSummaryService {
   }
 
   /**
-   * SUM occupancy mới nhất mỗi zone (chỉ zone `status='ok'`, TÁI DÙNG
-   * `resolveOccupancyStatus` của CDB-001) — mỗi zone lấy tại thời điểm gần nhất RIÊNG,
-   * KHÔNG phải snapshot đồng thời toàn trường (spec §6 residual).
+   * `zonesWithDataCount`: khu có số liệu bất kỳ từ đầu ngày. `totalCount`: tổng số người ở các
+   * khu có camera đếm người và số còn mới (lượt qua vạch không tính là người có mặt).
    */
   private async computeZoneOccupancy(
+    zones: ZoneEntity[],
     now: Date,
+    todayStart: Date,
   ): Promise<ZoneOccupancySummaryDto> {
+    const zoneIds = zones.map((z) => z.id);
     const stalenessMinutes = await this.repo.loadStalenessMinutes();
-    const zonesData = await this.repo.loadAllZonesWithLatestOccupancy();
+    const [devices, latest, zonesWithDataCount] = await Promise.all([
+      this.repo.loadDevicesByZone(zoneIds),
+      this.repo.loadLatestOccupancy(
+        zoneIds,
+        new Date(now.getTime() - stalenessMinutes * 60_000),
+      ),
+      this.repo.countZonesWithDataSince(todayStart),
+    ]);
 
     let totalCount = 0;
-    let zonesWithDataCount = 0;
-    for (const { devicesInZone, latestEvent } of zonesData) {
+    for (const zone of zones) {
       const occupancy = resolveOccupancyStatus(
-        devicesInZone,
-        latestEvent,
+        devices.filter((d) => d.zoneId === zone.id),
+        latest.get(zone.id) ?? null,
         stalenessMinutes,
         now,
       );
-      if (occupancy.status === 'ok') {
-        zonesWithDataCount += 1;
-        totalCount += occupancy.count ?? 0;
-      }
+      if (occupancy.status === 'ok') totalCount += occupancy.count ?? 0;
     }
 
-    return {
-      totalCount,
-      zonesWithDataCount,
-      totalZoneCount: zonesData.length,
-    };
-  }
-
-  /** spec §2.6: đếm qua `security_alerts`, KHÔNG đọc trực tiếp `anpr`/`gate-access`. */
-  private async countVehicleControlHitsToday(
-    todayStart: Date,
-  ): Promise<number> {
-    return this.alertRepo.count({
-      where: {
-        alertType: VEHICLE_CONTROL_MATCH_ALERT_TYPE,
-        triggeredAt: MoreThanOrEqual(todayStart),
-      },
-    });
+    return { totalCount, zonesWithDataCount, totalZoneCount: zones.length };
   }
 }

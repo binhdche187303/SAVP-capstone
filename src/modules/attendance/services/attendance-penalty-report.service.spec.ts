@@ -142,3 +142,25 @@ describe('Personal meeting history privacy', () => {
     expect(query.mock.calls.some(([sql]) => sql.includes('WITH base') || sql.includes('FROM attendance_events ae'))).toBe(false);
   });
 });
+
+describe('Danh sách điểm danh để xuất Excel', () => {
+  const range = { from: '2026-12-01', to: '2026-12-24' };
+  it('trưởng đơn vị chỉ lấy người của đơn vị mình, bỏ qua đơn vị tự gửi lên', async () => {
+    const { service, query } = makeService({ roles: ['MANAGER'], ownDept: 'own', managed: ['d1'] });
+    await expect(service.getAttendanceRecords('u1', { ...range, departmentId: 'khac', search: ' Giao Ban ' })).resolves.toEqual([]);
+    const [, params] = query.mock.calls.at(-1) as unknown as [string, unknown[]];
+    expect(params).toEqual([new Date('2026-11-30T17:00:00Z'), new Date('2026-12-24T17:00:00Z'), ['d1'], '%giao ban%', 50001]);
+  });
+
+  it('nhân viên không có phạm vi thì bị từ chối', async () => {
+    const { service } = makeService({ roles: ['EMPLOYEE'], ownDept: 'own', managed: [] });
+    await expect(service.getAttendanceRecords('u1', range)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('quá nhiều dòng thì báo chọn khoảng ngắn hơn, không trả thiếu', async () => {
+    const { service, query } = makeService({ roles: ['SYSTEM_ADMIN'], ownDept: null, managed: [] });
+    query.mockImplementation(async (sql: string) =>
+      (sql.includes('LIMIT $5') ? Array.from({ length: 50001 }, () => ({ points: '0' })) : []) as any);
+    await expect(service.getAttendanceRecords('u1', range)).rejects.toMatchObject({ response: { error: 'TOO_MANY_ROWS' } });
+  });
+});

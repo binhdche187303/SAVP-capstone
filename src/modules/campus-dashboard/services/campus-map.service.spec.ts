@@ -42,7 +42,8 @@ describe('CampusMapService (Bản đồ GIS camera + sự kiện)', () => {
       loadZoneHierarchy: jest.fn().mockResolvedValue([]),
       loadStalenessMinutes: jest.fn().mockResolvedValue(15),
       loadDevicesByZone: jest.fn().mockResolvedValue([]),
-      loadLatestCountEvent: jest.fn().mockResolvedValue(null),
+      loadLatestOccupancy: jest.fn().mockResolvedValue(new Map()),
+      loadLineFlowToday: jest.fn().mockResolvedValue(new Map()),
     };
     dataSourceMock = { query: jest.fn().mockResolvedValue([]) };
 
@@ -144,6 +145,17 @@ describe('CampusMapService (Bản đồ GIS camera + sự kiện)', () => {
       openAlertsInWindow: 2,
       unlocatedAlertsInWindow: 1,
     });
+  });
+
+  it('số lượt qua vạch trả riêng ở lineFlow, không lẫn vào số người đang có mặt', async () => {
+    repoMock.loadZoneHierarchy.mockResolvedValue([zone(), zone({ id: 'z2' })]);
+    repoMock.loadLineFlowToday.mockResolvedValue(
+      new Map([['z1', { inToday: 9, outToday: 4, lastAt: new Date() }]]),
+    );
+    const [z1, z2] = (await service.getMap({})).zones;
+    expect(z1.lineFlow).toEqual({ inToday: 9, outToday: 4 });
+    expect(z1.occupancy).toEqual({ status: 'no_data', count: null });
+    expect(z2.lineFlow).toBeNull();
   });
 
   it('truyền building xuống repository và zoneIds + since xuống query latest', async () => {

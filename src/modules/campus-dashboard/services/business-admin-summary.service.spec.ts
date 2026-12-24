@@ -20,14 +20,17 @@ describe('BusinessAdminSummaryService (CDB-RS-001)', () => {
       getRawMany: jest.fn().mockResolvedValue([]),
     };
     campusRepo = {
-      countGateLogsAllZonesToday: jest.fn().mockResolvedValue(0),
+      loadZoneHierarchy: jest.fn().mockResolvedValue([]),
+      loadDevicesByZone: jest.fn().mockResolvedValue([]),
       loadStalenessMinutes: jest.fn().mockResolvedValue(15),
-      loadAllZonesWithLatestOccupancy: jest.fn().mockResolvedValue([]),
+      loadLatestOccupancy: jest.fn().mockResolvedValue(new Map()),
+      loadGateTrafficToday: jest.fn().mockResolvedValue(new Map()),
+      countZonesWithDataSince: jest.fn().mockResolvedValue(0),
+      loadVehicleControlSince: jest
+        .fn()
+        .mockResolvedValue({ cars: 0, blocklist: 0, watchlist: 0, listed: 0 }),
     };
-    alertRepo = {
-      createQueryBuilder: jest.fn(() => qbMock),
-      count: jest.fn().mockResolvedValue(0),
-    };
+    alertRepo = { createQueryBuilder: jest.fn(() => qbMock) };
   };
 
   const compile = async () => {
@@ -49,14 +52,30 @@ describe('BusinessAdminSummaryService (CDB-RS-001)', () => {
     await compile();
   });
 
-  it('gateTrafficToday: gọi countGateLogsAllZonesToday cho cả enter/leave', async () => {
-    campusRepo.countGateLogsAllZonesToday
-      .mockResolvedValueOnce(10)
-      .mockResolvedValueOnce(7);
+  it('gateTrafficToday: cộng mọi khu, tách riêng lượt xe', async () => {
+    campusRepo.loadZoneHierarchy.mockResolvedValue([{ id: 'z1' }, { id: 'z2' }]);
+    campusRepo.loadGateTrafficToday.mockResolvedValue(
+      new Map([
+        [
+          'z1',
+          { entries: 7, exits: 5, vehicleEntries: 6, vehicleExits: 5 },
+        ],
+        [
+          'z2',
+          { entries: 3, exits: 2, vehicleEntries: 3, vehicleExits: 1 },
+        ],
+      ]),
+    );
     const result = await service.getSummary();
+    expect(campusRepo.loadGateTrafficToday.mock.calls[0][0]).toEqual([
+      'z1',
+      'z2',
+    ]);
     expect(result.gateTrafficToday).toEqual({
       entriesToday: 10,
       exitsToday: 7,
+      vehicleEntriesToday: 9,
+      vehicleExitsToday: 6,
     });
   });
 
@@ -85,33 +104,41 @@ describe('BusinessAdminSummaryService (CDB-RS-001)', () => {
     });
   });
 
-  it('zoneOccupancy: SUM đúng, loại zone no_data khỏi totalCount nhưng vẫn đếm totalZoneCount', async () => {
-    campusRepo.loadAllZonesWithLatestOccupancy.mockResolvedValue([
-      {
-        zone: { id: 'z1' },
-        latestEvent: { occupancyCount: 5, eventTime: new Date() },
-        devicesInZone: [],
-      },
-      {
-        zone: { id: 'z2' },
-        latestEvent: null,
-        devicesInZone: [],
-      },
+  it('zoneOccupancy: khu có dữ liệu = có số liệu từ đầu ngày, tổng số khu gồm cả khu chưa có dữ liệu', async () => {
+    campusRepo.loadZoneHierarchy.mockResolvedValue([
+      { id: 'z1' },
+      { id: 'z2' },
+      { id: 'z3' },
     ]);
+    campusRepo.countZonesWithDataSince.mockResolvedValue(2);
+    campusRepo.loadLatestOccupancy.mockResolvedValue(
+      new Map([['z1', { occupancyCount: 5, eventTime: new Date() }]]),
+    );
     const result = await service.getSummary();
-    expect(result.zoneOccupancy.totalZoneCount).toBe(2);
-    expect(result.zoneOccupancy.zonesWithDataCount).toBe(1);
-    expect(result.zoneOccupancy.totalCount).toBe(5);
+    expect(result.zoneOccupancy).toEqual({
+      totalCount: 5,
+      zonesWithDataCount: 2,
+      totalZoneCount: 3,
+    });
   });
 
-  it('vehicleControlHitsToday: đếm qua security_alerts alertType=vehicle_control_match', async () => {
-    alertRepo.count.mockResolvedValue(9);
+  it('vehicleControl: số xe thấy hôm nay, tách chặn / theo dõi', async () => {
+    const today = { cars: 3, blocklist: 1, watchlist: 2, listed: 12 };
+    campusRepo.loadVehicleControlSince.mockResolvedValue(today);
     const result = await service.getSummary();
-    expect(result.vehicleControlHitsToday).toBe(9);
-    expect(alertRepo.count).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ alertType: 'vehicle_control_match' }),
-      }),
+    expect(result.vehicleControlHitsToday).toBe(3);
+    expect(result.vehicleControlToday).toEqual(today);
+  });
+
+  it('"hôm nay" tính từ 0 giờ Việt Nam', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-23T18:30:00Z') }); // 01:30 ngày 24 giờ VN
+    try {
+      await service.getSummary();
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(campusRepo.countZonesWithDataSince).toHaveBeenCalledWith(
+      new Date('2026-12-23T17:00:00Z'),
     );
   });
 });

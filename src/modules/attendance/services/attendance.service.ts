@@ -259,6 +259,8 @@ export class AttendanceService {
         meetingId,
         invitationStatus: Not(InvitationStatus.DECLINED),
       },
+      // Thứ tự cố định để tải nhiều trang không trùng, không sót người.
+      order: { createdAt: 'ASC', id: 'ASC' },
       relations: {
         user: {
           department: true,

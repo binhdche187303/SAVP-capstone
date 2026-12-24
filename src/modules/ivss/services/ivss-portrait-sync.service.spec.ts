@@ -62,7 +62,8 @@ describe('IvssPortraitSyncService (PORTRAIT-001 / UC-109+110)', () => {
         sql.includes("SET sync_status = 'pending'") &&
         sql.includes('RETURNING id')
       )
-        return Promise.resolve(over.resync ?? []);
+        // Hình dạng thật của TypeORM cho UPDATE … RETURNING: [dòng, số dòng].
+        return Promise.resolve([over.resync ?? [], (over.resync ?? []).length]);
       // enroll dedupe
       if (sql.includes("sync_status = 'synced'") && sql.includes('SELECT id'))
         return Promise.resolve(over.live ?? []);

@@ -120,7 +120,7 @@ describe('HgvisionPollerService', () => {
           }
           if (sql.startsWith('UPDATE system_configs')) {
             writes.push([params![0] as string, JSON.parse(params![1] as string)]);
-            return Promise.resolve([{ config_key: params![0] }]);
+            return Promise.resolve([[{ config_key: params![0] }], 1]);
           }
           if (sql.includes('device_user_mappings')) return Promise.resolve([{ user_id: 'u-emp' }]);
           if (sql.includes('config_key = $1')) return Promise.resolve([{ config_json: {} }]);
@@ -150,6 +150,41 @@ describe('HgvisionPollerService', () => {
         ['ivss.channel_presence_zone_map', { '101': 'zone-elevator' }],
       ]),
     );
+  });
+
+  it('server mới chưa có dòng cấu hình kênh → tạo dòng mới, không mất kênh vừa cấp', async () => {
+    const inserts: Array<[string, unknown]> = [];
+    const ds = {
+      manager: {
+        query: jest.fn((sql: string, params?: unknown[]) => {
+          if (sql.includes('FROM iot_devices')) {
+            return Promise.resolve([{ room_id: null, zone_id: 'zone-elevator' }]);
+          }
+          // TypeORM trả [dòng, số dòng]: không có dòng nào khớp để cập nhật.
+          if (sql.startsWith('UPDATE system_configs')) return Promise.resolve([[], 0]);
+          if (sql.includes('INSERT INTO system_configs')) {
+            inserts.push([params![0] as string, JSON.parse(params![1] as string)]);
+          }
+          return Promise.resolve([]);
+        }),
+      },
+    } as unknown as DataSource;
+    const svc = new HgvisionPollerService(
+      { searchHistory, fetchImageBase64 } as unknown as HgvisionClient,
+      { onFaceEvent },
+      { onVehicleEvent },
+      ds,
+      { get: (k: string, d?: unknown) => (k === 'CAMERA_PROVIDER' ? 'hgvision' : d) } as unknown as ConfigService,
+      watchlist as any,
+    );
+    searchHistory.mockResolvedValue({ total: 1, page: 1, page_size: 100, data: [face('tm', 'Cam moi')] });
+    await svc.tick();
+    svc.onModuleDestroy();
+
+    expect(inserts).toEqual([
+      ['hgvision.camera_channel_map', { 'Cam moi': 101 }],
+      ['ivss.channel_presence_zone_map', { '101': 'zone-elevator' }],
+    ]);
   });
 
   it('không xử lý lại object_id đã thấy ở lượt poll trước (cửa sổ overlap)', async () => {

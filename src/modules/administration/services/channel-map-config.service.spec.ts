@@ -113,14 +113,18 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
           return Promise.resolve([
             { id: 'cfg-1', updated_at: new Date('2026-08-01T00:00:00Z') },
           ]);
+        // Hình dạng thật của TypeORM cho UPDATE … RETURNING: [dòng, số dòng].
         if (sql.includes('UPDATE system_configs'))
           return Promise.resolve([
-            {
-              config_key: 'attendance.late_grace_minutes',
-              config_value: '7',
-              config_json: null,
-              updated_at: new Date('2026-08-04T00:00:00Z'),
-            },
+            [
+              {
+                config_key: 'attendance.late_grace_minutes',
+                config_value: '7',
+                config_json: null,
+                updated_at: new Date('2026-08-04T00:00:00Z'),
+              },
+            ],
+            1,
           ]);
         return Promise.resolve([]);
       });
@@ -131,6 +135,7 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
         'user-1',
       );
       expect(result.value).toBe(7);
+      expect(result.updatedAt).toEqual(new Date('2026-08-04T00:00:00Z'));
       const updateCall = em.query.mock.calls.find((c: any[]) =>
         String(c[0]).includes('UPDATE system_configs'),
       );

@@ -407,7 +407,7 @@ describe('OnTimeRateRepository', () => {
       const sql = mockQuery.mock.calls[0][0] as string;
       expect(sql).toContain('WITH classified AS');
       expect(sql).toContain('aggregated AS');
-      expect(sql).toContain('ORDER BY late_rate DESC, full_name ASC');
+      expect(sql).toContain('ORDER BY late_rate DESC, full_name ASC, user_id');
       expect(sql).toContain('LIMIT $4 OFFSET $5');
     });
 

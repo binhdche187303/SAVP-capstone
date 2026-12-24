@@ -238,7 +238,23 @@ describe('ZonePresenceWriterService (ZPW-001 / UC-109)', () => {
         'z-area',
         5,
         new Date(new Date('2026-07-26T09:00:00.000Z').getTime() - 8000),
+        'dev1',
       ]);
+    });
+
+    it('2 camera KHÁC nhau cùng khu, cùng số đếm trong 8s → không coi là trùng (khóa và câu tra đều theo camera)', async () => {
+      wireDs(null);
+      await service.writeCountEvent(countInput({ deviceId: 'cam-a' }));
+      await service.writeCountEvent(countInput({ deviceId: 'cam-b' }));
+      const lockKeys = ds.manager.query.mock.calls
+        .filter((c: any[]) => String(c[0]).includes('pg_advisory_xact_lock'))
+        .map((c: any[]) => c[1][0]);
+      expect(new Set(lockKeys).size).toBe(2);
+      const dedupeSql = ds.manager.query.mock.calls.find((c: any[]) =>
+        String(c[0]).includes("event_type = 'count'"),
+      )[0];
+      expect(dedupeSql).toContain('device_id IS NOT DISTINCT FROM $4');
+      expect(insertCalls().length).toBe(2);
     });
 
     it('deduped (trả presenceId của row trùng) — presenceId hợp lệ (KHÔNG null/undefined), giữ đủ điều kiện để caller gọi evaluateZoneCountNow() bình thường', async () => {

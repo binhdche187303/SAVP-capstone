@@ -1,3 +1,4 @@
+import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import { filterValues } from '../../../common/utils/filter-selection.js';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -32,6 +33,20 @@ interface StrangerRow {
   dismissed_by_name: string | null;
   dismiss_reason: string | null;
   dismiss_note: string | null;
+}
+
+/**
+ * Một sự kiện là "người lạ" (bí danh bảng `e`): thiết bị báo thẳng, hoặc camera HGVision không khớp ai.
+ * Danh sách, chi tiết và các thao tác đóng/mở lại/xác nhận phải dùng CHUNG điều kiện này.
+ */
+const STRANGER_EVENT = `(e.event_type = 'face_stranger' OR (e.event_type = 'ivss_face_event' AND e.payload_json->>'matchState' = 'unmatched_both'))`;
+
+/** Tổng số người luôn có trên mọi dòng (trang trống vẫn còn đúng 1 dòng, device_id null). */
+interface StrangerListRow extends Omit<StrangerRow, 'device_id'> {
+  device_id: string | null;
+  total: number;
+  pending_total: number;
+  dismissed_total: number;
 }
 
 /**
@@ -184,7 +199,14 @@ export class StrangerAlertService implements StrangerAlertHook {
       dismissReason: string | null;
       dismissNote: string | null;
     }>;
-    meta: { page: number; limit: number; total: number; captureEnabled: boolean };
+    meta: {
+      page: number;
+      limit: number;
+      total: number;
+      /** Tổng của cả hai tab theo cùng bộ lọc ngày/camera, FE không phải gọi thêm lần nữa. */
+      statusTotals: { pending: number; dismissed: number };
+      captureEnabled: boolean;
+    };
   }> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -193,11 +215,11 @@ export class StrangerAlertService implements StrangerAlertHook {
     // Có from/to ⇒ lọc theo khoảng ngày giờ VN; không có ⇒ giữ hành vi cũ (cửa sổ N phút).
     const params: unknown[] = [];
     // Sự kiện đã được hậu kiểm (xác nhận là ai) rời khỏi hàng chờ.
-    const conds = [`(e.event_type = 'face_stranger' OR (e.event_type = 'ivss_face_event' AND e.payload_json->>'matchState' = 'unmatched_both'))`, `NOT (e.payload_json ? 'reviewedAt')`];
+    const conds = [STRANGER_EVENT, `NOT (e.payload_json ? 'reviewedAt')`];
     // Mặc định chỉ hàng chờ; 'dismissed' = đã đóng cảnh báo (có lý do + người đóng); 'all' = cả hai.
     const status = query.status ?? 'pending';
-    if (status === 'pending') conds.push(`NOT (e.payload_json ? 'dismissedAt')`);
-    else if (status === 'dismissed') conds.push(`(e.payload_json ? 'dismissedAt')`);
+    const inTab =
+      status === 'pending' ? 'NOT closed' : status === 'dismissed' ? 'closed' : 'true';
     if (query.from || query.to) {
       if (query.from) {
         params.push(query.from);
@@ -249,49 +271,80 @@ export class StrangerAlertService implements StrangerAlertHook {
 
     // SEC-02: KHÔNG select payload_json/raw_payload_sample → không lộ base64/snapshot
     // (chỉ trả id event/media để FE gọi route snapshot có phân quyền).
-    const rows: StrangerRow[] = await this.dataSource.manager.query(
-      `SELECT g.*,
-                COALESCE(cam.camera_name, d.device_code) AS device_code,
-                COALESCE(NULLIF(rcd.device_name, ''), cam.camera_name,
-                         CASE WHEN d.device_type IN ('ivss_bridge', 'hgvision_bridge') THEN NULL ELSE d.device_name END) AS device_name,
-                r.room_name,
-                z.zone_name,
-                du.full_name AS dismissed_by_name
-         FROM (
-           SELECT e.device_id,
-                  e.payload_json->>'channelId' AS channel_id,
-                  COALESCE(
-                    e.payload_json->'extracted_fields'->>'stranger_id',
-                    CASE
-                      WHEN e.snapshot_file_id IS NOT NULL
-                        THEN 'snapshot:' || e.snapshot_file_id::text
-                      ELSE 'event:' || e.id::text
-                    END
-                  ) AS stranger_id,
-                  MIN(e.event_time)                                    AS first_seen,
-                  MAX(e.event_time)                                    AS last_seen,
-                  COUNT(*)::int                                        AS hit_count,
-                  (array_agg(e.room_id ORDER BY e.event_time DESC))[1] AS room_id,
-                  (array_agg(e.payload_json->'extracted_fields'->>'similarity'
-                             ORDER BY e.event_time DESC))[1]           AS similarity,
-                  (array_agg(e.id ORDER BY e.event_time DESC))[1]      AS latest_event_id,
-                  -- Có ảnh: đã lưu (snapshot_file_id) hoặc chỉ giữ đường dẫn HGVision (remoteImagePath).
-                  (array_agg(e.id ORDER BY e.event_time DESC)
-                     FILTER (WHERE (e.snapshot_file_id IS NOT NULL OR e.payload_json ? 'remoteImagePath')))[1] AS snapshot_event_id,
-                  (array_agg(e.snapshot_file_id ORDER BY e.event_time DESC)
-                     FILTER (WHERE e.snapshot_file_id IS NOT NULL))[1] AS snapshot_file_id,
-                  (array_agg(e.payload_json->>'dismissedAt' ORDER BY e.event_time DESC)
-                     FILTER (WHERE e.payload_json ? 'dismissedAt'))[1] AS dismissed_at,
-                  (array_agg(e.payload_json->>'dismissedBy' ORDER BY e.event_time DESC)
-                     FILTER (WHERE e.payload_json ? 'dismissedAt'))[1] AS dismissed_by,
-                  (array_agg(e.payload_json->>'dismissReason' ORDER BY e.event_time DESC)
-                     FILTER (WHERE e.payload_json ? 'dismissedAt'))[1] AS dismiss_reason,
-                  (array_agg(e.payload_json->>'dismissNote' ORDER BY e.event_time DESC)
-                     FILTER (WHERE e.payload_json ? 'dismissedAt'))[1] AS dismiss_note
-             FROM iot_device_events e
-            WHERE ${where}
-            GROUP BY e.device_id, channel_id, stranger_id, e.snapshot_file_id
-         ) g
+    //
+    // Hiệu năng: gom nhóm trên vài cột gọn, CẮT TRANG trước, rồi mới dò tên camera/phòng/khu vực
+    // và đọc payload cho đúng số người của trang. Dò trước khi cắt thì mỗi lượt HGVision (không có
+    // mã người lạ = 1 người/lượt) phải quét bảng thiết bị một lần → hàng chục nghìn lần mỗi lần mở trang.
+    const rows: StrangerListRow[] = await this.dataSource.manager.query(
+      `WITH ev AS MATERIALIZED (
+         SELECT e.id, e.device_id, e.room_id, e.event_time, e.snapshot_file_id,
+                e.payload_json->>'channelId' AS channel_id,
+                COALESCE(
+                  e.payload_json->'extracted_fields'->>'stranger_id',
+                  CASE
+                    WHEN e.snapshot_file_id IS NOT NULL
+                      THEN 'snapshot:' || e.snapshot_file_id::text
+                    ELSE 'event:' || e.id::text
+                  END
+                ) AS stranger_id,
+                (e.payload_json ? 'dismissedAt') AS closed,
+                -- Có ảnh: đã lưu (snapshot_file_id) hoặc chỉ giữ đường dẫn HGVision (remoteImagePath).
+                (e.snapshot_file_id IS NOT NULL OR e.payload_json ? 'remoteImagePath') AS has_photo
+           FROM iot_device_events e
+          WHERE ${where}
+       ), people AS MATERIALIZED (
+         SELECT device_id, channel_id, stranger_id, snapshot_file_id,
+                MIN(event_time) FILTER (WHERE ${inTab}) AS first_seen,
+                MAX(event_time) FILTER (WHERE ${inTab}) AS last_seen,
+                (COUNT(*) FILTER (WHERE ${inTab}))::int AS hit_count,
+                bool_or(NOT closed)                     AS is_pending,
+                bool_or(closed)                         AS is_dismissed
+           FROM ev
+          GROUP BY device_id, channel_id, stranger_id, snapshot_file_id
+       ), totals AS (
+         SELECT (COUNT(*) FILTER (WHERE hit_count > 0))::int AS total,
+                (COUNT(*) FILTER (WHERE is_pending))::int    AS pending_total,
+                (COUNT(*) FILTER (WHERE is_dismissed))::int  AS dismissed_total
+           FROM people
+       ), page AS MATERIALIZED (
+         SELECT device_id, channel_id, stranger_id, snapshot_file_id, first_seen, last_seen, hit_count
+           FROM people
+          WHERE hit_count > 0
+          ORDER BY last_seen DESC, stranger_id, device_id, channel_id
+          LIMIT $${params.length + 1} OFFSET $${params.length + 2}
+       ), g AS MATERIALIZED (
+         SELECT p.device_id, p.channel_id, p.stranger_id, p.snapshot_file_id,
+                p.first_seen, p.last_seen, p.hit_count,
+                (array_agg(ev.room_id ORDER BY ev.event_time DESC, ev.id))[1] AS room_id,
+                (array_agg(ev.id ORDER BY ev.event_time DESC, ev.id))[1]      AS latest_event_id,
+                (array_agg(ev.id ORDER BY ev.event_time DESC, ev.id)
+                   FILTER (WHERE ev.has_photo))[1]                            AS snapshot_event_id,
+                (array_agg(ev.id ORDER BY ev.event_time DESC, ev.id)
+                   FILTER (WHERE ev.closed))[1]                               AS closed_event_id
+           FROM page p
+           JOIN ev ON ev.device_id = p.device_id
+                  AND ev.stranger_id = p.stranger_id
+                  AND ev.channel_id IS NOT DISTINCT FROM p.channel_id
+                  AND ev.snapshot_file_id IS NOT DISTINCT FROM p.snapshot_file_id
+          WHERE ${inTab}
+          GROUP BY p.device_id, p.channel_id, p.stranger_id, p.snapshot_file_id,
+                   p.first_seen, p.last_seen, p.hit_count
+       )
+       SELECT t.total, t.pending_total, t.dismissed_total, g.*,
+              le.payload_json->'extracted_fields'->>'similarity' AS similarity,
+              ce.payload_json->>'dismissedAt'   AS dismissed_at,
+              ce.payload_json->>'dismissReason' AS dismiss_reason,
+              ce.payload_json->>'dismissNote'   AS dismiss_note,
+              COALESCE(cam.camera_name, d.device_code) AS device_code,
+              COALESCE(NULLIF(rcd.device_name, ''), cam.camera_name,
+                       CASE WHEN d.device_type IN ('ivss_bridge', 'hgvision_bridge') THEN NULL ELSE d.device_name END) AS device_name,
+              r.room_name,
+              z.zone_name,
+              du.full_name AS dismissed_by_name
+         FROM totals t
+         LEFT JOIN g ON true
+         LEFT JOIN iot_device_events le ON le.id = g.latest_event_id
+         LEFT JOIN iot_device_events ce ON ce.id = g.closed_event_id
          LEFT JOIN iot_devices d ON d.id = g.device_id
          LEFT JOIN LATERAL (
            SELECT x.camera_name
@@ -316,32 +369,16 @@ export class StrangerAlertService implements StrangerAlertHook {
          ) rcd ON true
          LEFT JOIN rooms r ON r.id = g.room_id
          LEFT JOIN zones z ON z.id = COALESCE(rcd.zone_id, d.zone_id)
-         LEFT JOIN users du ON du.id::text = g.dismissed_by
-        ORDER BY g.last_seen DESC
-        LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+         LEFT JOIN users du ON du.id::text = ce.payload_json->>'dismissedBy'
+        ORDER BY g.last_seen DESC, g.stranger_id, g.device_id, g.channel_id`,
       [...params, limit, offset],
     );
-    const totalRows: { total: number }[] = await this.dataSource.manager.query(
-      // Cùng khóa gom nhóm với truy vấn danh sách (lượt không có stranger_id/ảnh lưu = 1 người/lượt).
-      `SELECT COUNT(*)::int AS total FROM (
-         SELECT 1 FROM iot_device_events e WHERE ${where}
-          GROUP BY e.device_id,
-                  e.payload_json->>'channelId',
-                  COALESCE(
-                    e.payload_json->'extracted_fields'->>'stranger_id',
-                    CASE
-                      WHEN e.snapshot_file_id IS NOT NULL
-                        THEN 'snapshot:' || e.snapshot_file_id::text
-                      ELSE 'event:' || e.id::text
-                    END
-                  ),
-                  e.snapshot_file_id
-       ) t`,
-      params,
+    const people = rows.filter(
+      (r): r is StrangerListRow & { device_id: string } => r.device_id !== null,
     );
 
     return {
-      data: rows.map((r) => ({
+      data: people.map((r) => ({
         deviceId: r.device_id,
         deviceCode: r.device_code ?? null,
         deviceName: r.device_name ?? null,
@@ -364,7 +401,11 @@ export class StrangerAlertService implements StrangerAlertHook {
       meta: {
         page,
         limit,
-        total: Number(totalRows[0]?.total ?? 0),
+        total: Number(rows[0]?.total ?? 0),
+        statusTotals: {
+          pending: Number(rows[0]?.pending_total ?? 0),
+          dismissed: Number(rows[0]?.dismissed_total ?? 0),
+        },
         // [PAUSE 2026-12-09] FE hiện thông báo "đang tạm dừng ghi nhận người lạ".
         captureEnabled: this.configService.get<boolean>(
           'STRANGER_CAPTURE_ENABLED',
@@ -397,7 +438,7 @@ export class StrangerAlertService implements StrangerAlertHook {
               e.payload_json->'extracted_fields'->>'similarity' AS similarity,
               (e.snapshot_file_id IS NOT NULL OR e.payload_json ? 'remoteImagePath') AS has_snapshot
          FROM iot_device_events e
-        WHERE (e.event_type = 'face_stranger' OR (e.event_type = 'ivss_face_event' AND e.payload_json->>'matchState' = 'unmatched_both'))
+        WHERE ${STRANGER_EVENT}
           AND NOT (e.payload_json ? 'reviewedAt')
           AND ${status === 'dismissed' ? '' : 'NOT '}(e.payload_json ? 'dismissedAt')
           AND e.device_id = $1
@@ -439,7 +480,7 @@ export class StrangerAlertService implements StrangerAlertHook {
       await this.dataSource.manager.query(
         `SELECT COALESCE(e.room_id, d.room_id) AS room_id, e.event_time AS created_at
            FROM iot_device_events e LEFT JOIN iot_devices d ON d.id = e.device_id
-          WHERE e.id = $1 AND (e.event_type = 'face_stranger' OR (e.event_type = 'ivss_face_event' AND e.payload_json->>'matchState' = 'unmatched_both')) LIMIT 1`,
+          WHERE e.id = $1 AND ${STRANGER_EVENT} LIMIT 1`,
         [eventId],
       );
     if (events.length === 0) throw new NotFoundException('Không tìm thấy sự kiện người lạ.');
@@ -486,20 +527,20 @@ export class StrangerAlertService implements StrangerAlertHook {
     if (users.length === 0) throw new NotFoundException('Không tìm thấy người dùng được xác nhận.');
     await this.assertCanReviewUser(actorId, dto.userId);
 
-    const updated: { id: string }[] = await this.dataSource.manager.query(
-      `UPDATE iot_device_events
+    const updated = returnedRows<{ id: string }>(await this.dataSource.manager.query(
+      `UPDATE iot_device_events e
           SET payload_json = COALESCE(payload_json, '{}'::jsonb) || jsonb_build_object(
                 'reviewedAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                 'reviewedBy', $2::text,
                 'reviewedUserId', $3::text,
                 'reviewedMeetingId', $4::text,
                 'reviewNote', $5::text)
-        WHERE id = ANY($1::uuid[])
-          AND event_type = 'face_stranger'
-          AND NOT (COALESCE(payload_json, '{}'::jsonb) ? 'reviewedAt')
-        RETURNING id`,
+        WHERE e.id = ANY($1::uuid[])
+          AND ${STRANGER_EVENT}
+          AND NOT (COALESCE(e.payload_json, '{}'::jsonb) ? 'reviewedAt')
+        RETURNING e.id`,
       [dto.eventIds, actorId, dto.userId, dto.meetingId ?? null, dto.note ?? null],
-    );
+    ));
     if (updated.length === 0) {
       throw new NotFoundException('Không có sự kiện người lạ nào cần xác nhận (đã được xử lý hoặc không tồn tại).');
     }
@@ -532,20 +573,20 @@ export class StrangerAlertService implements StrangerAlertHook {
         message: 'Lý do "Khác" cần ghi chú rõ (ít nhất 5 ký tự).',
       });
     }
-    const updated: { id: string }[] = await this.dataSource.manager.query(
-      `UPDATE iot_device_events
+    const updated = returnedRows<{ id: string }>(await this.dataSource.manager.query(
+      `UPDATE iot_device_events e
           SET payload_json = COALESCE(payload_json, '{}'::jsonb) || jsonb_build_object(
                 'dismissedAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                 'dismissedBy', $2::text,
                 'dismissReason', $3::text,
                 'dismissNote', $4::text)
-        WHERE id = ANY($1::uuid[])
-          AND event_type = 'face_stranger'
-          AND NOT (COALESCE(payload_json, '{}'::jsonb) ? 'reviewedAt')
-          AND NOT (COALESCE(payload_json, '{}'::jsonb) ? 'dismissedAt')
-        RETURNING id`,
+        WHERE e.id = ANY($1::uuid[])
+          AND ${STRANGER_EVENT}
+          AND NOT (COALESCE(e.payload_json, '{}'::jsonb) ? 'reviewedAt')
+          AND NOT (COALESCE(e.payload_json, '{}'::jsonb) ? 'dismissedAt')
+        RETURNING e.id`,
       [dto.eventIds, actorId, dto.reason, note],
-    );
+    ));
     if (updated.length === 0) {
       throw new NotFoundException('Không có sự kiện người lạ nào cần đóng (đã được xử lý hoặc không tồn tại).');
     }
@@ -555,16 +596,16 @@ export class StrangerAlertService implements StrangerAlertHook {
 
   /** Mở lại các sự kiện đã đóng → quay về hàng chờ. */
   async reopen(dto: ReopenStrangerDto, actorId: string): Promise<{ reopened: number }> {
-    const updated: { id: string }[] = await this.dataSource.manager.query(
-      `UPDATE iot_device_events
+    const updated = returnedRows<{ id: string }>(await this.dataSource.manager.query(
+      `UPDATE iot_device_events e
           SET payload_json = payload_json - 'dismissedAt' - 'dismissedBy' - 'dismissReason' - 'dismissNote'
-        WHERE id = ANY($1::uuid[])
-          AND event_type = 'face_stranger'
-          AND payload_json ? 'dismissedAt'
-          AND NOT (payload_json ? 'reviewedAt')
-        RETURNING id`,
+        WHERE e.id = ANY($1::uuid[])
+          AND ${STRANGER_EVENT}
+          AND e.payload_json ? 'dismissedAt'
+          AND NOT (e.payload_json ? 'reviewedAt')
+        RETURNING e.id`,
       [dto.eventIds],
-    );
+    ));
     if (updated.length === 0) {
       throw new NotFoundException('Không có sự kiện nào đang ở trạng thái đã đóng.');
     }

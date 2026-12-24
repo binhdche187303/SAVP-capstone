@@ -3520,6 +3520,8 @@ describe('MeetingsService', () => {
       expect(qb.leftJoin).toHaveBeenCalledWith('meeting_participants', 'mp', expect.stringContaining("mp.invitation_status <> 'declined'"), { userId: 'caller-uuid' });
       expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('m.end_time < NOW()'), expect.objectContaining({ status: ['completed'] }));
       expect(result).toMatchObject({ items: [], total: 0, page: 1 });
+      // Hai cuộc họp cùng giờ vẫn có thứ tự cố định: xuất nhiều trang không trùng, không sót.
+      expect(qb.orderBy).toHaveBeenCalledWith({ 'm.start_time': 'DESC', 'm.id': 'ASC' });
     });
   });
 
@@ -3546,6 +3548,69 @@ describe('MeetingsService', () => {
           ? []
           : [{ department_id: 'dept-uuid', is_unit_clerk: true }],
       );
+    });
+
+    it('lịch VPĐT không khớp chủ trì: hiện tên ghi trên VPĐT, không lộ tài khoản hệ thống', async () => {
+      const meeting = {
+        id: 'meeting-uuid',
+        title: 'Hội nghị',
+        startTime: new Date('2026-12-24T01:00:00Z'),
+        endTime: new Date('2026-12-24T03:00:00Z'),
+        status: 'scheduled',
+        organizerId: 'sys-id',
+        hostId: null,
+        roomId: null,
+        deletedAt: null,
+        attendeeComposition: 'Chủ trì: Chủ tịch Hội đồng\nThành phần: Phòng A',
+        organizer: {
+          id: 'sys-id',
+          employeeCode: 'SYS.VPDT',
+          fullName: 'VPĐT Sync',
+          email: 'vpdt-sync@system.local',
+        },
+        host: null,
+      };
+      mockRepo.findOne.mockImplementation((options?: any) =>
+        Promise.resolve(
+          options?.where?.id === 'meeting-uuid'
+            ? meeting
+            : options?.where?.userId === 'participant-1'
+              ? { id: 'part-1', userId: 'participant-1' }
+              : null,
+        ),
+      );
+      mockRepo.createQueryBuilder.mockReturnValue(
+        buildScheduleQb({ getMany: jest.fn().mockResolvedValue([]) }),
+      );
+      mockRepo.find = jest.fn().mockResolvedValue([]);
+      dataSource.query.mockImplementation((sql: string) =>
+        Promise.resolve(
+          sql.includes('vpdt_schedule_changed')
+            ? [
+                {
+                  event_time: new Date('2026-12-23T01:00:00Z'),
+                  old_value_json: { organizer: 'VPĐT Sync', title: 'Cũ' },
+                  new_value_json: { organizer: 'Nguyễn Văn A', title: 'Mới' },
+                },
+              ]
+            : [{ department_id: 'dept-uuid', is_unit_clerk: true }],
+        ),
+      );
+
+      const result = await service.getMyScheduleDetail(
+        'participant-1',
+        'meeting-uuid',
+      );
+
+      expect(result.organizer).toMatchObject({
+        id: 'sys-id',
+        fullName: 'Chủ tịch Hội đồng',
+        email: '',
+      });
+      expect(result.meeting.lastScheduleChange).toMatchObject({
+        old: { organizer: null, title: 'Cũ' },
+        new: { organizer: 'Nguyễn Văn A', title: 'Mới' },
+      });
     });
 
     it('[T036] returns full detail for participant', async () => {

@@ -180,7 +180,9 @@ export class ZonePresenceWriterService {
         ? JSON.stringify(input.metadata)
         : null;
 
-    const lockKey = `zone_count_dedup_${input.zoneId}_${input.occupancyCount}`;
+    // Khóa theo CẢ camera: một khu có nhiều camera, hai camera cùng đếm được 5 lượt trong
+    // một phút là hai số liệu khác nhau — bỏ bớt một dòng là mất lượt của camera đó.
+    const lockKey = `zone_count_dedup_${input.zoneId}_${input.deviceId ?? ''}_${input.occupancyCount}`;
     let result: { skipped: boolean; presenceId: string };
     try {
       result = await this.dataSource.transaction(async (manager) => {
@@ -189,7 +191,7 @@ export class ZonePresenceWriterService {
           [lockKey],
         );
 
-        // [FIX 2026-08-18] Dedupe precheck — khóa zoneId+occupancyCount (CẢ HAI phải
+        // [FIX 2026-08-18] Dedupe precheck — khóa zoneId+deviceId+occupancyCount (TẤT CẢ phải
         // khớp, KHÔNG chỉ zoneId: 1 lần đếm THẬT SỰ đổi giá trị vẫn phải ghi, phục vụ
         // heatmap chính xác), cửa sổ 8s. Trùng → KHÔNG INSERT, nhưng VẪN trả về
         // presenceId của row đã có (KHÔNG bỏ qua/return rỗng) — caller
@@ -204,11 +206,13 @@ export class ZonePresenceWriterService {
              AND event_type = 'count'
              AND occupancy_count = $2
              AND event_time >= $3
+             AND device_id IS NOT DISTINCT FROM $4
            ORDER BY event_time DESC LIMIT 1`,
           [
             input.zoneId,
             input.occupancyCount,
             new Date(input.eventTime.getTime() - DEDUP_WINDOW_MS),
+            input.deviceId ?? null,
           ],
         );
         if (dupRows[0]) {

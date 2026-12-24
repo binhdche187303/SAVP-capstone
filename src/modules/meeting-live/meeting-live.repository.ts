@@ -1,3 +1,4 @@
+import { hostNameSql } from '../../common/utils/vpdt-host.util.js';
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { PARTNER_DEPARTMENT_CODE } from '../../common/utils/partner-account.util.js';
@@ -263,7 +264,7 @@ export class MeetingLiveRepository {
   /** Cuộc họp đang trong khung giờ; trạng thái cuối cùng vẫn do liveWindow quyết định. */
   async activeMeetings(): Promise<ActiveMeetingRow[]> {
     return this.dataSource.query(
-      `SELECT ${MEETING_COLUMNS}, h.full_name AS "hostName",
+      `SELECT ${MEETING_COLUMNS}, ${hostNameSql('h', 'm')} AS "hostName",
               EXISTS (SELECT 1 FROM iot_devices d WHERE ${ROOM_CAMERA_WHERE.replaceAll('$1::uuid', 'm.room_id').replaceAll('$1::text', 'm.room_id::text')}) AS "hasCamera"
          FROM meetings m
          LEFT JOIN rooms r ON r.id = m.room_id

@@ -190,11 +190,11 @@ describe('StrangerAlertService (SAL-001)', () => {
             latest_event_id: 'ev2',
             snapshot_event_id: 'ev1',
             snapshot_file_id: 'mf1',
+            total: 1,
+            pending_total: 1,
+            dismissed_total: 3,
           },
         ]);
-      }
-      if (sql.includes('COUNT(*)::int AS total')) {
-        return Promise.resolve([{ total: 1 }]);
       }
       return Promise.resolve([]);
     });
@@ -221,12 +221,45 @@ describe('StrangerAlertService (SAL-001)', () => {
         dismissNote: null,
       },
     ]);
-    expect(r.meta).toEqual({ page: 1, limit: 20, total: 1, captureEnabled: false });
+    expect(r.meta).toEqual({
+      page: 1,
+      limit: 20,
+      total: 1,
+      statusTotals: { pending: 1, dismissed: 3 },
+      captureEnabled: false,
+    });
     expect(captured).toContain("event_type = 'face_stranger'");
     expect(captured).toContain('event_time >= now() - ($1');
     // SEC-02: KHÔNG select raw payload / SanpPic
     expect(captured).not.toContain('raw_payload_sample');
     expect(captured).not.toContain('SanpPic');
+  });
+
+  it('list: chỉ 1 truy vấn; cắt trang TRƯỚC khi dò tên camera/phòng/khu vực', async () => {
+    let captured = '';
+    dsMock.manager.query.mockImplementation((sql: string) => {
+      captured = sql;
+      return Promise.resolve([]);
+    });
+    await service.list({ page: 1, limit: 24 });
+    expect(dsMock.manager.query).toHaveBeenCalledTimes(1);
+    const cut = captured.indexOf('LIMIT $2 OFFSET $3');
+    expect(cut).toBeGreaterThan(0);
+    for (const join of ['LEFT JOIN iot_devices', 'LEFT JOIN rooms', 'LEFT JOIN zones', 'hgvision.camera_channel_map']) {
+      expect(captured.indexOf(join)).toBeGreaterThan(cut);
+    }
+  });
+
+  it('list: trang không có ai vẫn trả đúng tổng của hai tab', async () => {
+    dsMock.manager.query.mockImplementation(() =>
+      Promise.resolve([
+        { device_id: null, total: 0, pending_total: 0, dismissed_total: 5 },
+      ]),
+    );
+    const r = await service.list({ page: 1, limit: 24 });
+    expect(r.data).toEqual([]);
+    expect(r.meta.total).toBe(0);
+    expect(r.meta.statusTotals).toEqual({ pending: 0, dismissed: 5 });
   });
 
   it('list: phân trang → LIMIT/OFFSET param đúng', async () => {

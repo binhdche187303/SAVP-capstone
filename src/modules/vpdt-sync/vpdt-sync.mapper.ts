@@ -1,3 +1,4 @@
+import { VPDT_HOST_PREFIX } from '../../common/utils/vpdt-host.util.js';
 import type { VpdtRawEvent, VpdtRawUser } from './vpdt-api.client.js';
 
 /** Lịch VPĐT đã chuẩn hoá, sẵn sàng upsert vào `meetings`. */
@@ -91,7 +92,7 @@ export function mapVpdtEvent(e: VpdtRawEvent): VpdtMappedEvent | null {
   const location = resourceName || squash(e.Location) || null;
 
   const composition = [
-    squash(e.Organizer) && `Chủ trì: ${squash(e.Organizer)}`,
+    squash(e.Organizer) && `${VPDT_HOST_PREFIX}${squash(e.Organizer)}`,
     squash(e.Participant) && `Thành phần: ${squash(e.Participant)}`,
     squash(e.SubParticipant) && `Mời thêm: ${squash(e.SubParticipant)}`,
   ]

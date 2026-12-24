@@ -1,3 +1,4 @@
+import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { filterValues, type FilterSelection } from '../../../common/utils/filter-selection.js';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -18,6 +19,8 @@ type Range = { from: Date; to: Date };
 const SIGHTING_BEFORE_MIN = 30;
 const SIGHTING_AFTER_MIN = 15;
 const MAX_ACCESS_EVENTS = 2000;
+/** Trần số dòng một lần xuất Excel: nhiều hơn thì trình duyệt không dựng nổi file. */
+const MAX_EXPORT_ROWS = 50_000;
 
 /**
  * Tổng hợp điểm trừ chuyên cần qua nhiều cuộc họp (3 mức: cá nhân / đơn vị / toàn trường).
@@ -206,7 +209,7 @@ export class AttendancePenaltyReportService {
       `${this.baseCte()}
        SELECT r.meeting_id AS "meetingId", r.meeting_code AS "meetingCode", r.title,
               r.start_time AS "startTime", r.end_time AS "endTime",
-              rm.room_name AS "roomName", h.full_name AS "hostName",
+              rm.room_name AS "roomName", ${hostNameSql('h', 'hm')} AS "hostName",
               r.meeting_phase AS phase,
               COUNT(*)::int AS invited,
               COUNT(*) FILTER (WHERE r.category = 'present')::int AS present,
@@ -220,11 +223,12 @@ export class AttendancePenaltyReportService {
               COALESCE(SUM(r.points), 0)::int AS "totalPoints"
          FROM rows r
          JOIN users u ON u.id = r.user_id
-         LEFT JOIN users h ON h.id = r.host_id
+         JOIN meetings hm ON hm.id = r.meeting_id
+         LEFT JOIN users h ON h.id = COALESCE(hm.host_id, hm.organizer_id)
          LEFT JOIN rooms rm ON rm.id = r.room_id
         WHERE ($3::uuid[] IS NULL OR u.department_id IN (${departmentSubtreeOfParam('$3')}))
           AND ($4::text IS NULL OR lower(r.title) LIKE $4 OR lower(COALESCE(r.meeting_code, '')) LIKE $4)
-        GROUP BY r.meeting_id, r.meeting_code, r.title, r.start_time, r.end_time, rm.room_name, h.full_name, r.meeting_phase
+        GROUP BY r.meeting_id, r.meeting_code, r.title, r.start_time, r.end_time, rm.room_name, hm.id, h.id, r.meeting_phase
         ORDER BY r.start_time DESC`,
       [range.from, range.to, deptFilter, search],
     );
@@ -249,6 +253,52 @@ export class AttendancePenaltyReportService {
     };
   }
 
+  /** Mỗi dòng một người của một cuộc họp trong kỳ, để xuất Excel. Cùng phạm vi với hai bảng tổng hợp ở trên. */
+  async getAttendanceRecords(
+    actorId: string,
+    q: { from?: string; to?: string; departmentId?: FilterSelection<string>; search?: string },
+  ) {
+    const { scope, departmentIds: unitDepts } = await this.resolveScope(actorId);
+    if (!scope) {
+      throw new ForbiddenException({
+        message: 'Chỉ trưởng đơn vị, P.HC, BGH hoặc quản trị được xuất danh sách điểm danh',
+        error: 'PERMISSION_DENIED',
+      });
+    }
+    const range = this.parseRange(q.from, q.to);
+    const search = q.search?.trim() ? `%${q.search.trim().toLowerCase()}%` : null;
+    const rows: Array<{ points: number | string }> = await this.dataSource.query(
+      `${this.baseCte()}
+       SELECT r.meeting_id AS "meetingId", r.meeting_code AS "meetingCode", r.title,
+              r.start_time AS "startTime", r.end_time AS "endTime", r.meeting_phase AS phase,
+              rm.room_name AS "roomName", ${hostNameSql('h', 'hm')} AS "hostName",
+              u.id AS "userId", u.full_name AS "fullName", u.employee_code AS "employeeCode", u.email,
+              d.department_name AS "departmentName",
+              r.check_in_time AS "checkInTime", r.check_out_time AS "checkOutTime",
+              r.category, r.late_minutes AS "lateMinutes", r.points,
+              r.excuse_status AS "excuseStatus", r.excuse_reason AS "excuseReason",
+              r.excuse_review_note AS "excuseReviewNote", r.record_note AS note
+         FROM rows r
+         JOIN users u ON u.id = r.user_id
+         JOIN meetings hm ON hm.id = r.meeting_id
+         LEFT JOIN departments d ON d.id = u.department_id
+         LEFT JOIN users h ON h.id = COALESCE(hm.host_id, hm.organizer_id)
+         LEFT JOIN rooms rm ON rm.id = r.room_id
+        WHERE ($3::uuid[] IS NULL OR u.department_id IN (${departmentSubtreeOfParam('$3')}))
+          AND ($4::text IS NULL OR lower(r.title) LIKE $4 OR lower(COALESCE(r.meeting_code, '')) LIKE $4)
+        ORDER BY r.start_time DESC, r.meeting_id, u.full_name
+        LIMIT $5`,
+      [range.from, range.to, this.deptFilterOf(scope, unitDepts, q.departmentId), search, MAX_EXPORT_ROWS + 1],
+    );
+    if (rows.length > MAX_EXPORT_ROWS) {
+      throw new BadRequestException({
+        message: 'Khoảng thời gian này có quá nhiều dữ liệu để xuất một lần. Chọn khoảng ngắn hơn hoặc lọc theo phòng ban',
+        error: 'TOO_MANY_ROWS',
+      });
+    }
+    return rows.map((r) => ({ ...r, points: Number(r.points) }));
+  }
+
   /** Chi tiết 1 cuộc họp: danh sách thành viên + tình trạng + điểm (cùng phạm vi đơn vị như trên). */
   async getPersonalMeetingHistory(actorId: string, meetingId: string) {
     return this.getMeetingDetail(actorId, meetingId, undefined, true);
@@ -270,12 +320,12 @@ export class AttendancePenaltyReportService {
     const deptFilter = this.deptFilterOf(scope, unitDepts, departmentId);
     const [meeting] = await this.dataSource.query(
       `SELECT m.id, m.meeting_code AS "meetingCode", m.title, m.start_time AS "startTime", m.end_time AS "endTime",
-              m.status, m.attendance_enabled AS "attendanceEnabled", rm.room_name AS "roomName", h.full_name AS "hostName", s.full_name AS "secretaryName",
+              m.status, m.attendance_enabled AS "attendanceEnabled", rm.room_name AS "roomName", ${hostNameSql('h', 'm')} AS "hostName", s.full_name AS "secretaryName",
               m.room_id AS "roomId", COALESCE(m.actual_end_time, m.end_time) AS "effectiveEnd",
               ${personalHistory ? '(m.organizer_id = $2 OR m.host_id = $2 OR m.secretary_id = $2)' : 'false'} AS "isOrganizer"
          FROM meetings m
          LEFT JOIN rooms rm ON rm.id = m.room_id
-         LEFT JOIN users h ON h.id = m.host_id
+         LEFT JOIN users h ON h.id = COALESCE(m.host_id, m.organizer_id)
          LEFT JOIN users s ON s.id = m.secretary_id
         WHERE m.id = $1 AND m.deleted_at IS NULL ${personalHistory ? `AND (
           m.organizer_id = $2 OR m.host_id = $2 OR EXISTS (

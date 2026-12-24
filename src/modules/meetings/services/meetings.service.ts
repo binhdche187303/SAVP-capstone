@@ -1,4 +1,10 @@
 import {
+  hostNameOf,
+  hostNameSql,
+  isVpdtSystemUser,
+  withoutSystemHost,
+} from '../../../common/utils/vpdt-host.util.js';
+import {
   Injectable,
   Logger,
   NotFoundException,
@@ -4207,7 +4213,7 @@ export class MeetingsService {
       )
       .addSelect('COALESCE(m.host_id, m.organizer_id)', 'host_id')
       .addSelect(
-        'COALESCE(hostUser.full_name, organizerUser.full_name)',
+        `COALESCE(hostUser.full_name, ${hostNameSql('organizerUser', 'm')})`,
         'host_full_name',
       )
       .addSelect(
@@ -4503,8 +4509,8 @@ export class MeetingsService {
         lastScheduleChange: lastChange
           ? {
               changedAt: new Date(lastChange.event_time).toISOString(),
-              old: lastChange.old_value_json ?? {},
-              new: lastChange.new_value_json ?? {},
+              old: withoutSystemHost(lastChange.old_value_json),
+              new: withoutSystemHost(lastChange.new_value_json),
             }
           : null,
       }),
@@ -4523,8 +4529,11 @@ export class MeetingsService {
       organizer: new DetailUserDto({
         id: meeting.organizer?.id ?? meeting.organizerId,
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment
-        fullName: (meeting.organizer as any)?.fullName ?? '',
-        email: (meeting.organizer as any)?.email ?? '',
+        fullName:
+          hostNameOf(meeting.organizer, meeting.attendeeComposition) ?? '',
+        email: isVpdtSystemUser(meeting.organizer)
+          ? ''
+          : (meeting.organizer?.email ?? ''),
       }),
       host: meeting.host
         ? new DetailUserDto({
@@ -4677,7 +4686,7 @@ export class MeetingsService {
         `COALESCE(r.site_name || ', ' || r.area_name, r.location_description, '')`,
         'room_location',
       )
-      .addSelect('u.full_name', 'organizer_name')
+      .addSelect(hostNameSql('u', 'm'), 'organizer_name')
       .leftJoin(
         'meeting_participants',
         'mp',
@@ -4691,7 +4700,7 @@ export class MeetingsService {
         { userId },
       )
       .andWhere('m.deleted_at IS NULL')
-      .orderBy('m.start_time', 'DESC');
+      .orderBy({ 'm.start_time': 'DESC', 'm.id': 'ASC' });
 
     // Có "completed" thì luôn kèm cuộc họp quá giờ chưa được đóng (scheduled/in_progress đã hết giờ),
     // kể cả khi FE xin thêm "in_progress" (bộ lọc "Tất cả trạng thái" của Lịch sử tham dự).

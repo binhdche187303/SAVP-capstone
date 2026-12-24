@@ -143,7 +143,8 @@ describe('AdminBiometricReviewService', () => {
           if (sql.includes('FROM media_files'))
             return Promise.resolve([{ id: 'media-1' }]);
           if (sql.includes('UPDATE device_user_mappings'))
-            return Promise.resolve([{ id: 'map-portrait-1' }]);
+            // Hình dạng thật của TypeORM cho UPDATE … RETURNING: [dòng, số dòng].
+            return Promise.resolve([[{ id: 'map-portrait-1' }], 1]);
           return Promise.resolve([]);
         }),
       };

@@ -1,3 +1,4 @@
+import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { filterValues } from '../../../common/utils/filter-selection.js';
 import {
   BadRequestException,
@@ -161,7 +162,7 @@ export class MeetingListService {
       'meeting.organizerId',
       'meeting.createdAt',
     ]);
-    qb.addSelect('organizer.fullName', 'organizer_full_name');
+    qb.addSelect(hostNameSql('organizer', 'meeting'), 'organizer_full_name');
     qb.addSelect('room.room_name', 'room_room_name');
     // BE-5: EXISTS subquery thay vi JOIN — 1 meeting co the co nhieu transcript
     // (nhieu recording session/version), JOIN thuong se nhan ban ghi va lam sai total.

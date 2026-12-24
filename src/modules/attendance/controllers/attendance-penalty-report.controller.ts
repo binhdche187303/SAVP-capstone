@@ -60,6 +60,19 @@ export class AttendancePenaltyReportController {
     return { success: true, data };
   }
 
+  @Get('records')
+  @ApiOperation({ summary: 'Danh sách điểm danh từng người của các cuộc họp trong kỳ (để xuất Excel)' })
+  async records(
+    @CurrentUser() actor: { userId: string },
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('departmentId') departmentId?: string | string[],
+    @Query('search') search?: string,
+  ) {
+    const data = await this.service.getAttendanceRecords(actor.userId, { from, to, departmentId, search });
+    return { success: true, data };
+  }
+
   @Get('my-meetings/:meetingId')
   @ApiOperation({ summary: 'Lịch sử cuộc họp cá nhân: bản thân hoặc nhân viên đơn vị mình quản lý' })
   async personalMeetingHistory(

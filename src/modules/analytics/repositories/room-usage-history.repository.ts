@@ -1,3 +1,4 @@
+import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { filterValues, type FilterSelection } from '../../../common/utils/filter-selection.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -97,7 +98,7 @@ export class RoomUsageHistoryRepository {
       SELECT
         rb.room_id, r.room_name,
         m.id AS meeting_id, m.title AS meeting_title,
-        COALESCE(hu.full_name, ou.full_name) AS host_name,
+        COALESCE(hu.full_name, ${hostNameSql('ou', 'm')}) AS host_name,
         rb.reserved_start_time, rb.reserved_end_time,
         rbu.actual_start_time, rbu.actual_end_time,
         rb.status AS booking_status, rb.updated_at AS booking_updated_at,

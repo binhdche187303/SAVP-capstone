@@ -5,6 +5,8 @@ import { StrangerAlertService } from './stranger-alert.service.js';
 const ACTOR = '33333333-3333-4333-8333-333333333333';
 const TARGET = '44444444-4444-4444-8444-444444444444';
 const EVENT = '55555555-5555-4555-8555-555555555555';
+/** Người lạ từ camera HGVision: danh sách hiện ra thì đóng/mở lại/xác nhận cũng phải với tới. */
+const HGVISION_STRANGER = "event_type = 'ivss_face_event' AND e.payload_json->>'matchState' = 'unmatched_both'";
 
 describe('StrangerAlertService — hậu kiểm AI nhận sai (họp 20/10)', () => {
   let service: StrangerAlertService;
@@ -26,7 +28,10 @@ describe('StrangerAlertService — hậu kiểm AI nhận sai (họp 20/10)', ()
       if (sql.includes('FROM users WHERE id')) return Promise.resolve(targetUser);
       if (sql.includes('FROM user_roles')) return Promise.resolve(roles.map((role_code) => ({ role_code })));
       if (sql.includes('JOIN users c')) return Promise.resolve(inScope);
-      if (sql.includes('UPDATE iot_device_events')) return Promise.resolve(updated);
+      // Đúng như TypeORM + Postgres: câu bắt đầu bằng UPDATE trả [dòng, số dòng], câu SELECT/WITH trả thẳng dòng.
+      if (sql.includes('UPDATE iot_device_events')) {
+        return Promise.resolve(/^\s*UPDATE/i.test(sql) ? [updated, updated.length] : updated);
+      }
       return Promise.resolve([]);
     });
     service = new StrangerAlertService({ manager: { query } } as any, { get: jest.fn() } as any, {} as any, {} as any, {} as any);
@@ -37,6 +42,7 @@ describe('StrangerAlertService — hậu kiểm AI nhận sai (họp 20/10)', ()
     expect(r).toEqual({ reviewed: 1, userId: TARGET, fullName: 'Bùi Văn Long' });
     const upd = captured.find((c) => c.sql.includes('UPDATE iot_device_events'))!;
     expect(upd.sql).toContain("event_type = 'face_stranger'");
+    expect(upd.sql).toContain(HGVISION_STRANGER);
     expect(upd.sql).toContain("? 'reviewedAt'"); // không ghi đè event đã xử lý
     expect(upd.params).toEqual([[EVENT], ACTOR, TARGET, null, 'Đeo khẩu trang']);
     expect(captured.some((c) => c.sql.includes('INSERT INTO audit_logs') && c.params[0] === ACTOR)).toBe(true);
@@ -76,12 +82,14 @@ describe('StrangerAlertService — hậu kiểm AI nhận sai (họp 20/10)', ()
       expect(r).toEqual({ dismissed: 1 });
       const upd = captured.find((c) => c.sql.includes("'dismissedAt'") && c.sql.includes('UPDATE'))!;
       expect(upd.sql).toContain("event_type = 'face_stranger'");
+      expect(upd.sql).toContain(HGVISION_STRANGER);
       expect(upd.sql).toContain("? 'reviewedAt'");
       expect(upd.sql).toContain("? 'dismissedAt'");
       expect(upd.params).toEqual([[EVENT], ACTOR, 'legit_visitor', null]);
       const audit = captured.find((c) => c.sql.includes('INSERT INTO audit_logs'))!;
       expect(audit.params[0]).toBe(ACTOR);
       expect(audit.params[1]).toBe('face.stranger.dismiss');
+      expect(JSON.parse(audit.params[3]).eventIds).toEqual([EVENT]);
     });
 
     it('lý do "Khác" bắt buộc ghi chú ≥5 ký tự → 400, không cập nhật', async () => {
@@ -100,6 +108,7 @@ describe('StrangerAlertService — hậu kiểm AI nhận sai (họp 20/10)', ()
       expect(r).toEqual({ reopened: 1 });
       const upd = captured.find((c) => c.sql.includes("- 'dismissedAt'"))!;
       expect(upd.sql).toContain("? 'dismissedAt'");
+      expect(upd.sql).toContain(HGVISION_STRANGER);
       expect(captured.some((c) => c.sql.includes('INSERT INTO audit_logs') && c.params[1] === 'face.stranger.reopen')).toBe(true);
     });
 
@@ -107,11 +116,9 @@ describe('StrangerAlertService — hậu kiểm AI nhận sai (họp 20/10)', ()
       await service.list({ page: 1, limit: 20 } as any);
       await service.list({ page: 1, limit: 20, status: 'dismissed' } as any);
       await service.list({ page: 1, limit: 20, status: 'all' } as any);
-      const lists = captured.filter((c) => c.sql.includes('GROUP BY') && c.sql.includes('stranger_id') && !c.sql.includes('COUNT(*)::int AS total FROM'));
-      expect(lists[0].sql).toContain("NOT (e.payload_json ? 'dismissedAt')");
-      expect(lists[1].sql).toContain("AND (e.payload_json ? 'dismissedAt')");
-      expect(lists[2].sql).not.toContain("AND NOT (e.payload_json ? 'dismissedAt')");
-      expect(lists[2].sql).not.toContain("AND (e.payload_json ? 'dismissedAt')");
+      const tab = captured.map((c) => /COUNT\(\*\) FILTER \(WHERE (.+?)\)\)::int AS hit_count/.exec(c.sql)?.[1]);
+      expect(tab).toEqual(['NOT closed', 'closed', 'true']);
+      expect(captured[0].sql).toContain("(e.payload_json ? 'dismissedAt') AS closed");
     });
   });
 });

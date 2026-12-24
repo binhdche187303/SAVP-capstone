@@ -22,9 +22,20 @@ describe('resolveOccupancyStatus (CDB-001 / UC-126 §2.3)', () => {
     ...over,
   });
 
-  it('có device heartbeat online → ok, bất kể event cũ/không có', () => {
+  it('camera online nhưng CHƯA có số đếm nào → no_data (không báo "có dữ liệu" khi chưa có số)', () => {
     const result = resolveOccupancyStatus([device()], null, 15, now);
-    expect(result).toEqual({ status: 'ok', count: null });
+    expect(result).toEqual({ status: 'no_data', count: null });
+  });
+
+  it('camera online nhưng số đếm đã cũ hơn ngưỡng → no_data', () => {
+    const staleEvent = event({ eventTime: new Date('2026-07-23T11:00:00Z') });
+    const result = resolveOccupancyStatus([device()], staleEvent, 15, now);
+    expect(result.status).toBe('no_data');
+  });
+
+  it('camera online + số đếm còn mới → ok', () => {
+    const result = resolveOccupancyStatus([device()], event(), 15, now);
+    expect(result).toEqual({ status: 'ok', count: 10 });
   });
 
   it('có device heartbeat nhưng KHÔNG ai online → no_data', () => {

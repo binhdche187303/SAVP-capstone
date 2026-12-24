@@ -1,3 +1,4 @@
+import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { RealtimeStatusQueryDto } from '../dto/realtime-status-query.dto.js';
@@ -101,7 +102,7 @@ export class RoomStatusService {
     ) lp ON true
     LEFT JOIN LATERAL (
       SELECT b.id AS booking_id, b.meeting_id, m.title, m.status AS meeting_status,
-             u.full_name AS host_name, b.reserved_start_time, b.reserved_end_time
+             ${hostNameSql('u', 'm')} AS host_name, b.reserved_start_time, b.reserved_end_time
       FROM room_bookings b
       JOIN meetings m ON m.id = b.meeting_id
       LEFT JOIN users u ON u.id = COALESCE(m.host_id, m.organizer_id)

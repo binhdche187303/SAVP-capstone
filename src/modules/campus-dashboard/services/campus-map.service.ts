@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CampusDashboardRepository } from '../repositories/campus-dashboard.repository.js';
 import { resolveOccupancyStatus } from '../utils/resolve-occupancy-status.util.js';
+import { startOfVnDay } from '../utils/start-of-vn-day.util.js';
 import { resolveCameraStatus } from '../utils/resolve-camera-status.util.js';
 import { toZoneCoordinates } from '../utils/to-zone-coordinates.util.js';
 import type { QueryCampusMapDto } from '../dto/query-campus-map.dto.js';
@@ -96,10 +97,15 @@ export class CampusMapService {
     });
     const zoneIds = zones.map((z) => z.id);
 
-    const [stalenessMinutes, devices] = await Promise.all([
+    const [stalenessMinutes, devices, lineFlow] = await Promise.all([
       this.repo.loadStalenessMinutes(),
       this.repo.loadDevicesByZone(zoneIds),
+      this.repo.loadLineFlowToday(zoneIds, startOfVnDay(now)),
     ]);
+    const occupancy = await this.repo.loadLatestOccupancy(
+      zoneIds,
+      new Date(now.getTime() - stalenessMinutes * 60_000),
+    );
     const aggregateRows: AlertAggregateRow[] = await this.dataSource.query(
       ALERT_AGGREGATE_SQL,
       [since],
@@ -128,7 +134,7 @@ export class CampusMapService {
     const mapZones: MapZoneDto[] = [];
     for (const zone of zones) {
       const devicesInZone = devices.filter((d) => d.zoneId === zone.id);
-      const latestEvent = await this.repo.loadLatestCountEvent(zone.id);
+      const flow = lineFlow.get(zone.id);
       const agg = aggregateByZone.get(zone.id);
       const alerts: MapZoneAlertsDto = {
         total: agg ? Number(agg.total) : 0,
@@ -148,10 +154,13 @@ export class CampusMapService {
         coordinates: toZoneCoordinates(zone),
         occupancy: resolveOccupancyStatus(
           devicesInZone,
-          latestEvent,
+          occupancy.get(zone.id) ?? null,
           stalenessMinutes,
           now,
         ),
+        lineFlow: flow
+          ? { inToday: flow.inToday, outToday: flow.outToday }
+          : null,
         cameraStatus: resolveCameraStatus(devicesInZone),
         cameras: devicesInZone
           .map((d) => ({

@@ -1,3 +1,4 @@
+import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -431,7 +432,7 @@ export class MeetingActivityReportDataService {
       `SELECT
             m.meeting_code,
             m.title,
-            u.email AS organizer_email,
+            ${hostNameSql('u', 'm', 'email')} AS organizer_email,
             r.room_name,
             m.start_time,
             m.end_time,
@@ -453,7 +454,7 @@ export class MeetingActivityReportDataService {
           AND m.start_time >= $1::date
           AND m.start_time < ($2::date + interval '1 day')
           ${conditions}
-        GROUP BY m.id, m.meeting_code, m.title, u.email, r.room_name, m.start_time, m.end_time, m.status
+        GROUP BY m.id, m.meeting_code, m.title, u.id, r.room_name, m.start_time, m.end_time, m.status
         ORDER BY m.start_time ASC`,
       [params.from, params.to, ...bindValues],
     );

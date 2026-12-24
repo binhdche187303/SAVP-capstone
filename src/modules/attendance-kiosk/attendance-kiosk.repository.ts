@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { VPDT_SYSTEM_USER_CODE } from '../vpdt-sync/vpdt-sync.service.js';
+import { hostNameSql } from '../../common/utils/vpdt-host.util.js';
 import { KIOSK_EARLY_MINUTES } from './attendance-kiosk.constants.js';
 import type {
   Kiosk,
@@ -128,13 +128,12 @@ export class AttendanceKioskRepository {
     return this.dataSource.query(
       `WITH d AS (
          SELECT date_trunc('day', $2::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh' AS day_start)
-       SELECT m.id::text AS "id", m.title AS "title", h.full_name AS "hostName",
+       SELECT m.id::text AS "id", m.title AS "title", ${hostNameSql('h', 'm')} AS "hostName",
               m.start_time AS "startTime", m.end_time AS "endTime", m.actual_end_time AS "actualEndTime",
               m.status AS "status", m.attendance_enabled AS "attendanceEnabled",
               c.arrived AS "arrived", c.total AS "total"
          FROM d, meetings m
          LEFT JOIN users h ON h.id = COALESCE(m.host_id, m.organizer_id)
-              AND h.employee_code IS DISTINCT FROM $4
         CROSS JOIN LATERAL (
               SELECT COUNT(DISTINCT mp.user_id)::int AS total, COUNT(DISTINCT a.user_id)::int AS arrived
                 FROM meeting_participants mp
@@ -145,7 +144,7 @@ export class AttendanceKioskRepository {
           AND COALESCE(m.actual_end_time, m.end_time) >= d.day_start
           AND m.start_time < GREATEST(d.day_start + interval '1 day', $2::timestamptz + make_interval(mins => $3::int))
         ORDER BY m.start_time, m.title`,
-      [roomId, now, KIOSK_EARLY_MINUTES, VPDT_SYSTEM_USER_CODE],
+      [roomId, now, KIOSK_EARLY_MINUTES],
     );
   }
 

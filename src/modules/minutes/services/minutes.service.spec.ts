@@ -1780,6 +1780,32 @@ describe('findMinutesDetail service logic', () => {
     );
   });
 
+  it('lịch VPĐT không khớp chủ trì: người tổ chức là tên ghi trên VPĐT', async () => {
+    const minutes = await minutesRepo.createQueryBuilder().getOne();
+    minutes.meeting = {
+      id: 'meet-1',
+      title: 'Họp A',
+      hostId: null,
+      organizerId: 'sys-id',
+      attendeeComposition: 'Chủ trì: Đảng ủy ĐHQG-HCM',
+    };
+    userRepo.find.mockResolvedValue([
+      {
+        id: 'sys-id',
+        employeeCode: 'SYS.VPDT',
+        fullName: 'VPĐT Sync',
+        email: 'vpdt-sync@system.local',
+      },
+    ]);
+    const result = await service.findMinutesDetail('min-1', {
+      userId: 'admin-1',
+    });
+    expect(result.generalInfo.organizer).toMatchObject({
+      fullName: 'Đảng ủy ĐHQG-HCM',
+      email: '',
+    });
+  });
+
   it('retrieves minutes detail and correctly maps noteTaker from attendeesSnapshotJson', async () => {
     const result = await service.findMinutesDetail('min-1', {
       userId: 'admin-1',

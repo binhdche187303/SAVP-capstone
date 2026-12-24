@@ -1,6 +1,7 @@
 import type {
   ZoneCameraStatusDto,
   ZoneCoordinatesDto,
+  ZoneLineFlowDto,
   ZoneOccupancyDto,
 } from './dashboard-overview-response.dto.js';
 
@@ -45,6 +46,8 @@ export interface MapZoneDto {
   /** `null` = zone chưa được đặt vị trí ⇒ FE không vẽ marker, chỉ liệt kê. */
   coordinates: ZoneCoordinatesDto | null;
   occupancy: ZoneOccupancyDto;
+  /** Lượt qua vạch đếm từ 0 giờ; `null` = hôm nay chưa có số liệu. */
+  lineFlow: ZoneLineFlowDto | null;
   cameraStatus: ZoneCameraStatusDto;
   cameras: MapCameraDto[];
   alerts: MapZoneAlertsDto;

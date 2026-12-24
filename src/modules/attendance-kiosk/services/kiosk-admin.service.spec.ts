@@ -1,9 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import type { AuditLogsService } from '../../administration/services/audit-logs.service.js';
-import {
-  hashLinkToken,
-  LINK_TOKEN_REGEX,
-} from '../../meeting-live/utils/live-secret.util.js';
+import { hashLinkToken } from '../../meeting-live/utils/live-secret.util.js';
 import type { AttendanceKioskRepository } from '../attendance-kiosk.repository.js';
 import { KioskAdminService } from './kiosk-admin.service.js';
 
@@ -44,7 +41,7 @@ describe('KioskAdminService', () => {
       roomId: 'r1',
       roomName: 'A101',
     });
-    expect(made.token).toMatch(LINK_TOKEN_REGEX);
+    expect(made.token).toMatch(/^[a-hjkmnp-z2-9]{8}$/);
     expect(repo.insert).toHaveBeenCalledWith({
       name: 'Máy 1',
       roomId: 'r1',

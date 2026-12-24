@@ -2,6 +2,7 @@ import { UnauthorizedException } from '@nestjs/common';
 import { VpdtApiClient, VpdtApiError, VpdtRawEvent } from './vpdt-api.client';
 import { calendarTypeOf, mapVpdtEvent, parseVnDateTime, roomKeyOf, staffCodesOf } from './vpdt-sync.mapper';
 import { VpdtPublicApiGuard } from './vpdt-public-api.guard';
+import { VpdtSyncService } from './vpdt-sync.service';
 import { conclusionOf, statusOf } from './vpdt-public.service';
 
 const ev = (o: Partial<VpdtRawEvent> = {}): VpdtRawEvent => ({
@@ -104,5 +105,106 @@ describe('trạng thái + kết luận', () => {
     expect(conclusionOf({ ...base, present: 0, late: 0, leftEarly: 0, absent: 0, excused: 0, unmarked: 10, totalPenalty: 0 }, 'PENDING')).toBe('Chưa diễn ra.');
     expect(conclusionOf(base, 'CANCELLED')).toBe('Lịch đã huỷ.');
     expect(conclusionOf({ ...base, total: 0 }, 'DONE')).toBe('Chưa có danh sách thành viên.');
+  });
+});
+
+describe('ghi nhận đổi chủ trì trên VPĐT', () => {
+  const users = [
+    { id: 'sys', employee_code: 'SYS.VPDT', full_name: 'VPĐT Sync' },
+    { id: 'a', employee_code: '01.001', full_name: 'Nguyễn Văn A' },
+  ];
+  const change = async (
+    oldId: string,
+    oldText: string | null,
+    newId: string,
+    newText: string,
+  ) => {
+    const m = mapVpdtEvent(ev({ Organizer: newText }))!;
+    const query = jest.fn((sql: string, _params?: unknown[]) =>
+      Promise.resolve(sql.includes('FROM users') ? users : []),
+    );
+    const record = (
+      VpdtSyncService.prototype as unknown as {
+        recordScheduleChange: (...args: unknown[]) => Promise<void>;
+      }
+    ).recordScheduleChange;
+    await record.call(
+      {},
+      { query },
+      {
+        id: 'm',
+        title: m.title,
+        start_time: m.startTime,
+        end_time: m.endTime,
+        room_id: null,
+        external_location: m.location,
+        organizer_id: oldId,
+        attendee_composition: oldText && `Chủ trì: ${oldText}`,
+      },
+      m,
+      null,
+      newId,
+    );
+    const insert = query.mock.calls.find(([sql]) => sql.includes('INSERT'));
+    return insert
+      ? {
+          old: (insert[1]![1] as { organizer: unknown }).organizer,
+          new: (insert[1]![2] as { organizer: unknown }).organizer,
+        }
+      : null;
+  };
+
+  it('ghi tên trên VPĐT, không ghi tên tài khoản hệ thống', async () => {
+    expect(await change('sys', 'Đảng ủy', 'a', 'TS. Nguyễn Văn A')).toEqual({
+      old: 'Đảng ủy',
+      new: 'Nguyễn Văn A',
+    });
+    expect(await change('a', 'TS. Nguyễn Văn A', 'sys', 'Đảng ủy')).toEqual({
+      old: 'Nguyễn Văn A',
+      new: 'Đảng ủy',
+    });
+    expect(await change('sys', null, 'a', 'Nguyễn Văn A')).toEqual({
+      old: null,
+      new: 'Nguyễn Văn A',
+    });
+  });
+
+  it('vẫn là người đó, chỉ vừa khớp được tài khoản: không báo đổi lịch', async () => {
+    expect(
+      await change('sys', 'TS. Nguyễn Văn A', 'a', 'TS. Nguyễn Văn A'),
+    ).toBeNull();
+  });
+});
+
+describe('VPĐT dời giờ cuộc họp đã tự bắt đầu', () => {
+  it('trả về trạng thái chờ và xóa giờ thực tế cũ khi giờ mới chưa tới', async () => {
+    const m = mapVpdtEvent(ev())!;
+    const query = jest.fn((sql: string, _params?: unknown[]) =>
+      Promise.resolve(
+        sql.includes('FOR UPDATE')
+          ? [{ id: 'm', title: m.title, start_time: m.startTime, end_time: m.endTime }]
+          : [],
+      ),
+    );
+    const self = {
+      dataSource: { transaction: (f: (tx: unknown) => unknown) => f({ query }) },
+      recordScheduleChange: jest.fn(),
+    };
+    const upsert = (
+      VpdtSyncService.prototype as unknown as {
+        upsertEvent: (...args: unknown[]) => Promise<void>;
+      }
+    ).upsertEvent;
+    await upsert.call(self, m, null, 'org', [], {
+      updated: 0,
+      participantsAdded: 0,
+      participantsRemoved: 0,
+    });
+    const sql = query.mock.calls.find(([q]) => q.includes('UPDATE meetings'))![0];
+    const moved =
+      "status IN ('in_progress', 'completed') AND start_time <> $4 AND $4 > now()";
+    expect(sql).toContain(`WHEN ${moved} THEN 'scheduled'`);
+    expect(sql).toContain(`actual_start_time = CASE WHEN ${moved} THEN NULL`);
+    expect(sql).toContain(`actual_end_time = CASE WHEN ${moved} THEN NULL`);
   });
 });

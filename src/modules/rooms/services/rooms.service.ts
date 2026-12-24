@@ -1,3 +1,4 @@
+import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import {
   Injectable,
   Logger,
@@ -716,7 +717,7 @@ export class RoomsService {
     // --- Buoc 3: upcomingBookings — parameterized raw SQL (SEC-03, BR-4) ---
     const upcomingRows = await this.dataSource.manager.query(
       `SELECT b.id AS booking_id, b.meeting_id, m.title,
-              u.full_name AS host_name, b.reserved_start_time, b.reserved_end_time
+              ${hostNameSql('u', 'm')} AS host_name, b.reserved_start_time, b.reserved_end_time
        FROM room_bookings b
        JOIN meetings m ON m.id = b.meeting_id
        LEFT JOIN users u ON u.id = COALESCE(m.host_id, m.organizer_id)

@@ -1,3 +1,4 @@
+import { hostNameOf, VPDT_SYSTEM_USER_CODE } from '../../common/utils/vpdt-host.util.js';
 import {
   BadRequestException,
   ConflictException,
@@ -11,7 +12,6 @@ import { mapVpdtEvent, organizerKeyOf, roomKeyOf, type VpdtMappedEvent } from '.
 
 export const VPDT_API_CLIENT = 'VPDT_API_CLIENT';
 export const VPDT_SOURCE = 'VPDT';
-export const VPDT_SYSTEM_USER_CODE = 'SYS.VPDT';
 /** Cửa sổ mặc định: hôm nay −7 → +14 ngày. */
 export const VPDT_DAYS_BACK = 7;
 export const VPDT_DAYS_AHEAD = 14;
@@ -248,7 +248,8 @@ export class VpdtSyncService {
   ): Promise<void> {
     await this.dataSource.transaction(async (tx) => {
       const [existing] = await tx.query(
-        `SELECT id, title, start_time, end_time, room_id, external_location, organizer_id
+        `SELECT id, title, start_time, end_time, room_id, external_location, organizer_id,
+                attendee_composition
            FROM meetings WHERE external_source = $1 AND external_event_id = $2 AND deleted_at IS NULL
           FOR UPDATE`,
         [VPDT_SOURCE, m.eventId],
@@ -273,13 +274,20 @@ export class VpdtSyncService {
         r.created++;
       } else {
         meetingId = existing.id;
-        // Giữ trạng thái đang họp/đã xong; chỉ đổi khi huỷ hoặc khôi phục lịch huỷ.
+        // Giữ trạng thái đang họp/đã xong; chỉ đổi khi huỷ, khôi phục lịch huỷ, hoặc VPĐT dời
+        // sang giờ chưa tới. Cuộc họp tự bắt đầu / tự kết thúc theo giờ cũ mà không đưa về
+        // 'scheduled' thì hiện "đang diễn ra" trước giờ, hoặc nằm mãi ở 'completed'.
+        // (Vế phải của SET đọc giá trị cũ nên start_time ở đây là giờ trước khi dời.)
+        const moved = `status IN ('in_progress', 'completed') AND start_time <> $4 AND $4 > now()`;
         await tx.query(
           `UPDATE meetings SET title = $2, room_id = $3, start_time = $4, end_time = $5, calendar_type = $6,
                   attendee_composition = $7, external_updated_at = $8, external_location = $9,
                   attendee_scope = $10::text, attendance_enabled = ($10::text <> 'NONE'), organizer_id = $12, external_synced_at = now(), updated_at = now(),
                   status = CASE WHEN $11 THEN 'cancelled'
-                                WHEN status = 'cancelled' THEN 'scheduled' ELSE status END,
+                                WHEN status = 'cancelled' THEN 'scheduled'
+                                WHEN ${moved} THEN 'scheduled' ELSE status END,
+                  actual_start_time = CASE WHEN ${moved} THEN NULL ELSE actual_start_time END,
+                  actual_end_time = CASE WHEN ${moved} THEN NULL ELSE actual_end_time END,
                   cancellation_reason = CASE WHEN $11 THEN 'Huỷ trên VPĐT'
                                              WHEN status = 'cancelled' THEN NULL ELSE cancellation_reason END
             WHERE id = $1`,
@@ -321,7 +329,7 @@ export class VpdtSyncService {
   private async recordScheduleChange(
     tx: { query: (sql: string, params?: unknown[]) => Promise<any> },
     old: { id: string; title: string; start_time: Date; end_time: Date; room_id: string | null;
-           external_location: string | null; organizer_id: string },
+           external_location: string | null; organizer_id: string; attendee_composition: string | null },
     m: VpdtMappedEvent,
     roomId: string | null,
     organizerId: string,
@@ -347,12 +355,21 @@ export class VpdtSyncService {
       if (oldV.room === newV.room) { delete oldV.room; delete newV.room; }
     }
     if (old.organizer_id !== organizerId) {
-      const users: Array<{ id: string; full_name: string }> = await tx.query(
-        `SELECT id, full_name FROM users WHERE id = ANY($1::uuid[])`,
+      const users: Array<{ id: string; employee_code: string | null; full_name: string }> = await tx.query(
+        `SELECT id, employee_code, full_name FROM users WHERE id = ANY($1::uuid[])`,
         [[old.organizer_id, organizerId]],
       );
-      oldV.organizer = users.find((x) => x.id === old.organizer_id)?.full_name ?? null;
-      newV.organizer = users.find((x) => x.id === organizerId)?.full_name ?? m.organizerName;
+      const nameOf = (id: string, composition: string | null) => {
+        const u = users.find((x) => x.id === id);
+        return u ? hostNameOf({ employeeCode: u.employee_code, fullName: u.full_name }, composition) : null;
+      };
+      const before = nameOf(old.organizer_id, old.attendee_composition);
+      const after = nameOf(organizerId, m.attendeeComposition) ?? m.organizerName;
+      // Cùng một người, chỉ là vừa khớp (hoặc thôi khớp) được với tài khoản thì không phải đổi lịch.
+      if (organizerKeyOf(before) !== organizerKeyOf(after)) {
+        oldV.organizer = before;
+        newV.organizer = after;
+      }
     }
     if (!Object.keys(newV).length) return;
     await tx.query(

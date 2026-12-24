@@ -102,6 +102,37 @@ describe('MinutesService.findMinutesList', () => {
     );
   });
 
+  it('lịch VPĐT không khớp chủ trì: người tổ chức là tên ghi trên VPĐT', async () => {
+    const row = buildMinutesRow();
+    row.meeting = {
+      ...row.meeting,
+      hostId: null,
+      host: null,
+      attendeeComposition: 'Chủ trì: Đảng ủy ĐHQG-HCM',
+      organizer: {
+        id: 'sys-id',
+        employeeCode: 'SYS.VPDT',
+        fullName: 'VPĐT Sync',
+        email: 'vpdt-sync@system.local',
+      },
+    };
+    qb.getManyAndCount.mockResolvedValue([[row], 1]);
+
+    const result = await service.findMinutesList({}, authUser);
+
+    expect(result.items[0].meeting.organizer).toMatchObject({
+      fullName: 'Đảng ủy ĐHQG-HCM',
+      email: '',
+    });
+    const columns = (qb.select.mock.calls[0] as [string[]])[0];
+    expect(columns).toEqual(
+      expect.arrayContaining([
+        'organizer.employeeCode',
+        'meeting.attendeeComposition',
+      ]),
+    );
+  });
+
   it('luôn loại trừ status=deleted', async () => {
     await service.findMinutesList({}, authUser);
     expect(qb.where).toHaveBeenCalledWith('minutes.deletedAt IS NULL');

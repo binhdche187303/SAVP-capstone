@@ -1,3 +1,4 @@
+import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import { filterValues } from '../../../common/utils/filter-selection.js';
 import {
   Injectable,
@@ -490,11 +491,11 @@ export class IotDevicesService {
         return j && typeof j === 'object' && !Array.isArray(j) ? { ...(j as Record<string, unknown>) } : {};
       };
       const write = async (key: string, json: Record<string, unknown>) => {
-        const updated: unknown[] = await this.dataSource.query(
+        const updated = returnedRows(await this.dataSource.query(
           `UPDATE system_configs SET config_json = $2::jsonb, is_active = true, updated_at = NOW()
             WHERE config_key = $1 RETURNING config_key`,
           [key, JSON.stringify(json)],
-        );
+        ));
         if (!updated.length) {
           await this.dataSource.query(
             `INSERT INTO system_configs (config_key, config_group, config_json, is_active)
@@ -1246,11 +1247,11 @@ export class IotDevicesService {
         return j && typeof j === 'object' && !Array.isArray(j) ? { ...(j as Record<string, unknown>) } : {};
       };
       const write = async (key: string, json: Record<string, unknown>) => {
-        const updated: unknown[] = await this.dataSource.query(
+        const updated = returnedRows(await this.dataSource.query(
           `UPDATE system_configs SET config_json = $2::jsonb, is_active = true, updated_at = NOW()
             WHERE config_key = $1 RETURNING config_key`,
           [key, JSON.stringify(json)],
-        );
+        ));
         if (!updated.length) {
           await this.dataSource.query(
             `INSERT INTO system_configs (config_key, config_group, config_json, is_active)

@@ -1,3 +1,4 @@
+import { returnedRows } from '../../common/utils/pg-result.util.js';
 import {
   Optional,
   Inject,
@@ -473,11 +474,11 @@ export class HgvisionPollerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async writeConfig(key: string, json: Record<string, unknown>, group: string): Promise<void> {
-    const updated: unknown[] = await this.dataSource.manager.query(
+    const updated = returnedRows(await this.dataSource.manager.query(
       `UPDATE system_configs SET config_json = $2::jsonb, is_active = true, updated_at = NOW()
         WHERE config_key = $1 RETURNING config_key`,
       [key, JSON.stringify(json)],
-    );
+    ));
     if (!updated.length) {
       await this.dataSource.manager.query(
         `INSERT INTO system_configs (config_key, config_group, config_json, is_active)

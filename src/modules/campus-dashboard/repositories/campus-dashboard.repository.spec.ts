@@ -3,27 +3,24 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ZoneEntity } from '../../zones/entities/zone.entity.js';
-import { ZonePresenceEventEntity } from '../../zones/entities/zone-presence-event.entity.js';
-import { GateAccessLogEntity } from '../../zones/entities/gate-access-log.entity.js';
 import { IoTDeviceEntity } from '../../iot/entities/iot-device.entity.js';
 import { CampusDashboardRepository } from './campus-dashboard.repository.js';
 
 describe('CampusDashboardRepository (CDB-001 / UC-126)', () => {
   let repo: CampusDashboardRepository;
   let zoneRepo: any;
-  let presenceRepo: any;
-  let gateLogRepo: any;
   let deviceRepo: any;
   let configRepo: any;
   let dataSourceMock: any;
 
   const build = () => {
     zoneRepo = { find: jest.fn().mockResolvedValue([]) };
-    presenceRepo = { find: jest.fn().mockResolvedValue([]) };
-    gateLogRepo = { count: jest.fn().mockResolvedValue(0) };
     deviceRepo = { find: jest.fn().mockResolvedValue([]) };
     configRepo = { findOne: jest.fn().mockResolvedValue(null) };
-    dataSourceMock = { getRepository: jest.fn(() => configRepo) };
+    dataSourceMock = {
+      getRepository: jest.fn(() => configRepo),
+      query: jest.fn().mockResolvedValue([]),
+    };
   };
 
   const compile = async () => {
@@ -31,14 +28,6 @@ describe('CampusDashboardRepository (CDB-001 / UC-126)', () => {
       providers: [
         CampusDashboardRepository,
         { provide: getRepositoryToken(ZoneEntity), useValue: zoneRepo },
-        {
-          provide: getRepositoryToken(ZonePresenceEventEntity),
-          useValue: presenceRepo,
-        },
-        {
-          provide: getRepositoryToken(GateAccessLogEntity),
-          useValue: gateLogRepo,
-        },
         { provide: getRepositoryToken(IoTDeviceEntity), useValue: deviceRepo },
         { provide: DataSource, useValue: dataSourceMock },
       ],
@@ -66,23 +55,6 @@ describe('CampusDashboardRepository (CDB-001 / UC-126)', () => {
     expect(callArg.where.floor).toBeUndefined();
   });
 
-  it('loadLatestCountEvent: trả row đầu tiên (order eventTime DESC, take 1)', async () => {
-    presenceRepo.find.mockResolvedValue([{ id: 'evt-1' }]);
-    const result = await repo.loadLatestCountEvent('zone-1');
-    expect(result).toEqual({ id: 'evt-1' });
-    expect(presenceRepo.find).toHaveBeenCalledWith({
-      where: { zoneId: 'zone-1', eventType: 'count' },
-      order: { eventTime: 'DESC' },
-      take: 1,
-    });
-  });
-
-  it('loadLatestCountEvent: không có row nào → null', async () => {
-    presenceRepo.find.mockResolvedValue([]);
-    const result = await repo.loadLatestCountEvent('zone-1');
-    expect(result).toBeNull();
-  });
-
   it('loadDevicesByZone: zoneIds rỗng → trả [] KHÔNG gọi repo', async () => {
     const result = await repo.loadDevicesByZone([]);
     expect(result).toEqual([]);
@@ -94,20 +66,6 @@ describe('CampusDashboardRepository (CDB-001 / UC-126)', () => {
     const result = await repo.loadDevicesByZone(['z1', 'z2']);
     expect(result).toEqual([{ id: 'd1' }]);
     expect(deviceRepo.find).toHaveBeenCalled();
-  });
-
-  it('countGateLogsToday: gọi repo.count với zoneId/direction/accessTime đúng', async () => {
-    gateLogRepo.count.mockResolvedValue(5);
-    const startOfDay = new Date('2026-07-23T00:00:00Z');
-    const result = await repo.countGateLogsToday('zone-1', 'enter', startOfDay);
-    expect(result).toBe(5);
-    expect(gateLogRepo.count).toHaveBeenCalledWith({
-      where: {
-        zoneId: 'zone-1',
-        direction: 'enter',
-        accessTime: expect.anything(),
-      },
-    });
   });
 
   it('loadStalenessMinutes: chưa có dòng cấu hình → fallback mặc định 15', async () => {
@@ -130,45 +88,77 @@ describe('CampusDashboardRepository (CDB-001 / UC-126)', () => {
     expect(await repo.loadStalenessMinutes()).toBe(15);
   });
 
-  // CDB-RS-001 — method mới cho business-admin-summary
-  it('loadAllZonesWithLatestOccupancy: không có zone → trả []', async () => {
-    zoneRepo.find.mockResolvedValue([]);
-    const result = await repo.loadAllZonesWithLatestOccupancy();
-    expect(result).toEqual([]);
-    expect(deviceRepo.find).not.toHaveBeenCalled();
+  const since = new Date('2026-12-24T00:00:00Z');
+
+  it('không có khu nào → không truy vấn', async () => {
+    expect((await repo.loadLatestOccupancy([], since)).size).toBe(0);
+    expect((await repo.loadLineFlowToday([], since)).size).toBe(0);
+    expect((await repo.loadGateTrafficToday([], since)).size).toBe(0);
+    expect(dataSourceMock.query).not.toHaveBeenCalled();
   });
 
-  it('loadAllZonesWithLatestOccupancy: gộp đúng zone + latestEvent + devicesInZone', async () => {
-    zoneRepo.find.mockResolvedValue([
-      { id: 'z1', deletedAt: null },
-      { id: 'z2', deletedAt: null },
+  it('loadLatestOccupancy: chỉ lấy số người thật, bỏ số lượt qua vạch của HGVision', async () => {
+    const at = new Date('2026-12-24T03:00:00Z');
+    dataSourceMock.query.mockResolvedValue([
+      { zone_id: 'z1', occupancy_count: 7, event_time: at },
     ]);
-    deviceRepo.find.mockResolvedValue([
-      { id: 'd1', zoneId: 'z1' },
-      { id: 'd2', zoneId: 'z2' },
-    ]);
-    presenceRepo.find
-      .mockResolvedValueOnce([{ id: 'evt-z1', zoneId: 'z1' }])
-      .mockResolvedValueOnce([]);
-
-    const result = await repo.loadAllZonesWithLatestOccupancy();
-
-    expect(result).toHaveLength(2);
-    expect(result[0].zone.id).toBe('z1');
-    expect(result[0].latestEvent).toEqual({ id: 'evt-z1', zoneId: 'z1' });
-    expect(result[0].devicesInZone).toEqual([{ id: 'd1', zoneId: 'z1' }]);
-    expect(result[1].zone.id).toBe('z2');
-    expect(result[1].latestEvent).toBeNull();
-    expect(result[1].devicesInZone).toEqual([{ id: 'd2', zoneId: 'z2' }]);
+    const result = await repo.loadLatestOccupancy(['z1', 'z2'], since);
+    expect(result.get('z1')).toEqual({ occupancyCount: 7, eventTime: at });
+    expect(result.has('z2')).toBe(false);
+    const [sql, params] = dataSourceMock.query.mock.calls[0];
+    expect(sql).toContain("IS DISTINCT FROM 'hgvision_counting'");
+    expect(params).toEqual([['z1', 'z2'], since]);
   });
 
-  it('countGateLogsAllZonesToday: gọi repo.count KHÔNG kèm zoneId trong where', async () => {
-    gateLogRepo.count.mockResolvedValue(42);
-    const startOfDay = new Date('2026-07-29T00:00:00Z');
-    const result = await repo.countGateLogsAllZonesToday('enter', startOfDay);
-    expect(result).toBe(42);
-    const callArg = gateLogRepo.count.mock.calls[0][0];
-    expect(callArg.where.zoneId).toBeUndefined();
-    expect(callArg.where.direction).toBe('enter');
+  it('loadLineFlowToday: cộng lượt vào / ra qua vạch theo khu (Postgres trả chuỗi → số)', async () => {
+    const at = new Date('2026-12-24T03:00:00Z');
+    dataSourceMock.query.mockResolvedValue([
+      { zone_id: 'z1', in_today: '645', out_today: '107', last_at: at },
+    ]);
+    const result = await repo.loadLineFlowToday(['z1'], since);
+    expect(result.get('z1')).toEqual({
+      inToday: 645,
+      outToday: 107,
+      lastAt: at,
+    });
+  });
+
+  it('loadGateTrafficToday: tách riêng lượt xe', async () => {
+    const at = new Date('2026-12-24T03:00:00Z');
+    dataSourceMock.query.mockResolvedValue([
+      {
+        zone_id: 'z1',
+        entries: '167',
+        exits: '95',
+        vehicle_entries: '166',
+        vehicle_exits: '95',
+        last_at: at,
+      },
+    ]);
+    const result = await repo.loadGateTrafficToday(['z1'], since);
+    expect(result.get('z1')).toEqual({
+      entries: 167,
+      exits: 95,
+      vehicleEntries: 166,
+      vehicleExits: 95,
+      lastAt: at,
+    });
+  });
+
+  it('countZonesWithDataSince: trả số khu có dữ liệu', async () => {
+    dataSourceMock.query.mockResolvedValue([{ total: '11' }]);
+    expect(await repo.countZonesWithDataSince(since)).toBe(11);
+  });
+
+  it('loadVehicleControlSince: số xe theo loại danh sách, số biển đang kiểm soát', async () => {
+    dataSourceMock.query.mockResolvedValue([
+      { cars: '3', blocklist: '1', watchlist: '2', listed: '12' },
+    ]);
+    expect(await repo.loadVehicleControlSince(since)).toEqual({
+      cars: 3,
+      blocklist: 1,
+      watchlist: 2,
+      listed: 12,
+    });
   });
 });

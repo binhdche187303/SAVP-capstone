@@ -3,6 +3,7 @@ export interface ZoneCoordinatesDto {
   lng: number;
 }
 
+/** Số NGƯỜI đang có mặt; 'ok' chỉ khi khu có camera đếm người và số còn mới. */
 export interface ZoneOccupancyDto {
   count: number | null;
   status: 'ok' | 'no_data';
@@ -11,6 +12,15 @@ export interface ZoneOccupancyDto {
 export interface ZoneGateTrafficDto {
   entriesToday: number;
   exitsToday: number;
+  /** Phần của xe trong hai số trên. */
+  vehicleEntriesToday: number;
+  vehicleExitsToday: number;
+}
+
+/** Lượt qua vạch đếm từ 0 giờ (gồm khách); một người qua nhiều camera tính nhiều lượt. */
+export interface ZoneLineFlowDto {
+  inToday: number;
+  outToday: number;
 }
 
 export interface ZoneCameraStatusDto {
@@ -29,7 +39,11 @@ export interface ZoneOverviewDto {
   /** Toạ độ GPS từ `zones.latitude/longitude`; `null` khi zone chưa được đặt vị trí. */
   coordinates: ZoneCoordinatesDto | null;
   occupancy: ZoneOccupancyDto;
+  /** `null` = hôm nay chưa có số liệu vạch đếm (khu không có vạch hoặc camera chưa gửi). */
+  lineFlow: ZoneLineFlowDto | null;
   gateTraffic: ZoneGateTrafficDto;
+  /** Lần gần nhất hôm nay khu có số liệu vạch đếm hoặc nhật ký cổng. */
+  lastDataAt: string | null;
   cameraStatus: ZoneCameraStatusDto;
   /** Từng thiết bị gắn khu vực (để FE chỉ ra camera nào mất kết nối). */
   cameras: ZoneCameraDto[];

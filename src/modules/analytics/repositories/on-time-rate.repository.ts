@@ -614,10 +614,11 @@ export class OnTimeRateRepository {
     const limitIdx = graceIdx + 3;
     const offsetIdx = graceIdx + 4;
 
+    // user_id: người trùng tên vẫn có thứ tự cố định giữa các trang.
     const sortMap: Record<string, string> = {
-      lateRate: 'late_rate DESC, full_name ASC',
-      lateCount: 'late_count DESC, full_name ASC',
-      fullName: 'full_name ASC',
+      lateRate: 'late_rate DESC, full_name ASC, user_id',
+      lateCount: 'late_count DESC, full_name ASC, user_id',
+      fullName: 'full_name ASC, user_id',
     };
     const orderByClause = sortMap[sortBy] || sortMap.lateRate;
     const offset = (page - 1) * limit;

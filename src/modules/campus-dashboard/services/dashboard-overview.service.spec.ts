@@ -26,8 +26,9 @@ describe('DashboardOverviewService (CDB-001 / UC-126)', () => {
       loadZoneHierarchy: jest.fn().mockResolvedValue([]),
       loadStalenessMinutes: jest.fn().mockResolvedValue(15),
       loadDevicesByZone: jest.fn().mockResolvedValue([]),
-      loadLatestCountEvent: jest.fn().mockResolvedValue(null),
-      countGateLogsToday: jest.fn().mockResolvedValue(0),
+      loadLatestOccupancy: jest.fn().mockResolvedValue(new Map()),
+      loadLineFlowToday: jest.fn().mockResolvedValue(new Map()),
+      loadGateTrafficToday: jest.fn().mockResolvedValue(new Map()),
     };
   };
 
@@ -61,9 +62,32 @@ describe('DashboardOverviewService (CDB-001 / UC-126)', () => {
         status: IoTDeviceStatus.ONLINE,
       },
     ]);
-    repoMock.countGateLogsToday
-      .mockResolvedValueOnce(3)
-      .mockResolvedValueOnce(2);
+    repoMock.loadGateTrafficToday.mockResolvedValue(
+      new Map([
+        [
+          'zone-1',
+          {
+            entries: 3,
+            exits: 2,
+            vehicleEntries: 2,
+            vehicleExits: 2,
+            lastAt: new Date('2026-12-24T02:00:00Z'),
+          },
+        ],
+      ]),
+    );
+    repoMock.loadLineFlowToday.mockResolvedValue(
+      new Map([
+        [
+          'zone-1',
+          {
+            inToday: 645,
+            outToday: 107,
+            lastAt: new Date('2026-12-24T03:38:00Z'),
+          },
+        ],
+      ]),
+    );
 
     const result = await service.getOverview({});
 
@@ -74,11 +98,16 @@ describe('DashboardOverviewService (CDB-001 / UC-126)', () => {
     const zoneOverview = result.buildings[0].floors[0].zones[0];
     expect(zoneOverview.zoneId).toBe('zone-1');
     expect(zoneOverview.coordinates).toBeNull();
-    expect(zoneOverview.occupancy.status).toBe('ok');
+    // Camera chỉ đếm lượt qua vạch → KHÔNG có "số người đang có mặt".
+    expect(zoneOverview.occupancy).toEqual({ status: 'no_data', count: null });
+    expect(zoneOverview.lineFlow).toEqual({ inToday: 645, outToday: 107 });
     expect(zoneOverview.gateTraffic).toEqual({
       entriesToday: 3,
       exitsToday: 2,
+      vehicleEntriesToday: 2,
+      vehicleExitsToday: 2,
     });
+    expect(zoneOverview.lastDataAt).toBe('2026-12-24T03:38:00.000Z');
     expect(zoneOverview.cameraStatus.overall).toBe('online');
   });
 
@@ -101,6 +130,40 @@ describe('DashboardOverviewService (CDB-001 / UC-126)', () => {
       building: 'Tòa A',
       floor: '2',
     });
+  });
+
+  it('khu không có vạch đếm / chưa có dữ liệu → lineFlow null, lượt cổng 0, lastDataAt null', async () => {
+    repoMock.loadZoneHierarchy.mockResolvedValue([zone()]);
+    const z = (await service.getOverview({})).buildings[0].floors[0].zones[0];
+    expect(z.lineFlow).toBeNull();
+    expect(z.gateTraffic).toEqual({
+      entriesToday: 0,
+      exitsToday: 0,
+      vehicleEntriesToday: 0,
+      vehicleExitsToday: 0,
+    });
+    expect(z.lastDataAt).toBeNull();
+  });
+
+  it('khu có camera đếm số người thật, còn mới → occupancy ok', async () => {
+    repoMock.loadZoneHierarchy.mockResolvedValue([zone()]);
+    repoMock.loadLatestOccupancy.mockResolvedValue(
+      new Map([['zone-1', { occupancyCount: 12, eventTime: new Date() }]]),
+    );
+    const z = (await service.getOverview({})).buildings[0].floors[0].zones[0];
+    expect(z.occupancy).toEqual({ status: 'ok', count: 12 });
+  });
+
+  it('nhiều khu vẫn chỉ 1 câu truy vấn mỗi loại', async () => {
+    repoMock.loadZoneHierarchy.mockResolvedValue([
+      zone({ id: 'z1' }),
+      zone({ id: 'z2' }),
+      zone({ id: 'z3' }),
+    ]);
+    await service.getOverview({});
+    expect(repoMock.loadLineFlowToday).toHaveBeenCalledTimes(1);
+    expect(repoMock.loadGateTrafficToday).toHaveBeenCalledTimes(1);
+    expect(repoMock.loadLatestOccupancy).toHaveBeenCalledTimes(1);
   });
 
   it('2 zone khác building → nhóm thành 2 building riêng', async () => {

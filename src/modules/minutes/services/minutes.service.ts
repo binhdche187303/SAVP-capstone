@@ -1,3 +1,7 @@
+import {
+  hostNameOf,
+  isVpdtSystemUser,
+} from '../../../common/utils/vpdt-host.util.js';
 import { filterValues } from '../../../common/utils/filter-selection.js';
 import {
   Injectable,
@@ -431,8 +435,8 @@ export class MinutesService {
       const organizer = organizerEntity
         ? new UserSummaryDto(
             organizerEntity.id,
-            organizerEntity.fullName,
-            organizerEntity.email,
+            hostNameOf(organizerEntity, meeting.attendeeComposition) ?? '',
+            isVpdtSystemUser(organizerEntity) ? '' : organizerEntity.email,
             organizerEntity.avatarUrl ?? null,
           )
         : null;
@@ -507,12 +511,14 @@ export class MinutesService {
           'meeting.hostId',
           'meeting.roomId',
           'meeting.organizerId',
+          'meeting.attendeeComposition',
           'host.id',
           'host.fullName',
           'host.email',
           'host.avatarUrl',
           'organizer.id',
           'organizer.fullName',
+          'organizer.employeeCode',
           'organizer.email',
           'organizer.avatarUrl',
         ])
@@ -1348,8 +1354,8 @@ export class MinutesService {
           u.id,
           {
             id: u.id,
-            fullName: u.fullName ?? '',
-            email: u.email ?? '',
+            fullName: hostNameOf(u, meeting.attendeeComposition) ?? '',
+            email: isVpdtSystemUser(u) ? '' : (u.email ?? ''),
             jobTitle: u.positionTitle,
             department: u.department
               ? new DepartmentSummaryDto(
@@ -2811,12 +2817,14 @@ export class MinutesService {
         'meeting.hostId',
         'meeting.roomId',
         'meeting.organizerId',
+        'meeting.attendeeComposition',
         'host.id',
         'host.fullName',
         'host.email',
         'host.avatarUrl',
         'organizer.id',
         'organizer.fullName',
+        'organizer.employeeCode',
         'organizer.email',
         'organizer.avatarUrl',
       ])

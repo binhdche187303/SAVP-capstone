@@ -1,3 +1,4 @@
+import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import { createHash } from 'crypto';
 import { Injectable, Logger, Inject } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -216,7 +217,7 @@ export class IvssPortraitSyncService {
     const deviceId = await this.resolveBridgeDeviceId();
     if (!deviceId) return false;
 
-    const updated: IdRow[] = await this.dataSource.manager.query(
+    const updated = returnedRows<IdRow>(await this.dataSource.manager.query(
       `UPDATE device_user_mappings
           SET sync_status = 'pending',
               face_registered = false,
@@ -228,7 +229,7 @@ export class IvssPortraitSyncService {
           AND metadata_json->>'source' = $3
         RETURNING id`,
       [deviceId, userId, MAPPING_SOURCE],
-    );
+    ));
     return updated.length > 0;
   }
 

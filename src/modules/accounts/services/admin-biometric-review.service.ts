@@ -1,3 +1,4 @@
+import { returnedRows } from '../../../common/utils/pg-result.util.js';
 import { filterValues } from '../../../common/utils/filter-selection.js';
 import {
   Injectable,
@@ -683,7 +684,7 @@ export class AdminBiometricReviewService {
         // Raw SQL trong CHÍNH transaction (atomic với approve): `IvssModule` đã import
         // `AccountsModule`, gọi ngược service bên đó sẽ tạo vòng phụ thuộc (repo cấm `forwardRef`).
         // CHỈ đụng source='portrait' — mapping theo cuộc họp đụng vào sẽ gây enroll thừa.
-        const portraitReset: Array<{ id: string }> = await manager.query(
+        const portraitReset = returnedRows<{ id: string }>(await manager.query(
           `UPDATE device_user_mappings
               SET sync_status = 'pending',
                   face_registered = false,
@@ -695,7 +696,7 @@ export class AdminBiometricReviewService {
               AND metadata_json->>'source' = $2
           RETURNING id`,
           [fp.userId, PORTRAIT_MAPPING_SOURCE],
-        );
+        ));
 
         await manager.insert(AuditLogEntity, {
           userId: adminUserId,

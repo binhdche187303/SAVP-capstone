@@ -4,6 +4,7 @@ import {
   generateLinkToken,
   hashLinkToken,
 } from '../../meeting-live/utils/live-secret.util.js';
+import { generateKioskCode } from '../utils/kiosk-code.util.js';
 import { KioskGuard } from './kiosk.guard.js';
 
 const TOKEN = generateLinkToken();
@@ -11,7 +12,7 @@ const MAY_A = generateLinkToken();
 const MAY_B = generateLinkToken();
 
 /** Kho giả giữ đúng luật của DB: chỉ gắn được khi chưa có máy nào. */
-function setup(deviceHash: string | null = null) {
+function setup(deviceHash: string | null = null, token = TOKEN) {
   const row = {
     id: 'k1',
     name: 'Máy A101',
@@ -21,7 +22,7 @@ function setup(deviceHash: string | null = null) {
   };
   const repo = {
     findByTokenHash: jest.fn((hash: string) =>
-      Promise.resolve(hash === hashLinkToken(TOKEN) ? { ...row } : null),
+      Promise.resolve(hash === hashLinkToken(token) ? { ...row } : null),
     ),
     pairDevice: jest.fn((_id: string, hash: string) => {
       if (row.deviceHash) return Promise.resolve(false);
@@ -58,6 +59,8 @@ describe('KioskGuard', () => {
     `Bearer ${TOKEN}`,
     `Bearer ${TOKEN}.`,
     `Bearer ${TOKEN}.ngan`,
+    `Bearer abcd234.${MAY_A}`,
+    `Bearer abcd23456.${MAY_A}`,
     `Bearer ${TOKEN}.${MAY_A}.${MAY_A}`,
     `Basic ${TOKEN}.${MAY_A}`,
   ])('thiếu hoặc sai dạng (%s) → KIOSK_INVALID, không hỏi DB', async (auth) => {
@@ -81,6 +84,19 @@ describe('KioskGuard', () => {
     });
     expect(row.deviceHash).toBe(hashLinkToken(MAY_A));
     expect(repo.touch).toHaveBeenCalledWith('k1');
+  });
+
+  it('mã ngắn: gõ thường hay hoa đều vào được, vẫn chỉ một máy dùng được', async () => {
+    const code = generateKioskCode();
+    const { call } = setup(null, code);
+    expect(await call(`Bearer ${code}.${MAY_A}`)).toHaveProperty('kiosk');
+    expect(await call(`Bearer ${code.toUpperCase()}.${MAY_A}`)).toHaveProperty(
+      'kiosk',
+    );
+    expect(await call(`Bearer ${code}.${MAY_B}`)).toEqual({
+      status: 403,
+      code: 'KIOSK_OTHER_DEVICE',
+    });
   });
 
   it('máy cũ mở lại: vào được, không gắn lại', async () => {

@@ -1,3 +1,4 @@
+import { returnedRows } from '../../common/utils/pg-result.util.js';
 import {
   BadRequestException,
   ConflictException,
@@ -720,7 +721,7 @@ export class UelSyncService implements OnModuleInit {
    * Mới thành Hiệu trưởng ⇒ tính lại điểm chuyên cần (trigger trả 0 điểm).
    */
   private async syncLeadershipTitle(userId: string, title: string | null): Promise<void> {
-    const changed = await this.db.query<IdRow[]>(
+    const changed = returnedRows<IdRow>(await this.db.query(
       `UPDATE users
           SET leadership_title = $2::varchar,
               leadership_title_source = CASE WHEN $2::varchar IS NULL THEN NULL ELSE 'uel_api' END,
@@ -730,7 +731,7 @@ export class UelSyncService implements OnModuleInit {
           AND leadership_title IS DISTINCT FROM $2::varchar
         RETURNING id`,
       [userId, title],
-    );
+    ));
     if (changed.length && title === 'HIEU_TRUONG') {
       await this.db.query(
         `UPDATE attendance_records SET penalty_points = NULL

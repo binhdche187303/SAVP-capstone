@@ -1,3 +1,4 @@
+import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { RoomType } from '../../rooms/entities/room.entity';
 import {
   EFFECTIVE_ROOM_BOOKINGS_CTE,
@@ -257,7 +258,7 @@ export class RoomUsageDashboardRepository {
       SELECT
         m.id AS "meetingId",
         m.title AS title,
-        u.full_name AS "organizerName",
+        ${hostNameSql('u', 'm')} AS "organizerName",
         rb.reserved_start_time AS "reservedStartTime",
         rb.reserved_end_time AS "reservedEndTime",
         rbu.actual_start_time AS "actualStartTime",

@@ -9,11 +9,13 @@ import { hashLinkToken } from '../../meeting-live/utils/live-secret.util.js';
 import { kioskError } from '../attendance-kiosk.constants.js';
 import { AttendanceKioskRepository } from '../attendance-kiosk.repository.js';
 import type { Kiosk } from '../attendance-kiosk.types.js';
+import { normalizeKioskCode } from '../utils/kiosk-code.util.js';
 
 export type KioskRequest = Request & { kiosk: Kiosk };
 
-/** `Bearer <chuỗi link>.<khóa máy>`, mỗi phần 32 byte base64url. */
-const KIOSK_AUTH = /^Bearer ([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/;
+/** `Bearer <mã link>.<khóa máy>`. Mã link 8 ký tự, hoặc 43 ký tự nếu phát trước 24/12/2026. */
+const KIOSK_AUTH =
+  /^Bearer ([A-Za-z0-9]{8}|[A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/;
 
 const invalid = () =>
   kioskError(
@@ -35,7 +37,7 @@ export class KioskGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<KioskRequest>();
     const match = KIOSK_AUTH.exec(request.headers.authorization ?? '');
     if (!match) throw invalid();
-    const tokenHash = hashLinkToken(match[1]);
+    const tokenHash = hashLinkToken(normalizeKioskCode(match[1]));
     const deviceHash = hashLinkToken(match[2]);
 
     let found = await this.repo.findByTokenHash(tokenHash);
