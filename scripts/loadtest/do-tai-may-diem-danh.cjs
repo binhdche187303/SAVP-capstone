@@ -10,6 +10,7 @@
  *   --nguong   thời gian chờ chấp nhận được (giây), mặc định 3
  *   --url      mặc định gọi thẳng BE trên máy này; đặt https://ten-mien để đo cả Caddy
  *   --van-chay vẫn chạy dù đang có họp thật
+ *   --k6       đo bằng k6 (may-diem-danh.k6.js) thay cho Node; cần cài k6, hoặc đặt K6_BIN=đường dẫn tới k6
  *   --don      chỉ dọn dữ liệu đo còn sót rồi thoát
  *
  * Script tự tạo một phòng, một cuộc họp KHÔNG có người dự và các máy điểm danh, đều mang mã DOTAI-,
@@ -19,6 +20,8 @@
 require('dotenv').config({ quiet: true });
 const fs = require('fs');
 const os = require('os');
+const { join, resolve } = require('path');
+const { spawn } = require('child_process');
 const { createHash, randomBytes, randomUUID } = require('crypto');
 const { Client } = require('pg');
 
@@ -141,6 +144,52 @@ async function measure(url, kiosks, image, durationMs, state) {
   };
 }
 
+/** Dữ liệu đo đã có sẵn; k6 chỉ gửi tải và in bảng kết quả. */
+async function runK6({ url, kiosks, path, levels, duration, limit, state }) {
+  const dir = fs.mkdtempSync(join(os.tmpdir(), 'dotai-'));
+  const file = join(dir, 'may.json');
+  try {
+    fs.writeFileSync(file, JSON.stringify(kiosks), { mode: 0o600 });
+    const env = {
+      URL: url,
+      MAY: file,
+      ANH: resolve(path),
+      MUC: levels.join(','),
+      GIAY: duration / 1000,
+      NGUONG: limit / 1000,
+    };
+    const child = spawn(
+      process.env.K6_BIN || 'k6',
+      [
+        'run',
+        '--quiet',
+        '--no-usage-report',
+        ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
+        join(__dirname, 'may-diem-danh.k6.js'),
+      ],
+      { stdio: ['ignore', 'inherit', 'pipe'] },
+    );
+    // Bảng kết quả đã ghi ĐẠT / KHÔNG ĐẠT; bỏ dòng tiếng Anh k6 báo lại điều đó, lỗi khác vẫn hiện.
+    child.stderr.on('data', (chunk) => {
+      const text = String(chunk);
+      if (!/thresholds? on metrics?/.test(text)) process.stderr.write(text);
+    });
+    state.child = child;
+    const code = await new Promise((done, reject) => {
+      child.on('exit', done);
+      child.on('error', reject);
+    }).catch((e) => {
+      if (e.code === 'ENOENT')
+        fail('Máy này chưa có k6. Cài k6, hoặc đặt K6_BIN=đường dẫn tới k6');
+      throw e;
+    });
+    // 99: có mức không đạt ngưỡng, bảng kết quả đã nói rõ.
+    if (code && code !== 99 && !state.stop) fail(`k6 dừng với mã ${code}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function run(db, state) {
   const levels = arg('muc', '1,5,10,20').split(',').map(Number);
   const duration = Number(arg('giay', 45)) * 1000;
@@ -192,6 +241,11 @@ async function run(db, state) {
   console.log(
     `Ảnh ${Math.round(image.length / 1024)} KB. Mỗi mức ${duration / 1000} giây, chấp nhận khi 95% lượt chờ dưới ${limit / 1000} giây.\n`,
   );
+  if (has('k6')) {
+    await runK6({ url, kiosks, path, levels, duration, limit, state });
+    printLoad();
+    return;
+  }
   console.log(
     'Số máy | Lượt quét | Lượt/phút | Chờ thường gặp | 95% dưới | Lâu nhất | Lỗi',
   );
@@ -228,12 +282,16 @@ async function run(db, state) {
     }
     await sleep(3000);
   }
-  const load = os.loadavg()[0];
   console.log(
     best
       ? `\nMức cao nhất đạt yêu cầu: ${best} máy cùng quét liên tục.`
       : '\nKhông mức nào đạt yêu cầu.',
   );
+  printLoad();
+}
+
+function printLoad() {
+  const load = os.loadavg()[0];
   if (load)
     console.log(
       `Tải CPU server lúc kết thúc: ${load.toFixed(1)} / ${os.cpus().length} nhân.`,
@@ -257,6 +315,7 @@ async function run(db, state) {
     process.on(signal, () => {
       console.log('\nĐang dừng và dọn dữ liệu đo...');
       state.stop = true;
+      state.child?.kill('SIGINT');
     });
   }
   try {
