@@ -67,6 +67,18 @@ export const MEETING_PRESENCE_LATERAL = `LATERAL (
     )`;
 
 /**
+ * Số giờ của khoảng có người [first, last] nằm trong khung đã đặt [start, end]: đến sớm hay về muộn
+ * không làm phòng vượt 100%. Nơi gọi phải tự kiểm tra first/last có giá trị (LEAST/GREATEST bỏ qua NULL).
+ */
+export const hoursWithinSql = (
+  first: string,
+  last: string,
+  start: string,
+  end: string,
+): string =>
+  `GREATEST(0, EXTRACT(EPOCH FROM (LEAST(${last}, ${end}) - GREATEST(${first}, ${start}))) / 3600)`;
+
+/**
  * Giờ dùng phòng thật, cùng tên cột với `room_booking_usages`:
  * 1. Lượt đặt phòng: số liệu ghi sẵn trong `room_booking_usages`.
  * 2. Cuộc họp không có lượt đặt (lịch VPĐT) đã kết thúc: từ người vào sớm nhất đến lần nhận diện

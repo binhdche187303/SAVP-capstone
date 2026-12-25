@@ -2854,6 +2854,35 @@ describe('MeetingsService', () => {
       expect(result.status).toBe('pending');
     });
 
+    describe('cuộc họp của người khác (không riêng tư)', () => {
+      const cuaNguoiKhac = { ...fakeMeeting, organizerId: 'nguoi-tao', hostId: 'chu-tri' };
+      const them = () =>
+        service.addInternalParticipant('meeting-uuid', { userId: 'invited-user-uuid' }, authUser, clientContext);
+
+      it('người ngoài không thêm được ai vào', async () => {
+        setupFindOneMocks({ meeting: cuaNguoiKhac });
+        setupAttendeeCountMocks(3);
+        setupTransactionMocks();
+        mockRepo.find.mockResolvedValue([]);
+        mockRepo.createQueryBuilder.mockReturnValue(setupConflictMock([]));
+
+        await expect(them()).rejects.toThrow(ForbiddenException);
+        expect(em.save).not.toHaveBeenCalled();
+      });
+
+      it('thư ký cuộc họp thêm được', async () => {
+        setupFindOneMocks({ meeting: { ...cuaNguoiKhac, secretaryId: authUser.userId } });
+        setupAttendeeCountMocks(3);
+        setupTransactionMocks();
+        mockRepo.find.mockResolvedValue([]);
+        (mockRepo.create as jest.Mock).mockImplementation((data: any) => data);
+        mockRepo.save.mockResolvedValue({ id: 'saved-notification-id' });
+        mockRepo.createQueryBuilder.mockReturnValue(setupConflictMock([]));
+
+        await expect(them()).resolves.toMatchObject({ userId: 'invited-user-uuid' });
+      });
+    });
+
     it('should throw 404 when meeting not found', async () => {
       mockRepo.findOne.mockResolvedValue(null);
 

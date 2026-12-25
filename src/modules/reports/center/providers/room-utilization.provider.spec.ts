@@ -1,4 +1,4 @@
-import { MEETING_PRESENCE_LATERAL } from '../../../analytics/repositories/room-analytics-scope.js';
+import { hoursWithinSql, MEETING_PRESENCE_LATERAL } from '../../../analytics/repositories/room-analytics-scope.js';
 import { RoomUtilizationReportProvider } from './room-utilization.provider.js';
 
 const run = async (scope: { unrestricted: boolean; departmentIds: string[] | null }, filters: Record<string, unknown> = {}) => {
@@ -47,7 +47,18 @@ describe('RoomUtilizationReportProvider — cuộc họp không có lượt đ�
   it('giờ thực dùng lấy theo khoảng có người điểm danh dùng chung với thống kê phòng, chưa ai tới thì là 0', async () => {
     const { sql } = await run({ unrestricted: true, departmentIds: null });
     expect(sql).toContain(`LEFT JOIN ${MEETING_PRESENCE_LATERAL} seen ON true`);
-    expect(sql).toContain('EXTRACT(EPOCH FROM (seen.last_at - seen.first_at)) / 3600');
     expect(sql).not.toContain('LEAST(MAX(COALESCE(');
+  });
+
+  it('đến sớm, về muộn không làm phòng vượt 100%: chỉ tính phần nằm trong khung đã đặt', async () => {
+    const { sql } = await run({ unrestricted: true, departmentIds: null });
+    expect(sql).toContain(hoursWithinSql('seen.first_at', 'seen.last_at', 'm.start_time', 'm.end_time'));
+    expect(sql).toContain(hoursWithinSql('rbu.first_presence_at', 'rbu.last_presence_at', 'rb.reserved_start_time', 'rb.reserved_end_time'));
+    expect(sql).not.toContain('(seen.last_at - seen.first_at)');
+  });
+
+  it('chỉ tính giờ dùng của cuộc họp đã kết thúc, giống trang hiệu suất phòng', async () => {
+    const { sql } = await run({ unrestricted: true, departmentIds: null });
+    expect(sql).toMatch(/WHEN m\.status <> 'completed' THEN 0/);
   });
 });

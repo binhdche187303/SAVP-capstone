@@ -1,18 +1,27 @@
 import { filterValues } from '../../../../common/utils/filter-selection.js';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { MEETING_PRESENCE_LATERAL } from '../../../analytics/repositories/room-analytics-scope.js';
+import { hoursWithinSql, MEETING_PRESENCE_LATERAL } from '../../../analytics/repositories/room-analytics-scope.js';
 import { REPORT_DEFINITIONS } from '../report-definition.registry.js';
 import { describeFilters } from '../report-filter-lines.js';
 import type { ReportFilters, ReportModel, ReportPage, ReportProvider, ResolvedScope } from '../report-model.js';
 import { pageRows, pct, round1, vnDayKey, vnDayLabel } from './report-provider.util.js';
 
 const TZ = `'Asia/Ho_Chi_Minh'`;
-// Cùng công thức và trạng thái với RoomUtilizationReportDataService (không sửa service đó): đặt = thời lượng đặt,
-// thực dùng = actual_start..actual_end, nếu thiếu thì first_presence..last_presence.
+// Cùng công thức với trang hiệu suất phòng: đặt = thời lượng đặt; thực dùng = actual_start..actual_end, nếu thiếu thì
+// first_presence..last_presence, chỉ tính phần nằm trong khung đã đặt.
 const ACTUAL_HOURS = `CASE
-    WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL THEN EXTRACT(EPOCH FROM (rbu.actual_end_time - rbu.actual_start_time)) / 3600
-    WHEN rbu.first_presence_at IS NOT NULL AND rbu.last_presence_at IS NOT NULL THEN EXTRACT(EPOCH FROM (rbu.last_presence_at - rbu.first_presence_at)) / 3600
+    WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL
+      THEN ${hoursWithinSql('rbu.actual_start_time', 'rbu.actual_end_time', 'rb.reserved_start_time', 'rb.reserved_end_time')}
+    WHEN rbu.first_presence_at IS NOT NULL AND rbu.last_presence_at IS NOT NULL
+      THEN ${hoursWithinSql('rbu.first_presence_at', 'rbu.last_presence_at', 'rb.reserved_start_time', 'rb.reserved_end_time')}
+    ELSE 0 END`;
+const MEETING_HOURS = `CASE
+    WHEN m.status <> 'completed' THEN 0
+    WHEN seen.first_at IS NOT NULL
+      THEN ${hoursWithinSql('seen.first_at', 'seen.last_at', 'm.start_time', 'm.end_time')}
+    WHEN m.actual_start_time IS NOT NULL AND m.actual_end_time IS NOT NULL
+      THEN ${hoursWithinSql('m.actual_start_time', 'm.actual_end_time', 'm.start_time', 'm.end_time')}
     ELSE 0 END`;
 
 interface Row { room_id: string; room_name: string; building: string | null; capacity: number; day: Date; booked: string; used: string; meetings: string; no_show: string }
@@ -47,8 +56,8 @@ export class RoomUtilizationReportProvider implements ReportProvider {
 
     // Lượt dùng phòng = lượt đặt phòng (room_bookings) + cuộc họp gán phòng nhưng không có lượt đặt
     // (lịch đồng bộ từ VPĐT chỉ có meetings.room_id). Cuộc họp: đặt = start..end theo lịch;
-    // thực dùng = khoảng có người điểm danh (vào sớm nhất → ra/nhận diện muộn nhất, kẹp trong lịch ±30'),
-    // chưa có điểm danh thì lấy actual_start..actual_end khi đã kết thúc; không tính không-đến.
+    // thực dùng = khoảng có người điểm danh (vào sớm nhất → ra/nhận diện muộn nhất), chưa có điểm danh thì lấy
+    // actual_start..actual_end; chỉ tính cuộc họp đã kết thúc và phần nằm trong lịch; không tính không-đến.
     const rows: Row[] = await this.dataSource.query(
       `WITH uses AS (
          SELECT rb.room_id, rb.reserved_start_time AS start_at, rb.id::text AS use_id,
@@ -64,11 +73,7 @@ export class RoomUtilizationReportProvider implements ReportProvider {
          UNION ALL
          SELECT m.room_id, m.start_time, m.id::text,
                 EXTRACT(EPOCH FROM (m.end_time - m.start_time)) / 3600,
-                COALESCE(
-                  EXTRACT(EPOCH FROM (seen.last_at - seen.first_at)) / 3600,
-                  CASE WHEN m.status = 'completed' AND m.actual_start_time IS NOT NULL AND m.actual_end_time IS NOT NULL
-                       THEN EXTRACT(EPOCH FROM (m.actual_end_time - m.actual_start_time)) / 3600 END,
-                  0),
+                ${MEETING_HOURS},
                 false
            FROM meetings m
            LEFT JOIN ${MEETING_PRESENCE_LATERAL} seen ON true

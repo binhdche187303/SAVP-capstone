@@ -39,11 +39,13 @@ describe('AttendanceController.getAttendanceRecordDetail (UC-82)', () => {
     const result = await controller.getAttendanceRecordDetail(
       meetingId,
       recordId,
+      { userId: 'viewer-1' },
     );
 
     expect(mockService.getAttendanceRecordDetail).toHaveBeenCalledWith(
       meetingId,
       recordId,
+      'viewer-1',
     );
     expect(result).toEqual({
       success: true,

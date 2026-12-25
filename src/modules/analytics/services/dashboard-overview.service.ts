@@ -194,11 +194,12 @@ export class DashboardOverviewService {
   async resolveDateRange(
     query: QueryDashboardOverviewDto,
   ): Promise<{ from: string; to: string }> {
-    const now = new Date();
+    // Ngày theo giờ Việt Nam: lấy theo giờ quốc tế thì trước 7 giờ sáng "hôm nay" thành hôm qua.
+    const nowVn = Date.now() + 7 * 3600_000;
     const from =
       query.from ??
-      new Date(now.getTime() - 30 * 86400000).toISOString().split('T')[0];
-    const to = query.to ?? now.toISOString().split('T')[0];
+      new Date(nowVn - 30 * 86400000).toISOString().split('T')[0];
+    const to = query.to ?? new Date(nowVn).toISOString().split('T')[0];
 
     if (from > to) {
       throw new BadRequestException({

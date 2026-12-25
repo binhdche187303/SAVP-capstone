@@ -1,8 +1,24 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
-import { EFFECTIVE_ROOM_BOOKINGS_CTE } from '../../analytics/repositories/room-analytics-scope.js';
+import {
+  EFFECTIVE_ROOM_BOOKINGS_CTE,
+  EFFECTIVE_ROOM_USAGES_CTE,
+  hoursWithinSql,
+} from '../../analytics/repositories/room-analytics-scope.js';
 import { vnDayStart, vnNextDayStart } from '../utils/vn-day.sql.js';
+
+/** Giờ dùng thật của một dòng `effective_room_usages rbu`, chỉ phần nằm trong khung đã đặt. */
+const USED_HOURS = `CASE
+              WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL
+                THEN ${hoursWithinSql('rbu.actual_start_time', 'rbu.actual_end_time', 'rbu.reserved_start_time', 'rbu.reserved_end_time')}
+              WHEN rbu.first_presence_at IS NOT NULL AND rbu.last_presence_at IS NOT NULL
+                THEN ${hoursWithinSql('rbu.first_presence_at', 'rbu.last_presence_at', 'rbu.reserved_start_time', 'rbu.reserved_end_time')}
+              ELSE 0
+            END`;
+/** Lượt đặt và giờ dùng thật của cùng một lượt (cuộc họp VPĐT không có booking_id). */
+const JOIN_USAGE = `LEFT JOIN effective_room_usages rbu
+           ON rbu.meeting_id = rb.meeting_id AND rbu.booking_id IS NOT DISTINCT FROM rb.booking_id`;
 
 export interface ReportParams {
   from: string;
@@ -161,23 +177,15 @@ export class RoomUtilizationReportDataService {
     );
     const bookedHours = parseFloat(bookedRows[0]?.hours ?? '0');
 
+    const usage = this.buildRoomScopeClause(params, 'rbu', 3);
     const actualRows: { hours: string }[] = await this.dataSource.query(
-      `SELECT COALESCE(SUM(
-            CASE
-              WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL
-                THEN EXTRACT(EPOCH FROM (rbu.actual_end_time - rbu.actual_start_time)) / 3600
-              WHEN rbu.first_presence_at IS NOT NULL AND rbu.last_presence_at IS NOT NULL
-                THEN EXTRACT(EPOCH FROM (rbu.last_presence_at - rbu.first_presence_at)) / 3600
-              ELSE 0
-            END
-          ), 0)::text AS hours
-         FROM room_booking_usages rbu
-         JOIN room_bookings rb ON rb.id = rbu.booking_id
-        WHERE rb.status IN ('approved','active','completed','released')
-          AND rb.reserved_start_time < ${vnNextDayStart('$1')}
-          AND rb.reserved_end_time > ${vnDayStart('$2')}
-          ${clause}`,
-      [params.to, params.from, ...values],
+      `WITH ${EFFECTIVE_ROOM_USAGES_CTE}
+       SELECT COALESCE(SUM(${USED_HOURS}), 0)::text AS hours
+         FROM effective_room_usages rbu
+        WHERE rbu.reserved_start_time < ${vnNextDayStart('$1')}
+          AND rbu.reserved_end_time > ${vnDayStart('$2')}
+          ${usage.clause}`,
+      [params.to, params.from, ...usage.values],
     );
     const actualHours = parseFloat(actualRows[0]?.hours ?? '0');
 
@@ -236,23 +244,15 @@ export class RoomUtilizationReportDataService {
       booked_hours: string;
       actual_hours: string;
     }[] = await this.dataSource.query(
-      `WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
+      `WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}, ${EFFECTIVE_ROOM_USAGES_CTE}
        SELECT
             r.room_code,
             r.room_name,
             COALESCE(SUM(EXTRACT(EPOCH FROM (rb.reserved_end_time - rb.reserved_start_time)) / 3600), 0)::text AS booked_hours,
-            COALESCE(SUM(
-              CASE
-                WHEN rbu.actual_start_time IS NOT NULL AND rbu.actual_end_time IS NOT NULL
-                  THEN EXTRACT(EPOCH FROM (rbu.actual_end_time - rbu.actual_start_time)) / 3600
-                WHEN rbu.first_presence_at IS NOT NULL AND rbu.last_presence_at IS NOT NULL
-                  THEN EXTRACT(EPOCH FROM (rbu.last_presence_at - rbu.first_presence_at)) / 3600
-                ELSE 0
-              END
-            ), 0)::text AS actual_hours
+            COALESCE(SUM(${USED_HOURS}), 0)::text AS actual_hours
          FROM effective_room_bookings rb
          JOIN rooms r ON r.id = rb.room_id
-         LEFT JOIN room_booking_usages rbu ON rbu.booking_id = rb.booking_id
+         ${JOIN_USAGE}
         WHERE rb.reserved_start_time < ${vnNextDayStart('$1')}
           AND rb.reserved_end_time > ${vnDayStart('$2')}
           ${clause}
@@ -340,18 +340,21 @@ export class RoomUtilizationReportDataService {
       release_type: string | null;
       released_at: Date | null;
     }[] = await this.dataSource.query(
-      `WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}
+      `WITH ${EFFECTIVE_ROOM_BOOKINGS_CTE}, ${EFFECTIVE_ROOM_USAGES_CTE}
        SELECT
             rb.booking_id, r.room_code, r.room_name, rb.meeting_id,
             rb.reserved_start_time, rb.reserved_end_time,
-            rbu.actual_start_time, rbu.actual_end_time, rbu.usage_status,
+            COALESCE(rbu.actual_start_time, rbu.first_presence_at) AS actual_start_time,
+            COALESCE(rbu.actual_end_time, rbu.last_presence_at) AS actual_end_time,
+            ru.usage_status,
             (nsc.id IS NOT NULL) AS is_no_show,
             (re.id IS NOT NULL) AS is_released,
             re.event_type AS release_type,
             re.event_time AS released_at
          FROM effective_room_bookings rb
          JOIN rooms r ON r.id = rb.room_id
-         LEFT JOIN room_booking_usages rbu ON rbu.booking_id = rb.booking_id
+         ${JOIN_USAGE}
+         LEFT JOIN room_booking_usages ru ON ru.booking_id = rb.booking_id
          LEFT JOIN no_show_cases nsc
            ON nsc.booking_id = rb.booking_id AND nsc.detection_status IN ('confirmed','released')
          LEFT JOIN LATERAL (

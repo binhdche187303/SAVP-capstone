@@ -21,9 +21,12 @@ import {
   NotificationChannel,
 } from '../../notifications/entities/notification.entity.js';
 import {
+  isMeetingOwner,
+  MANAGE_ANY_MEETING,
+} from '../utils/meeting-owner.util.js';
+import {
   MeetingEntity,
   MeetingStatus,
-  MeetingVisibilityLevel,
 } from '../entities/meeting.entity.js';
 import { MeetingParticipantEntity } from '../entities/meeting-participant.entity.js';
 import { MeetingExternalParticipantEntity } from '../entities/meeting-external-participant.entity.js';
@@ -405,28 +408,17 @@ export class ParticipantImportService {
     meeting: MeetingEntity,
     actorId: string,
   ): Promise<void> {
-    if (meeting.visibilityLevel !== MeetingVisibilityLevel.PRIVATE) {
-      return;
-    }
-    const isOwner =
-      meeting.organizerId === actorId || meeting.hostId === actorId;
-    if (isOwner) {
-      return;
-    }
-    const isAdmin = await this.meetingsService.checkUserPermission(
-      actorId,
-      'admin.all',
-    );
-    if (!isAdmin) {
+    if (
+      !isMeetingOwner(meeting, actorId) &&
+      !(await this.meetingsService.checkUserPermission(
+        actorId,
+        MANAGE_ANY_MEETING,
+      ))
+    ) {
       throw new ForbiddenException({
         success: false,
         message: 'Bạn không có quyền thêm thành viên vào cuộc họp này',
-        error: {
-          code: 'FORBIDDEN_ACCESS',
-          details: {
-            reason: 'Meeting là Private và bạn không phải Organizer/Host/Admin',
-          },
-        },
+        error: { code: 'FORBIDDEN_ACCESS', details: {} },
       });
     }
   }

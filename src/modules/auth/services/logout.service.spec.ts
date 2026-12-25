@@ -3,7 +3,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { LogoutService } from './logout.service';
 import { RedisService } from '../../redis/redis.service';
 import { AuthAuditRepository } from '../repositories/auth-audit.repository';
+import { AuthConfigService } from './auth-config.service';
 import { Request } from 'express';
+
+const REFRESH_TTL = 7 * 24 * 3600;
 
 describe('LogoutService', () => {
   let service: LogoutService;
@@ -19,6 +22,10 @@ describe('LogoutService', () => {
         LogoutService,
         { provide: RedisService, useValue: redisService },
         { provide: AuthAuditRepository, useValue: authAuditRepository },
+        {
+          provide: AuthConfigService,
+          useValue: { getRefreshTokenTtlSeconds: () => REFRESH_TTL },
+        },
       ],
     }).compile();
 
@@ -26,21 +33,30 @@ describe('LogoutService', () => {
   });
 
   describe('logout', () => {
-    it('should blacklist token with correct TTL', async () => {
-      const jti = 'some-jti';
-      const now = Date.now();
-      const exp = Math.floor(now / 1000) + 3600; // 1 hour later
+    // Mã gia hạn cùng jti với mã truy cập nhưng sống lâu hơn nhiều: chặn ngắn hơn thì phiên đã đăng xuất sống lại.
+    it('chặn phiên đủ lâu để mã gia hạn cũng hết hạn', async () => {
+      const exp = Math.floor(Date.now() / 1000) + 3600;
 
-      jest.spyOn(Date, 'now').mockReturnValue(now);
+      await service.logout('some-jti', exp);
 
-      await service.logout(jti, exp);
-
-      const expectedTtlMillis = exp * 1000 - now;
-      const expectedTtlSeconds = Math.ceil(expectedTtlMillis / 1000);
       expect(redisService.setWithTtl).toHaveBeenCalledWith(
-        `blacklist:${jti}`,
+        'blacklist:some-jti',
         '1',
-        expectedTtlSeconds,
+        REFRESH_TTL,
+      );
+    });
+
+    it('mã truy cập được cấu hình sống lâu hơn mã gia hạn thì chặn theo mã truy cập', async () => {
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      const exp = Math.floor(now / 1000) + REFRESH_TTL + 3600;
+
+      await service.logout('some-jti', exp);
+
+      expect(redisService.setWithTtl).toHaveBeenCalledWith(
+        'blacklist:some-jti',
+        '1',
+        Math.ceil(exp - now / 1000),
       );
     });
 
@@ -55,13 +71,16 @@ describe('LogoutService', () => {
       );
     });
 
-    it('should not cache if TTL is negative (already expired)', async () => {
-      const jti = 'some-jti';
-      const exp = Math.floor(Date.now() / 1000) - 3600; // 1 hour ago
+    it('mã truy cập đã hết hạn vẫn chặn mã gia hạn cùng phiên', async () => {
+      const exp = Math.floor(Date.now() / 1000) - 3600;
 
-      await service.logout(jti, exp);
+      await service.logout('some-jti', exp);
 
-      expect(redisService.setWithTtl).not.toHaveBeenCalled();
+      expect(redisService.setWithTtl).toHaveBeenCalledWith(
+        'blacklist:some-jti',
+        '1',
+        REFRESH_TTL,
+      );
     });
   });
 

@@ -267,4 +267,27 @@ describe('VehicleApprovalService', () => {
     expect(res).toEqual({ id: 'r1' });
     expect(db.query.mock.calls[0][1]).toEqual(['r1', 'u1']);
   });
+
+  // UPDATE/DELETE ... RETURNING chạy qua TypeORM trả về cặp [các dòng, số dòng].
+  it('không có yêu cầu nào để hủy thì báo không tìm thấy, không báo đã hủy', async () => {
+    db.query.mockResolvedValueOnce([[], 0]);
+    await expect(service.cancelMyChangeRequest('u1', 'r-la')).rejects.toThrow('Không tìm thấy yêu cầu đang chờ duyệt để hủy');
+  });
+
+  it('duyệt xong yêu cầu xóa thì báo cho đúng chủ xe', async () => {
+    const change = { id: 'r1', vehicle_id: 'v1', user_id: 'chu-xe', action: 'delete', status: 'pending' };
+    db.query
+      .mockResolvedValueOnce([change])
+      .mockResolvedValueOnce([[{ ...change, status: 'rejected' }], 1])
+      .mockResolvedValueOnce([]);
+    await expect(service.reviewChange('admin', 'r1', { decision: 'rejected', comment: 'Thiếu giấy tờ' })).resolves.toMatchObject({ status: 'rejected' });
+    expect(notifications.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ recipientUserIds: ['chu-xe'], content: expect.stringContaining('Yêu cầu xóa xe đã bị từ chối') }),
+    );
+  });
+
+  it('lưu thời gian chỉnh sửa trả về đúng một bản ghi', async () => {
+    db.query.mockResolvedValueOnce([{ enabled: true }]).mockResolvedValueOnce([[{ enabled: false }], 1]);
+    await expect(service.setWindow('admin', { enabled: false })).resolves.toEqual({ enabled: false });
+  });
 });

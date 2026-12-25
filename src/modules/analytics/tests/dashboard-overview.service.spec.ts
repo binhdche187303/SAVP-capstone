@@ -142,16 +142,32 @@ describe('DashboardOverviewService', () => {
 
   describe('resolveDateRange', () => {
     it('missing from/to -> default 30 days', async () => {
-      const query: QueryDashboardOverviewDto = {};
-      const result = await service.resolveDateRange(query);
-      const now = new Date();
-      const expectedTo = now.toISOString().split('T')[0];
-      const expectedFrom = new Date(now.getTime() - 30 * 86400000)
-        .toISOString()
-        .split('T')[0];
+      jest
+        .useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+        .setSystemTime(new Date('2026-12-25T05:00:00Z'));
+      try {
+        expect(await service.resolveDateRange({})).toEqual({
+          from: '2026-11-25',
+          to: '2026-12-25',
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
 
-      expect(result.from).toBe(expectedFrom);
-      expect(result.to).toBe(expectedTo);
+    it('trước 7 giờ sáng vẫn tính tới hôm nay theo giờ Việt Nam', async () => {
+      // 01:30 ngày 26/12 giờ Việt Nam, giờ quốc tế vẫn là 25/12.
+      jest
+        .useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+        .setSystemTime(new Date('2026-12-25T18:30:00Z'));
+      try {
+        expect(await service.resolveDateRange({})).toEqual({
+          from: '2026-11-26',
+          to: '2026-12-26',
+        });
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('from > to -> BadRequestException', async () => {

@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AttendanceService } from '../services/attendance.service.js';
 
 /**
@@ -9,6 +9,7 @@ describe('AttendanceService.getAttendanceRecordDetail (UC-82)', () => {
   const meetingId = 'meet-1';
   const recordId = 'rec-1';
   const userId = 'user-1';
+  const hostId = 'host-1';
 
   function makeRecord(overrides: Record<string, unknown> = {}) {
     return {
@@ -35,7 +36,12 @@ describe('AttendanceService.getAttendanceRecordDetail (UC-82)', () => {
     };
   }
 
-  function setup(opts: { record?: unknown; auditRows?: unknown[] }) {
+  function setup(opts: {
+    record?: unknown;
+    auditRows?: unknown[];
+    participant?: unknown;
+    permissions?: string[];
+  }) {
     const findOne = jest
       .fn()
       .mockResolvedValue(
@@ -51,10 +57,26 @@ describe('AttendanceService.getAttendanceRecordDetail (UC-82)', () => {
     } as unknown as import('typeorm').Repository<never>;
 
     const service = new AttendanceService(
-      {} as never,
-      {} as never,
+      {
+        findOne: jest.fn().mockResolvedValue({
+          id: meetingId,
+          status: 'completed',
+          hostId,
+          organizerId: hostId,
+        }),
+      } as never,
+      {
+        findOne: jest.fn().mockResolvedValue(opts.participant ?? null),
+        find: jest.fn().mockResolvedValue([]),
+        manager: { query: jest.fn().mockResolvedValue([]) },
+      } as never,
       {} as never,
       attendanceRecordRepo,
+      {
+        getEffectiveRolesAndPermissions: jest
+          .fn()
+          .mockResolvedValue({ permissions: opts.permissions ?? [] }),
+      } as never,
     );
     return { service, findOne, auditFind, save };
   }
@@ -80,7 +102,7 @@ describe('AttendanceService.getAttendanceRecordDetail (UC-82)', () => {
         },
       ],
     });
-    const res = await service.getAttendanceRecordDetail(meetingId, recordId);
+    const res = await service.getAttendanceRecordDetail(meetingId, recordId, hostId);
     expect(res.id).toBe(recordId);
     expect(res.userFullName).toBe('Nguyen Van A');
     expect(res.meetingTitle).toBe('Hop tuan');
@@ -99,13 +121,13 @@ describe('AttendanceService.getAttendanceRecordDetail (UC-82)', () => {
   it('[D2] record khong ton tai / khac meeting → 404 ATTENDANCE_RECORD_NOT_FOUND', async () => {
     const { service } = setup({ record: null });
     await expect(
-      service.getAttendanceRecordDetail(meetingId, recordId),
+      service.getAttendanceRecordDetail(meetingId, recordId, hostId),
     ).rejects.toThrow(NotFoundException);
   });
 
   it('[D3] editHistory BATCH 1 query — auditFind goi 1 lan voi In([4]) + order ASC', async () => {
     const { service, auditFind } = setup({});
-    await service.getAttendanceRecordDetail(meetingId, recordId);
+    await service.getAttendanceRecordDetail(meetingId, recordId, hostId);
     expect(auditFind).toHaveBeenCalledTimes(1);
     const arg = (auditFind.mock.calls[0] as unknown[])[0] as {
       where: { entityId: string; actionType: unknown };
@@ -125,13 +147,48 @@ describe('AttendanceService.getAttendanceRecordDetail (UC-82)', () => {
 
   it('[D4] editHistory rong → []', async () => {
     const { service } = setup({ auditRows: [] });
-    const res = await service.getAttendanceRecordDetail(meetingId, recordId);
+    const res = await service.getAttendanceRecordDetail(meetingId, recordId, hostId);
     expect(res.editHistory).toEqual([]);
+  });
+
+  it('[D6] người ngoài cuộc họp → 403, không trả bản ghi', async () => {
+    const { service, auditFind } = setup({});
+    await expect(
+      service.getAttendanceRecordDetail(meetingId, recordId, 'nguoi-ngoai'),
+    ).rejects.toThrow(ForbiddenException);
+    expect(auditFind).not.toHaveBeenCalled();
+  });
+
+  it('[D7] thành viên thường chỉ xem được bản ghi của chính mình', async () => {
+    const participant = { participantRole: 'attendee' };
+    await expect(
+      setup({ participant }).service.getAttendanceRecordDetail(
+        meetingId,
+        recordId,
+        'user-2',
+      ),
+    ).rejects.toThrow(ForbiddenException);
+    const own = await setup({ participant }).service.getAttendanceRecordDetail(
+      meetingId,
+      recordId,
+      userId,
+    );
+    expect(own.id).toBe(recordId);
+  });
+
+  it('[D8] người có quyền xem điểm danh mọi cuộc họp → xem được', async () => {
+    const { service } = setup({ permissions: ['attendance.manage.any'] });
+    const res = await service.getAttendanceRecordDetail(
+      meetingId,
+      recordId,
+      'admin-1',
+    );
+    expect(res.id).toBe(recordId);
   });
 
   it('[D5] READ-only — khong goi save', async () => {
     const { service, save } = setup({});
-    await service.getAttendanceRecordDetail(meetingId, recordId);
+    await service.getAttendanceRecordDetail(meetingId, recordId, hostId);
     expect(save).not.toHaveBeenCalled();
   });
 });

@@ -10,9 +10,11 @@ import { pageRows, pct, vnDayKey } from './report-provider.util.js';
 export const STUDENT_ABSENCE_WARNING_RATIO = 0.2;
 const WARNING_TEXT = 'Vắng quá 20%';
 const NOTES = [
-  'Số buổi của một lớp = các buổi đã diễn ra trong kỳ báo cáo, lấy từ lịch buổi học (không tính buổi hủy) và từ các ngày lớp đó có điểm danh.',
-  'Sinh viên đang học lớp nhưng không có bản ghi điểm danh trong một buổi được tính là vắng. Chỉ có giờ rời lớp mà không có giờ vào cũng tính là vắng.',
+  'Số buổi của một lớp = các buổi trong kỳ báo cáo có điểm danh (ít nhất một sinh viên của lớp có lượt điểm danh).',
+  'Trong buổi có điểm danh, sinh viên đang học lớp nhưng không có lượt nào được tính là vắng. Chỉ có giờ rời lớp mà không có giờ vào cũng tính là vắng.',
 ];
+const unmarkedNote = (n: number) =>
+  `Có ${n.toLocaleString('vi-VN')} buổi đã diễn ra nhưng cả lớp chưa có lượt điểm danh nào; các buổi này không tính vào số liệu.`;
 
 export interface StudentAttendanceCounts { sessions: number; present: number; late: number; absent: number }
 
@@ -26,16 +28,13 @@ export function toStudentRow(counts: StudentAttendanceCounts): { rate: number; w
 }
 
 /**
- * Mỗi (buổi, sinh viên đang học) là một "sự kiện": buổi = lịch buổi học ∪ ngày có điểm danh (≤ hôm nay giờ VN, trong kỳ).
+ * Mỗi (buổi, sinh viên đang học) là một "sự kiện": buổi = ngày lớp có điểm danh (≤ hôm nay giờ VN, trong kỳ). Buổi cả lớp
+ * chưa có bản ghi nào là chưa điểm danh, không phải cả lớp vắng — cùng quy tắc với trang thống kê chuyên cần lớp học.
  * Trạng thái: không có bản ghi / không có giờ vào / status absent → absent; status late → late; còn lại → present.
  */
 const FACTS_CTE = `
   WITH days AS (
-    SELECT s.class_section_id, s.session_date AS day
-      FROM class_sessions s
-     WHERE s.status <> 'cancelled' AND s.session_date BETWEEN $1::date AND $2::date AND s.session_date <= $3::date
-    UNION
-    SELECT r.class_section_id, r.attendance_date
+    SELECT DISTINCT r.class_section_id, r.attendance_date AS day
       FROM class_attendance_records r
      WHERE r.attendance_date BETWEEN $1::date AND $2::date AND r.attendance_date <= $3::date
   ),
@@ -59,6 +58,19 @@ const FACTS_CTE = `
      WHERE true __WHERE__
   )`;
 
+/** Buổi đã bắt đầu, không hủy, mà cả lớp chưa có bản ghi điểm danh nào — cùng bộ lọc và phạm vi với FACTS_CTE. */
+const UNMARKED_SQL = `
+  SELECT count(DISTINCT (s.class_section_id, s.session_date))::int AS unmarked
+    FROM class_sessions s
+    JOIN class_sections cs ON cs.id = s.class_section_id AND cs.deleted_at IS NULL AND cs.source = 'uel_api'
+    JOIN class_enrollments ce ON ce.class_section_id = cs.id AND ce.status = 'active'
+    JOIN students st ON st.id = ce.student_id AND st.deleted_at IS NULL
+   WHERE s.status <> 'cancelled' AND s.start_time <= now()
+     AND s.session_date BETWEEN $1::date AND $2::date AND s.session_date <= $3::date
+     AND NOT EXISTS (SELECT 1 FROM class_attendance_records r
+                      WHERE r.class_section_id = s.class_section_id AND r.attendance_date = s.session_date)
+     __WHERE__`;
+
 interface SectionRow { section_id: string; class_code: string; subject_name: string; student_code: string; full_name: string; sessions: number; present: number; late: number; absent: number }
 
 /**
@@ -77,7 +89,7 @@ export class StudentAttendanceReportProvider implements ReportProvider {
     const { where, params } = this.buildWhere(filters, scope, base);
     const cte = FACTS_CTE.replace('__WHERE__', where);
 
-    const [rawRows, totals, weeks, bySection] = await Promise.all([
+    const [rawRows, totals, weeks, bySection, unmarkedRows] = await Promise.all([
       this.dataSource.query(
         `${cte}
          SELECT section_id, class_code, subject_name, student_code, full_name,
@@ -110,7 +122,9 @@ export class StudentAttendanceReportProvider implements ReportProvider {
            FROM facts GROUP BY section_id, class_code, subject_name ORDER BY class_code`,
         params,
       ) as Promise<Array<{ name: string; total: number; absent: number }>>,
+      this.dataSource.query(UNMARKED_SQL.replace('__WHERE__', where), params) as Promise<Array<{ unmarked: number }>>,
     ]);
+    const unmarked = Number(unmarkedRows[0]?.unmarked ?? 0);
 
     const rows = rawRows.map((r) => ({
       studentCode: r.student_code,
@@ -144,7 +158,7 @@ export class StudentAttendanceReportProvider implements ReportProvider {
       columns: def.columns,
       rows: paged.rows,
       total: paged.total,
-      notes: NOTES,
+      notes: unmarked > 0 ? [unmarkedNote(unmarked), ...NOTES] : NOTES,
     };
   }
 

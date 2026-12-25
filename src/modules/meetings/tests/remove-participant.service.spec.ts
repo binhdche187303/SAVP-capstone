@@ -361,6 +361,17 @@ describe('MeetingsService.removeParticipant', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 
+  it('T026b: quyền dùng chức năng gỡ không cho phép gỡ người trong cuộc họp của người khác', async () => {
+    getEffectiveRolesAndPermissions.mockResolvedValueOnce({ roles: [], permissions: ['meeting.participant.remove'] });
+    dataSource.getRepository.mockImplementation((entity) => ({
+      findOne: jest.fn().mockResolvedValue(entity === MeetingEntity ? mockMeeting() : entity === MeetingParticipantEntity ? mockParticipant() : null),
+    }) as never);
+
+    await expect(
+      service.removeParticipant('meeting-uuid', targetUser.userId, authUser, clientContext, {}),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
   it('T027: should throw 404 when participant not in meeting', async () => {
     const meeting = mockMeeting({ hostId: authUser.userId });
 
@@ -517,7 +528,7 @@ describe('MeetingsService.removeParticipant', () => {
 
     getEffectiveRolesAndPermissions.mockResolvedValue({
       roles: [],
-      permissions: ['meeting.participant.remove'],
+      permissions: ['meeting.cancel.any'],
     });
 
     dataSource.getRepository.mockImplementation((entity) => {

@@ -1,4 +1,8 @@
-import { EFFECTIVE_ROOM_BOOKINGS_CTE } from '../../analytics/repositories/room-analytics-scope.js';
+import {
+  EFFECTIVE_ROOM_BOOKINGS_CTE,
+  EFFECTIVE_ROOM_USAGES_CTE,
+  hoursWithinSql,
+} from '../../analytics/repositories/room-analytics-scope.js';
 import { MeetingActivityReportDataService } from './meeting-activity-report-data.service.js';
 import { RoomUtilizationReportDataService } from './room-utilization-report-data.service.js';
 
@@ -52,15 +56,37 @@ describe('Báo cáo tính cả cuộc họp đồng bộ từ VPĐT', () => {
     await service.getActualUsageByRoom(params);
     await service.getCsvRows(params);
 
-    // Riêng giờ dùng thật tính từ room_booking_usages, luôn gắn với một lượt đặt.
-    const perRoom = sqls.filter(
-      (sql) =>
-        /room_bookings rb/.test(sql) && !/FROM room_booking_usages/.test(sql),
+    const perRoom = sqls.filter((sql) =>
+      sql.includes('FROM effective_room_bookings rb'),
     );
     expect(perRoom).toHaveLength(4);
     for (const sql of perRoom) {
       expect(sql).toContain(EFFECTIVE_ROOM_BOOKINGS_CTE);
       expect(sql).toContain('FROM effective_room_bookings rb');
+    }
+  });
+
+  it('sử dụng phòng: giờ dùng thật tính cả cuộc họp VPĐT và chỉ trong khung đã đặt, như trang hiệu suất phòng', async () => {
+    const { service, sqls } = setup(RoomUtilizationReportDataService);
+    await service.getUtilizationSection(params);
+    const total = sqls.at(-1)!;
+    await service.getActualUsageByRoom(params);
+    const byRoom = sqls.at(-1)!;
+    await service.getCsvRows(params);
+    const csv = sqls.at(-1)!;
+
+    for (const sql of [total, byRoom, csv])
+      expect(sql).toContain(EFFECTIVE_ROOM_USAGES_CTE);
+    for (const sql of [total, byRoom]) {
+      expect(sql).toContain(
+        hoursWithinSql(
+          'rbu.first_presence_at',
+          'rbu.last_presence_at',
+          'rbu.reserved_start_time',
+          'rbu.reserved_end_time',
+        ),
+      );
+      expect(sql).not.toContain('(rbu.actual_end_time - rbu.actual_start_time)');
     }
   });
 });

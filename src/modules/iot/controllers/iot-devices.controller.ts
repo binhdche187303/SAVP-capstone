@@ -42,7 +42,11 @@ import {
   ConfigureRecordingDto,
   SaveCameraLayoutDto,
 } from '../dto/camera-settings.dto.js';
-import { toIotDeviceResponse } from '../dto/iot-device-response.dto.js';
+import {
+  type IotDeviceResponseDto,
+  toIotDeviceResponse,
+} from '../dto/iot-device-response.dto.js';
+import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 // A5 (IOT-005): route check-availability dùng guard auth THẬT (mirror B21).
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
@@ -57,20 +61,40 @@ export class IotDevicesController {
     private readonly connectionHistoryService: DeviceConnectionHistoryService,
     private readonly cameraSettingsService: CameraSettingsService,
     private readonly floorPlanService: FloorPlanService,
+    private readonly authzRepo: AuthzReadRepository,
   ) {}
+
+  /** Nhân viên, giảng viên chỉ cần tên và trạng thái thiết bị trong phòng; địa chỉ mạng dành cho người xem được nhật ký camera. */
+  private async visibleTo<T extends IotDeviceResponseDto>(
+    userId: string,
+    devices: T[],
+  ): Promise<T[]> {
+    const { permissions } =
+      await this.authzRepo.getEffectiveRolesAndPermissions(userId);
+    if (permissions.includes('ivss.access_log.read')) return devices;
+    return devices.map((d) => ({
+      ...d,
+      ip_address: null,
+      mac_address: null,
+      metadata_json: null,
+    }));
+  }
 
   // IOT-013: liệt kê thiết bị (filter + phân trang). Read-only, query whitelist-only.
   @Get()
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions('iot.device.read')
   @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
-  async list(@Query() query: ListIotDevicesQueryDto) {
+  async list(
+    @Query() query: ListIotDevicesQueryDto,
+    @CurrentUser() user: { userId: string },
+  ) {
     const { items, meta } = await this.iotDevicesService.findAll(query);
 
     return {
       success: true,
       message: 'IoT devices retrieved successfully',
-      data: items,
+      data: await this.visibleTo(user.userId, items),
       meta,
     };
   }
@@ -254,8 +278,13 @@ export class IotDevicesController {
   @Get(':id')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions('iot.device.read')
-  async detail(@Param('id', ParseUUIDPipe) id: string) {
-    const data = await this.iotDevicesService.findOne(id);
+  async detail(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: { userId: string },
+  ) {
+    const [data] = await this.visibleTo(user.userId, [
+      await this.iotDevicesService.findOne(id),
+    ]);
 
     return {
       success: true,

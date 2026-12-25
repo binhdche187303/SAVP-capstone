@@ -1,4 +1,4 @@
-import { STUDENT_ABSENCE_WARNING_RATIO, toStudentRow } from './student-attendance.provider.js';
+import { STUDENT_ABSENCE_WARNING_RATIO, StudentAttendanceReportProvider, toStudentRow } from './student-attendance.provider.js';
 
 describe('toStudentRow', () => {
   it('tỷ lệ = (số buổi − vắng) / số buổi, làm tròn 1 chữ số', () => {
@@ -15,5 +15,28 @@ describe('toStudentRow', () => {
   });
   it('không có buổi nào → 0%, không cảnh báo, không chia cho 0', () => {
     expect(toStudentRow({ sessions: 0, present: 0, late: 0, absent: 0 })).toEqual({ rate: 0, warning: '' });
+  });
+});
+
+describe('buổi chưa điểm danh', () => {
+  const build = async (unmarked: number) => {
+    const query = jest.fn((sql: string) => Promise.resolve(sql.includes('AS unmarked') ? [{ unmarked }] : []));
+    const model = await new StudentAttendanceReportProvider({ query } as never).build(
+      { from: '2026-12-01', to: '2026-12-25' }, { unrestricted: true } as never, null, new Date('2026-12-25T05:00:00Z'),
+    );
+    return { model, sqls: query.mock.calls.map(([sql]) => sql) };
+  };
+
+  it('cả lớp chưa có lượt điểm danh nào thì không tính là cả lớp vắng', async () => {
+    const { sqls } = await build(0);
+    const facts = sqls.filter((sql) => sql.includes('WITH days AS'));
+    expect(facts).toHaveLength(4);
+    facts.forEach((sql) => expect(sql).not.toContain('class_sessions'));
+  });
+
+  it('nói rõ có bao nhiêu buổi chưa điểm danh nên không tính', async () => {
+    const { model } = await build(1985);
+    expect(model.notes).toContain('Có 1.985 buổi đã diễn ra nhưng cả lớp chưa có lượt điểm danh nào; các buổi này không tính vào số liệu.');
+    expect((await build(0)).model.notes!.join(' ')).not.toMatch(/chưa có lượt điểm danh nào/);
   });
 });

@@ -1214,11 +1214,8 @@ describe('LiveMeetingService', () => {
             visibilityLevel: 'participants',
             createdAt: new Date(),
           }),
-          getCount: jest.fn().mockResolvedValue(0),
+          findOne: jest.fn().mockResolvedValue({ participantRole: 'attendee' }),
         };
-
-        (mockQueryBuilder as any).andWhere = jest.fn().mockReturnValue(mockQueryBuilder);
-        (mockQueryBuilder as any).getCount = mockEm.getCount;
 
         jest
           .spyOn(dataSource, 'transaction')
@@ -1272,11 +1269,8 @@ describe('LiveMeetingService', () => {
             visibilityLevel: 'private',
             createdAt: new Date(),
           }),
-          getCount: jest.fn().mockResolvedValue(1),
+          findOne: jest.fn().mockResolvedValue({ participantRole: 'host' }),
         };
-
-        (mockQueryBuilder as any).andWhere = jest.fn().mockReturnValue(mockQueryBuilder);
-        (mockQueryBuilder as any).getCount = mockEm.getCount;
 
         jest
           .spyOn(dataSource, 'transaction')
@@ -1317,11 +1311,8 @@ describe('LiveMeetingService', () => {
         };
         const mockEm = {
           createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
-          getCount: jest.fn().mockResolvedValue(0),
+          findOne: jest.fn().mockResolvedValue({ participantRole: 'attendee' }),
         };
-
-        (mockQueryBuilder as any).andWhere = jest.fn().mockReturnValue(mockQueryBuilder);
-        (mockQueryBuilder as any).getCount = mockEm.getCount;
 
         jest
           .spyOn(dataSource, 'transaction')
@@ -1334,6 +1325,22 @@ describe('LiveMeetingService', () => {
             { userId: 'non-host' },
           ),
         ).rejects.toThrow(ForbiddenException);
+      });
+
+      it('người ngoài cuộc họp không thêm được ghi chú', async () => {
+        const qb: any = {
+          setLock: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          andWhere: jest.fn().mockReturnThis(),
+          getOne: jest.fn().mockResolvedValue({ id: meetingId, status: 'in_progress', deletedAt: null, hostId: 'chu-tri', organizerId: 'nguoi-tao' }),
+        };
+        const mockEm = { createQueryBuilder: jest.fn().mockReturnValue(qb), findOne: jest.fn().mockResolvedValue(null), create: jest.fn(), save: jest.fn() };
+        jest.spyOn(dataSource, 'transaction').mockImplementation(async (cb) => cb(mockEm));
+
+        await expect(
+          service.createMeetingNote(meetingId, baseNoteDto, { userId: 'nguoi-ngoai' }),
+        ).rejects.toMatchObject({ response: { error: { code: 'NOT_A_MEETING_PARTICIPANT' } } });
+        expect(mockEm.save).not.toHaveBeenCalled();
       });
 
       it('should throw MEETING_NOT_IN_PROGRESS when meeting is completed (AC-009)', async () => {
@@ -1349,9 +1356,6 @@ describe('LiveMeetingService', () => {
         const mockEm = {
           createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
         };
-
-        (mockQueryBuilder as any).andWhere = jest.fn().mockReturnValue(mockQueryBuilder);
-        (mockQueryBuilder as any).getCount = mockEm.getCount;
 
         jest
           .spyOn(dataSource, 'transaction')

@@ -11,7 +11,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
-import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator.js';
+import { RequireAnyPermissions } from '../../auth/decorators/require-permissions.decorator.js';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator.js';
 import { DeviceEventSnapshotService } from '../services/device-event-snapshot.service.js';
 import { contentDisposition } from '../../../common/utils/filename.util.js';
@@ -24,14 +24,14 @@ import { contentDisposition } from '../../../common/utils/filename.util.js';
  * JwtAuthGuard gốc, chỉ chấp header — 0 thay đổi, xem git diff
  * ivss-room-access.controller.ts).
  *
- * Cùng path (`ivss/device-events/:eventId/snapshot`) + cùng permission
- * `ivss.access_log.read` như bản gốc trong IvssRoomAccessController — FE KHÔNG cần
- * đổi URL, chỉ route bị dời sang controller khác.
+ * Cùng path (`ivss/device-events/:eventId/snapshot`) như bản gốc trong IvssRoomAccessController.
+ * `ivss.access_log.read`: người xem nhật ký camera. `ivss.snapshot.read.self`: nhân viên, giảng viên
+ * xem ảnh của chính mình (service kiểm tra chủ nhân) mà không đọc được nhật ký của người khác.
  */
 @ApiTags('IVSS - Device Event Snapshot')
 @Controller('ivss/device-events')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
-@RequirePermissions('ivss.access_log.read')
+@RequireAnyPermissions('ivss.access_log.read', 'ivss.snapshot.read.self')
 export class IvssDeviceEventSnapshotController {
   constructor(
     private readonly deviceEventSnapshotService: DeviceEventSnapshotService,
@@ -40,7 +40,7 @@ export class IvssDeviceEventSnapshotController {
   @Get(':eventId/snapshot')
   @ApiOperation({
     summary:
-      'Lấy ảnh snapshot của 1 sự kiện thiết bị (khuôn mặt/xe) — yêu cầu quyền ivss.access_log.read, token qua header Authorization',
+      'Lấy ảnh snapshot của 1 sự kiện thiết bị (khuôn mặt/xe) — người xem nhật ký xem mọi ảnh, người khác chỉ xem ảnh của mình; token qua header Authorization',
   })
   async snapshot(
     @Param('eventId', ParseUUIDPipe) eventId: string,

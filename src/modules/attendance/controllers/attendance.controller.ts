@@ -103,6 +103,7 @@ export class AttendanceController {
   async getAttendanceRecordDetail(
     @Param('meetingId', ParseUUIDPipe) meetingId: string,
     @Param('recordId', ParseUUIDPipe) recordId: string,
+    @CurrentUser() currentUser: { userId: string },
   ): Promise<{
     success: boolean;
     message: string;
@@ -111,6 +112,7 @@ export class AttendanceController {
     const data = await this.attendanceService.getAttendanceRecordDetail(
       meetingId,
       recordId,
+      currentUser.userId,
     );
     return {
       success: true,

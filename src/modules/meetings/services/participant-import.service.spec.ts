@@ -1,6 +1,7 @@
 import * as ExcelJS from 'exceljs';
 import {
   BadRequestException,
+  ForbiddenException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 
@@ -222,6 +223,13 @@ describe('ParticipantImportService', () => {
         ctx,
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('người ngoài cuộc họp không nhập được danh sách, kể cả khi cuộc họp công khai', async () => {
+    const buf = await buildXlsx([{ email: 'an@company.com' }]);
+    await expect(
+      service.importParticipants('meeting-1', fileOf(buf), {}, { userId: 'nguoi-ngoai' }, ctx),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('rejects wrong header', async () => {

@@ -68,6 +68,7 @@ import {
 } from '../../notifications/entities/notification.entity.js';
 import { UserEntity } from '../../accounts/entities/user.entity.js';
 import { MeetingNoteEntity } from '../../meetings/entities/meeting-note.entity.js';
+import { isMeetingOwner } from '../../meetings/utils/meeting-owner.util.js';
 import { TimelineQueryDto } from '../dto/timeline-query.dto.js';
 import { TimelineItemDto } from '../dto/timeline-item.dto.js';
 import { DepartmentEntity } from '../../accounts/entities/department.entity.js';
@@ -3038,6 +3039,7 @@ export class LiveMeetingService {
     authUser: AuthUser,
     clientContext: ClientContext,
     query: AttendanceQueryDto,
+    { canSeeAll }: { canSeeAll: boolean },
   ): Promise<MeetingAttendanceResponseDto> {
     const meetingRepo = this.dataSource.getRepository(MeetingEntity);
     const participantRepo = this.dataSource.getRepository(
@@ -3082,18 +3084,14 @@ export class LiveMeetingService {
       });
     }
 
-    // Step 3: Authorization
-    const isHost = meeting.hostId === authUser.userId;
-    let isHostViaParticipant = false;
-    if (!isHost) {
-      const hostP = await participantRepo.findOne({
-        where: {
-          meetingId,
-          userId: authUser.userId,
-          participantRole: 'host' as any,
-        },
+    // Step 3: danh sách có tên và e-mail ⇒ chỉ người phụ trách cuộc họp hoặc người được xem mọi cuộc họp
+    const { userId } = authUser;
+    if (!canSeeAll && !(await this.isMeetingLead(meeting, userId))) {
+      throw new ForbiddenException({
+        success: false,
+        message: 'Bạn không có quyền xem điểm danh của cuộc họp này.',
+        error: { code: 'FORBIDDEN', details: { meetingId } },
       });
-      isHostViaParticipant = !!hostP;
     }
 
     // Step 4: Read late threshold from system_configs
@@ -3348,6 +3346,26 @@ export class LiveMeetingService {
     });
   }
 
+  /** Người tạo, chủ trì, thư ký của cuộc họp, tính cả đồng chủ trì và thư ký ghi trong danh sách dự. */
+  private async isMeetingLead(
+    meeting: MeetingEntity,
+    userId: string,
+  ): Promise<boolean> {
+    return (
+      isMeetingOwner(meeting, userId) ||
+      this.dataSource.getRepository(MeetingParticipantEntity).exists({
+        where: {
+          meetingId: meeting.id,
+          userId,
+          participantRole: In([
+            ParticipantRole.HOST,
+            ParticipantRole.NOTE_TAKER,
+          ]),
+        },
+      })
+    );
+  }
+
   async scanMeetingAttendanceWithHgVision(
     meetingId: string,
     authUser: AuthUser,
@@ -3357,6 +3375,7 @@ export class LiveMeetingService {
       snapshotImageBase64?: string;
       cameraName?: string;
     },
+    { canSeeAll }: { canSeeAll: boolean },
   ) {
     const meeting = await this.dataSource.getRepository(MeetingEntity).findOne({
       where: { id: meetingId },
@@ -3369,6 +3388,14 @@ export class LiveMeetingService {
           code: MEETING_ATTENDANCE_ERRORS.MEETING_NOT_FOUND,
           details: { meetingId },
         },
+      });
+    }
+
+    if (!canSeeAll && !(await this.isMeetingLead(meeting, authUser.userId))) {
+      throw new ForbiddenException({
+        success: false,
+        message: 'Bạn không có quyền điểm danh cho cuộc họp này.',
+        error: { code: 'FORBIDDEN', details: { meetingId } },
       });
     }
 
@@ -3718,23 +3745,6 @@ export class LiveMeetingService {
     }
   }
 
-  /**
-   * Check if user is host of a meeting via meeting_participants (BR-004).
-   */
-  private async isMeetingHost(
-    em,
-    meetingId: string,
-    userId: string,
-  ): Promise<boolean> {
-    const count = await em
-      .createQueryBuilder(MeetingParticipantEntity, 'mp')
-      .where('mp.meetingId = :meetingId', { meetingId })
-      .andWhere('mp.userId = :userId', { userId })
-      .andWhere('mp.participantRole = :role', { role: 'host' })
-      .getCount();
-    return count > 0;
-  }
-
   // ------------------------------------------------------------------
   //  UC-IMM-09: Create Meeting Note (UC-102)
   // ------------------------------------------------------------------
@@ -3808,7 +3818,24 @@ export class LiveMeetingService {
       }
 
       // Host check
-      const isHost = await this.isMeetingHost(em, meetingId, currentUserId);
+      const participant = await em.findOne(MeetingParticipantEntity, {
+        where: { meetingId, userId: currentUserId },
+      });
+      const { isHost, isParticipant } = this.resolveMeetingRole(
+        meeting,
+        participant,
+        currentUserId,
+      );
+      if (!isParticipant && !isMeetingOwner(meeting, currentUserId)) {
+        throw new ForbiddenException({
+          success: false,
+          message: 'Bạn không phải chủ trì hoặc thành viên của cuộc họp này',
+          error: {
+            code: MEETING_NOTE_ERRORS.NOT_A_MEETING_PARTICIPANT,
+            details: {},
+          },
+        });
+      }
 
       // host_note requires host (FR-006, BR-004)
       if (dto.noteType === 'host_note' && !isHost) {

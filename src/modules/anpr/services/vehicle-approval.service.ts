@@ -99,16 +99,23 @@ export class VehicleApprovalService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  private rows<T>(sql: string, params?: unknown[]): Promise<T[]> {
-    return this.db.query<T[]>(sql, params);
+  /** TypeORM trả UPDATE/DELETE ... RETURNING dạng [các dòng, số dòng]; SELECT/INSERT trả thẳng các dòng. */
+  private unwrap<T>(result: unknown): T[] {
+    return (
+      Array.isArray(result) && Array.isArray(result[0]) ? result[0] : result
+    ) as T[];
   }
 
-  private txRows<T>(
+  private async rows<T>(sql: string, params?: unknown[]): Promise<T[]> {
+    return this.unwrap<T>(await this.db.query(sql, params));
+  }
+
+  private async txRows<T>(
     manager: EntityManager,
     sql: string,
     params?: unknown[],
   ): Promise<T[]> {
-    return manager.query<T[]>(sql, params);
+    return this.unwrap<T>(await manager.query(sql, params));
   }
 
   async getWindow() {

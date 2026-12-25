@@ -8,6 +8,7 @@ import { CameraSettingsService } from '../services/camera-settings.service.js';
 import { FloorPlanService } from '../services/floor-plan.service.js';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/guards/permissions.guard.js';
+import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
 import { PERMISSIONS_KEY } from '../../auth/decorators/require-permissions.decorator.js';
 
 describe('IotDevicesController — check-availability (A5)', () => {
@@ -16,7 +17,10 @@ describe('IotDevicesController — check-availability (A5)', () => {
     checkAvailability: jest.Mock;
     configureAiConfig: jest.Mock;
     configureFaceServer: jest.Mock;
+    findAll: jest.Mock;
+    findOne: jest.Mock;
   };
+  const authz = { getEffectiveRolesAndPermissions: jest.fn() };
   let reflector: Reflector;
 
   const deviceEntity = (over: any = {}): any => ({
@@ -53,6 +57,8 @@ describe('IotDevicesController — check-availability (A5)', () => {
       checkAvailability: jest.fn(),
       configureAiConfig: jest.fn(),
       configureFaceServer: jest.fn(),
+      findAll: jest.fn(),
+      findOne: jest.fn(),
     };
     const module: TestingModule = await Test.createTestingModule({
       controllers: [IotDevicesController],
@@ -61,6 +67,7 @@ describe('IotDevicesController — check-availability (A5)', () => {
         { provide: DeviceConnectionHistoryService, useValue: {} },
         { provide: CameraSettingsService, useValue: {} },
         { provide: FloorPlanService, useValue: {} },
+        { provide: AuthzReadRepository, useValue: authz },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -71,6 +78,40 @@ describe('IotDevicesController — check-availability (A5)', () => {
 
     controller = module.get(IotDevicesController);
     reflector = new Reflector();
+  });
+
+  describe('thông tin mạng của thiết bị', () => {
+    const device = {
+      id: 'cam-1',
+      device_name: 'Cam 1',
+      status: 'online',
+      ip_address: '10.0.0.5',
+      mac_address: 'AA:BB',
+      metadata_json: { rtsp_config: { username: 'admin' } },
+    };
+    const as = (...permissions: string[]) => {
+      authz.getEffectiveRolesAndPermissions.mockResolvedValue({ permissions });
+      service.findAll.mockResolvedValue({ items: [device], meta: { total: 1 } });
+      service.findOne.mockResolvedValue(device);
+    };
+
+    it('người không xem được nhật ký camera chỉ thấy tên và trạng thái', async () => {
+      as('iot.device.read');
+      const hidden = {
+        ...device,
+        ip_address: null,
+        mac_address: null,
+        metadata_json: null,
+      };
+      expect((await controller.list({} as any, { userId: 'u1' })).data).toEqual([hidden]);
+      expect((await controller.detail('cam-1', { userId: 'u1' })).data).toEqual(hidden);
+    });
+
+    it('quản trị và bảo vệ vẫn thấy đủ', async () => {
+      as('iot.device.read', 'ivss.access_log.read');
+      expect((await controller.list({} as any, { userId: 'u1' })).data).toEqual([device]);
+      expect((await controller.detail('cam-1', { userId: 'u1' })).data).toEqual(device);
+    });
   });
 
   it('gọi service.checkAvailability(userId, id) + envelope + availability không có checked_by', async () => {

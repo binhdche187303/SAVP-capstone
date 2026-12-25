@@ -696,7 +696,13 @@ export class AttendanceService {
   async getAttendanceRecordDetail(
     meetingId: string,
     recordId: string,
+    currentUserId: string,
   ): Promise<AttendanceRecordDetailResponseDto> {
+    const { canViewAttendanceSource } = await this.checkAccess(
+      await this.validateAndGetMeeting(meetingId),
+      currentUserId,
+    );
+
     // 1. Load record (kèm relation user + meeting cho tên); 404 nếu không có / khác meeting
     const record = await this.attendanceRecordRepo.findOne({
       where: { id: recordId, meetingId },
@@ -712,6 +718,13 @@ export class AttendanceService {
         },
         timestamp: new Date().toISOString(),
         path: `/api/v1/meetings/${meetingId}/attendance/${recordId}`,
+      });
+    }
+    // Lịch sử sửa và ghi chú chỉ dành cho người phụ trách; thành viên thường chỉ xem bản ghi của mình.
+    if (!canViewAttendanceSource && record.userId !== currentUserId) {
+      throw new ForbiddenException({
+        message: 'Bạn chỉ xem được điểm danh của chính mình.',
+        error: 'ATTENDANCE_ACCESS_DENIED',
       });
     }
 

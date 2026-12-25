@@ -176,6 +176,10 @@ import {
 } from '../dto/participant-conflict-detail.dto.js';
 
 import { WarningTokenUtil, WarningItem } from '../utils/warning-token.util.js';
+import {
+  isMeetingOwner,
+  MANAGE_ANY_MEETING,
+} from '../utils/meeting-owner.util.js';
 import { GuestInviteService } from '../../guest-access/services/guest-invite.service.js';
 import { GuestEmailService } from '../../guest-access/services/guest-email.service.js';
 import type { GuestInviteIssueResult } from '../../guest-access/types/guest-invite-metadata.type.js';
@@ -3891,31 +3895,16 @@ export class MeetingsService {
       });
     }
 
-    const isOwner =
-      meeting.organizerId === authUser.userId ||
-      meeting.hostId === authUser.userId;
-
+    // Quyền meeting.participant.add.internal chỉ cho dùng chức năng, không cho sửa cuộc họp của người khác.
     if (
-      meeting.visibilityLevel === MeetingVisibilityLevel.PRIVATE &&
-      !isOwner
+      !isMeetingOwner(meeting, authUser.userId) &&
+      !(await this.checkUserPermission(authUser.userId, MANAGE_ANY_MEETING))
     ) {
-      const isAdmin = await this.checkUserPermission(
-        authUser.userId,
-        'admin.all',
-      );
-      if (!isAdmin) {
-        throw new ForbiddenException({
-          success: false,
-          message: 'Bạn không có quyền thêm thành viên vào cuộc họp này',
-          error: {
-            code: 'FORBIDDEN_ACCESS',
-            details: {
-              reason:
-                'Meeting là Private và bạn không phải Organizer/Host/Admin',
-            },
-          },
-        });
-      }
+      throw new ForbiddenException({
+        success: false,
+        message: 'Bạn không có quyền thêm thành viên vào cuộc họp này',
+        error: { code: 'FORBIDDEN_ACCESS', details: {} },
+      });
     }
 
     // ── Step 2: Warning check ──
@@ -5000,15 +4989,10 @@ export class MeetingsService {
     }
 
     // ── Step 2: Authorization check ──
-    const isOwner =
-      meeting.organizerId === authUser.userId ||
-      meeting.hostId === authUser.userId;
-    const hasPermission = await this.checkUserPermission(
-      authUser.userId,
-      'meeting.participant.remove',
-    );
-
-    if (!isOwner && !hasPermission) {
+    if (
+      !isMeetingOwner(meeting, authUser.userId) &&
+      !(await this.checkUserPermission(authUser.userId, MANAGE_ANY_MEETING))
+    ) {
       throw new ForbiddenException({
         success: false,
         message: 'Bạn không có quyền gỡ thành viên khỏi cuộc họp này',

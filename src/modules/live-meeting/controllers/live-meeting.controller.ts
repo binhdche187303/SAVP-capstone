@@ -35,6 +35,7 @@ import { AuthzReadRepository } from '../../auth/repositories/authz-read.reposito
 import { StartMeetingResponseDto } from '../dto/start-meeting-response.dto.js';
 import { MeetingAttendanceResponseDto } from '../dto/attendance-response.dto.js';
 import { AttendanceQueryDto } from '../dto/attendance-query.dto.js';
+import { ATTENDANCE_MANAGE_ANY } from '../../attendance/constants/attendance-permissions.constant.js';
 import {
   CreateNoteDto,
   ListNotesQueryDto,
@@ -557,11 +558,15 @@ export class LiveMeetingController {
   }> {
     const user = request['user'] as { userId: string } | undefined;
 
+    const { permissions } =
+      await this.authzRepo.getEffectiveRolesAndPermissions(user!.userId);
+
     const result = await this.liveMeetingService.getMeetingAttendance(
       meetingId,
       { userId: user!.userId },
       { ipAddress, userAgent },
       query || new AttendanceQueryDto(),
+      { canSeeAll: permissions.includes(ATTENDANCE_MANAGE_ANY) },
     );
 
     return {
@@ -604,11 +609,14 @@ export class LiveMeetingController {
     data: any;
   }> {
     const user = request['user'] as { userId: string } | undefined;
+    const { permissions } =
+      await this.authzRepo.getEffectiveRolesAndPermissions(user!.userId);
     const data = await this.liveMeetingService.scanMeetingAttendanceWithHgVision(
       meetingId,
       { userId: user!.userId },
       { ipAddress, userAgent },
       body,
+      { canSeeAll: permissions.includes(ATTENDANCE_MANAGE_ANY) },
     );
 
     return {
