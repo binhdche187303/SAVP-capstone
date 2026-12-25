@@ -1173,6 +1173,89 @@ describe('LiveMeetingService', () => {
           expect(result.data.meetingId).toBe('m-pa-001');
           expect(result.meta).toBeDefined();
         });
+
+        // BMAC-01: danh sách có họ tên + e-mail (kể cả khách ngoài) ⇒ người
+        // ngoài cuộc họp KHÔNG được đọc; trùng quy tắc WS ivss:subscribe và
+        // getMeetingAttendance.
+        it('T014-06: người ngoài (không chủ trì, không phải thành viên) → 403', async () => {
+          (meetingRepo.findOne as jest.Mock).mockImplementation((arg: any) => {
+            if (arg?.where?.id) return Promise.resolve(baseMeetingPA);
+            if (arg?.where?.meetingId && arg?.where?.userId)
+              return Promise.resolve(null);
+            return Promise.resolve(baseMeetingPA);
+          });
+
+          await expect(
+            service.getPresentAttendees(
+              'm-pa-001',
+              { userId: 'nguoi-ngoai' },
+              {},
+              {
+                search: undefined,
+                departmentId: undefined,
+                page: 1,
+                limit: 20,
+                sortBy: 'u.fullName',
+                sortOrder: 'asc',
+              },
+            ),
+          ).rejects.toBeInstanceOf(ForbiddenException);
+        });
+
+        it('T014-07: thành viên thường của cuộc họp → xem được', async () => {
+          (meetingRepo.findOne as jest.Mock).mockImplementation((arg: any) => {
+            if (arg?.where?.id) return Promise.resolve(baseMeetingPA);
+            if (arg?.where?.meetingId && arg?.where?.userId)
+              return Promise.resolve({
+                meetingId: 'm-pa-001',
+                userId: 'user-pa-2',
+                participantRole: 'attendee',
+              });
+            return Promise.resolve(baseMeetingPA);
+          });
+
+          const result = await service.getPresentAttendees(
+            'm-pa-001',
+            { userId: 'user-pa-2' },
+            {},
+            {
+              search: undefined,
+              departmentId: undefined,
+              page: 1,
+              limit: 20,
+              sortBy: 'u.fullName',
+              sortOrder: 'asc',
+            },
+          );
+
+          expect(result.data.meetingId).toBe('m-pa-001');
+        });
+
+        it('T014-08: người có quyền xem mọi cuộc họp dù không dự → xem được', async () => {
+          (meetingRepo.findOne as jest.Mock).mockImplementation((arg: any) => {
+            if (arg?.where?.id) return Promise.resolve(baseMeetingPA);
+            if (arg?.where?.meetingId && arg?.where?.userId)
+              return Promise.resolve(null);
+            return Promise.resolve(baseMeetingPA);
+          });
+
+          const result = await service.getPresentAttendees(
+            'm-pa-001',
+            { userId: 'admin-ngoai' },
+            {},
+            {
+              search: undefined,
+              departmentId: undefined,
+              page: 1,
+              limit: 20,
+              sortBy: 'u.fullName',
+              sortOrder: 'asc',
+            },
+            { canSeeAll: true },
+          );
+
+          expect(result.data.meetingId).toBe('m-pa-001');
+        });
       });
     // ------------------------------------------------------------------
     //  UC-IMM-09: Create Meeting Note

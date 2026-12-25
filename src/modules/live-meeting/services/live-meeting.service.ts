@@ -2763,6 +2763,7 @@ export class LiveMeetingService {
       sortBy: string;
       sortOrder: 'asc' | 'desc';
     },
+    options: { canSeeAll?: boolean } = {},
   ): Promise<{
     data: PresentAttendeesResponseDto;
     meta: { page: number; limit: number; total: number; totalPages: number };
@@ -2807,21 +2808,33 @@ export class LiveMeetingService {
     }
 
     // Step 3: Authorization
+    // BMAC-01: danh sách trả về có họ tên + e-mail (kể cả khách ngoài) ⇒ chỉ
+    // người trong cuộc họp (chủ trì / thành viên) hoặc người có quyền xem mọi
+    // cuộc họp mới được đọc. Trùng quy tắc với WS ivss:subscribe và
+    // getMeetingAttendance. Trước đây KHÔNG chặn người ngoài: bất kỳ ai có quyền
+    // meeting.presence.read đọc được danh sách người dự của mọi cuộc họp.
+    const canSeeAll = options.canSeeAll === true;
     const isHost = meeting.hostId === authUser.userId;
     const participantRepo = this.dataSource.getRepository(
       MeetingParticipantEntity,
     );
-    const hostParticipant = isHost
-      ? null
-      : await participantRepo.findOne({
-          where: {
-            meetingId,
-            userId: authUser.userId,
-            participantRole: ParticipantRole.HOST,
-          },
-        });
-    const isHostViaParticipant = !!hostParticipant;
-    const hasFullAccess = isHost || isHostViaParticipant;
+    const participantRecord = await participantRepo.findOne({
+      where: { meetingId, userId: authUser.userId },
+    });
+    const isHostViaParticipant =
+      participantRecord?.participantRole === ParticipantRole.HOST;
+    const isParticipant = isHost || !!participantRecord;
+    if (!isParticipant && !canSeeAll) {
+      throw new ForbiddenException({
+        success: false,
+        message: 'Bạn không phải chủ trì hoặc thành viên của cuộc họp này',
+        error: {
+          code: PRESENT_ATTENDEES_ERRORS.FORBIDDEN_LIVE_PARTICIPANTS_ACCESS,
+          details: {},
+        },
+      });
+    }
+    const hasFullAccess = isHost || isHostViaParticipant || canSeeAll;
 
     // Step 4: Query participants
     const participantQuery = this.dataSource

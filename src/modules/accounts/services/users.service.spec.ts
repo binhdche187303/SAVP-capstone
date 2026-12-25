@@ -252,6 +252,7 @@ describe('UsersService', () => {
       adminDeptId: string,
       targetDeptId: string,
       childDeptIds: string[] = [],
+      isClerk = true,
     ) {
       em.findOne.mockImplementation(async (entityClass, options: any) => {
         if (entityClass === UserEntity) {
@@ -259,7 +260,11 @@ describe('UsersService', () => {
             return { ...baseTargetUser, departmentId: targetDeptId };
           }
           if (options?.where?.id === authUserId) {
-            return { ...baseAuthAdmin, departmentId: adminDeptId };
+            return {
+              ...baseAuthAdmin,
+              departmentId: adminDeptId,
+              isUnitClerk: isClerk,
+            };
           }
           if (options?.where?.id === managerUserId) return managerUser;
           if (options?.where?.id) return null;
@@ -434,6 +439,17 @@ describe('UsersService', () => {
 
     it('[E4] Business Admin ngoài scope — 403 FORBIDDEN (AC-006)', async () => {
       setupBusinessAdmin('admin-dept', 'other-dept');
+
+      await expect(
+        service.getUserDetail(targetUserId, authUserId),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    // BMAC-02: hồ sơ đầy đủ (SĐT, lần đăng nhập, vai trò, sinh trắc học) chỉ cho
+    // quản trị / chính chủ / văn thư đơn vị. Người thường cùng phòng ⇒ 403, FE lùi
+    // về /public-profile. Trước đây mọi người cùng cây phòng ban đều xem được.
+    it('[E7] Người thường (không phải văn thư) xem đồng nghiệp cùng phòng → 403', async () => {
+      setupBusinessAdmin('dept-id', 'dept-id', [], false);
 
       await expect(
         service.getUserDetail(targetUserId, authUserId),

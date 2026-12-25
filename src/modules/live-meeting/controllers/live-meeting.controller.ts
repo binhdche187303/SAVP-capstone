@@ -444,6 +444,11 @@ export class LiveMeetingController {
       });
     }
 
+    // BMAC-01: chỉ người trong cuộc họp mới xem được danh sách; người có quyền
+    // quản lý điểm danh mọi cuộc họp được xem như oversight (giống getMeetingAttendance).
+    const { permissions } =
+      await this.authzRepo.getEffectiveRolesAndPermissions(user!.userId);
+
     const result = await this.liveMeetingService.getPresentAttendees(
       meetingId,
       { userId: user!.userId },
@@ -456,6 +461,7 @@ export class LiveMeetingController {
         sortBy: safeSortBy,
         sortOrder: safeSortOrder,
       },
+      { canSeeAll: permissions.includes(ATTENDANCE_MANAGE_ANY) },
     );
 
     return {

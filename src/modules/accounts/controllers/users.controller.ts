@@ -857,8 +857,12 @@ export class UsersController {
     data: UserListItemDto[];
     meta: { page: number; limit: number; total: number; totalPages: number };
   }> {
-    const page = query.page || 1;
-    const limit = query.limit || 20;
+    // BMAC-03: DTO có @Max(100) nhưng route KHÔNG gắn ValidationPipe nên không hiệu
+    // lực — phải kẹp tại đây, tránh limit=100000 kéo nguyên danh bạ (~26k người) prod.
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    query.page = page;
+    query.limit = limit;
     const { data, total } = await this.usersService.listUsers(query, (request?.['user'] as { userId?: string } | undefined)?.userId);
 
     return {

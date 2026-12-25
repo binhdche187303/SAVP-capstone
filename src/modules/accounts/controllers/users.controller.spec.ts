@@ -34,6 +34,7 @@ describe('UsersController', () => {
     lockUser: jest.Mock;
     unlockUser: jest.Mock;
     listUsersForManagement: jest.Mock;
+    listUsers: jest.Mock;
   };
   let userExportService: { exportUsersXlsx: jest.Mock };
   let partnerAccountImportService: {
@@ -53,6 +54,7 @@ describe('UsersController', () => {
       lockUser: jest.fn(),
       unlockUser: jest.fn(),
       listUsersForManagement: jest.fn(),
+      listUsers: jest.fn(),
     };
     userExportService = { exportUsersXlsx: jest.fn() };
     partnerAccountImportService = {
@@ -775,6 +777,23 @@ describe('UsersController', () => {
       ) as string[];
 
       expect(permissions).toEqual(['accounts.user.unlock']);
+    });
+  });
+
+  describe('listUsers — kẹp limit chống kéo cả danh bạ', () => {
+    it('limit vượt 100 bị kẹp về 100 (DTO @Max không chạy vì không có ValidationPipe)', async () => {
+      service.listUsers.mockResolvedValue({ data: [], total: 0 });
+
+      const res = await controller.listUsers(
+        { page: 1, limit: 100000 } as any,
+        { user: { userId: 'u1' } } as any,
+      );
+
+      expect(service.listUsers).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 100 }),
+        'u1',
+      );
+      expect(res.meta.limit).toBe(100);
     });
   });
 

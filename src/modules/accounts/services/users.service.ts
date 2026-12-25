@@ -2090,11 +2090,21 @@ export class UsersService {
       (ur) => FULL_SCOPE_ROLE_CODES.includes(ur.role?.roleCode ?? ''),
     );
 
-    // 3. Department scope check (only for Business Admin, skip self-view)
+    // 3. BMAC-02: hồ sơ đầy đủ (SĐT, lần đăng nhập, vai trò, trạng thái sinh trắc
+    //    học) chỉ cho quản trị (FULL_SCOPE), chính chủ, hoặc văn thư đơn vị xem
+    //    người TRONG phạm vi đơn vị mình. Vai thường dùng /users/:id/public-profile.
+    //    Trước đây chỉ chặn khi target CÓ department ngoài phạm vi ⇒ mọi người cùng
+    //    cây phòng ban, và bất kỳ ai với người không có phòng ban, đều đọc được PII.
     if (!isSystemAdmin && targetUserId !== authenticatedUserId) {
+      const actor = await em.findOne(UserEntity, {
+        where: { id: authenticatedUserId, deletedAt: IsNull() },
+        select: { isUnitClerk: true },
+      });
       const scope = await this.resolveDepartmentScope(authenticatedUserId);
+      const inScope =
+        !!targetUser.departmentId && scope.has(targetUser.departmentId);
 
-      if (targetUser.departmentId && !scope.has(targetUser.departmentId)) {
+      if (!actor?.isUnitClerk || !inScope) {
         throw new ForbiddenException({
           success: false,
           message: 'Bạn không có quyền xem hồ sơ của nhân sự này.',
