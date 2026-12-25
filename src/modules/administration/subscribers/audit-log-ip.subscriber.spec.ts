@@ -28,6 +28,17 @@ describe('AuditLogIpSubscriber', () => {
     expect(entity.ipAddress).toBeNull();
   });
 
+  it('ghi thiết bị của yêu cầu, không ghi đè giá trị đã có', () => {
+    const run = (entity: Partial<AuditLogEntity>) => {
+      auditRequestContext.run({ ipAddress: null, userAgent: 'Mozilla/5.0 X' }, () =>
+        subscriber.beforeInsert({ entity } as any),
+      );
+      return entity.userAgent;
+    };
+    expect(run({})).toBe('Mozilla/5.0 X');
+    expect(run({ userAgent: 'app' })).toBe('app');
+  });
+
   it('câu lệnh ghi nhật ký trực tiếp nào cũng có cột ip_address', () => {
     const src = path.resolve(__dirname, '../../..');
     const missing: string[] = [];

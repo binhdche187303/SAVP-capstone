@@ -41,11 +41,16 @@ import {
   AttendanceRecordDetailResponseDto,
   AttendanceEditHistoryItemDto,
 } from '../dto/attendance-record-detail-response.dto.js';
+import {
+  ATTENDANCE_MANAGE_ANY,
+  ATTENDANCE_REPORT_ALL,
+} from '../constants/attendance-permissions.constant.js';
 import { AuthzReadRepository } from '../../auth/repositories/authz-read.repository.js';
 import { MANAGED_DEPARTMENTS_SQL } from '../../../common/utils/department-tree.util';
 
 /** Role codes (UPPERCASE — đúng seed thật) coi là admin cho mục đích bypass checkAccess. */
-const ADMIN_ROLE_CODES = ['BUSINESS_ADMIN', 'SYSTEM_ADMIN'];
+/** Người xem được điểm danh của mọi thành viên trong mọi cuộc họp. */
+const SEE_ALL_PERMISSIONS = [ATTENDANCE_MANAGE_ANY, ATTENDANCE_REPORT_ALL];
 
 interface ParticipantWithUser {
   participantId: string;
@@ -247,9 +252,9 @@ export class AttendanceService {
   }
 
   private async checkIsAdmin(userId: string): Promise<boolean> {
-    const { roles } =
+    const { permissions } =
       await this.authzRead.getEffectiveRolesAndPermissions(userId);
-    return roles.some((r) => ADMIN_ROLE_CODES.includes(r));
+    return permissions.some((p) => SEE_ALL_PERMISSIONS.includes(p));
   }
 
   // ===== T014: getParticipantsWithAttendance =====

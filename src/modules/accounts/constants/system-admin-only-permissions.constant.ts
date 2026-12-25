@@ -7,3 +7,13 @@ export const SYSTEM_ADMIN_ONLY_PERMISSIONS: ReadonlySet<string> = new Set([
   'meeting.live.manage',
   'attendance.kiosk.manage',
 ]);
+
+/**
+ * Ba quyền để mở và lưu được trang Vai trò & Phân quyền. Gỡ khỏi SYSTEM_ADMIN là không ai cấp lại
+ * được nữa, nên không cho gỡ. FE: src/config/permissionVisibility.js.
+ */
+export const SYSTEM_ADMIN_REQUIRED_PERMISSIONS: ReadonlySet<string> = new Set([
+  'admin.manage_permissions',
+  'account.role.read',
+  'permission.read',
+]);

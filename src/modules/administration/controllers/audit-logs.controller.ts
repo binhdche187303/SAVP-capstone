@@ -3,6 +3,8 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
+  ParseUUIDPipe,
   Query,
   Req,
   Res,
@@ -27,6 +29,7 @@ import { QueryAuditLogsDto } from '../dto/query-audit-logs.dto.js';
 import { ExportAuditLogsDto } from '../dto/export-audit-logs.dto.js';
 import {
   AuditActionTypeDto,
+  AuditLogDetailDto,
   AuditLogListResponseDto,
 } from '../dto/audit-log-response.dto.js';
 
@@ -192,6 +195,18 @@ export class AuditLogsController {
     res.setHeader('Content-Type', XLSX_MIME);
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     res.send(buffer);
+  }
+
+  /** GET /api/v1/audit-logs/:id — đặt sau các đường dẫn cố định ở trên. */
+  @Get(':id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Chi tiết một dòng nhật ký: trước/sau, đối tượng, thiết bị, kết quả' })
+  @ApiResponse({ status: HttpStatus.OK, type: AuditLogDetailDto })
+  @ApiResponse({ status: 404, description: 'AUDIT_LOG_NOT_FOUND' })
+  async getAuditLog(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<{ success: boolean; data: AuditLogDetailDto }> {
+    return { success: true, data: await this.auditLogQueryService.getAuditLogDetail(id) };
   }
 }
 

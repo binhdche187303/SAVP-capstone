@@ -155,12 +155,18 @@ export class ChannelMapConfigService {
     );
 
     let result: ConfigRow & { config_key: string };
+    let previous: unknown = null;
 
     await this.dataSource.transaction(async (em) => {
       // Mirror SystemConfigService.upsert: config_key KHÔNG có unique index trên RDS
       // thật → SELECT FOR UPDATE thủ công thay vì ON CONFLICT.
-      const rows: Array<{ id: string; updated_at: Date }> = await em.query(
-        `SELECT id, updated_at FROM system_configs WHERE config_key = $1 FOR UPDATE`,
+      const rows: Array<{
+        id: string;
+        updated_at: Date;
+        config_value: string | null;
+        config_json: Record<string, unknown> | null;
+      }> = await em.query(
+        `SELECT id, updated_at, config_value, config_json FROM system_configs WHERE config_key = $1 FOR UPDATE`,
         [key],
       );
 
@@ -177,6 +183,7 @@ export class ChannelMapConfigService {
             )
           : null;
 
+      previous = target?.config_json ?? target?.config_value ?? null;
       const valueType =
         entry.kind === 'map'
           ? SystemConfigValueType.JSON
@@ -232,12 +239,13 @@ export class ChannelMapConfigService {
       }
     });
 
-    await this.auditLogsService.logAction({
+    await this.auditLogsService.logEntityChange({
       userId,
       actionType: 'channel_map_config_update',
       entityType: 'system_configs',
       severity: AuditLogSeverity.WARNING,
-      metadataJson: { key, value },
+      oldValueJson: { key, value: previous },
+      newValueJson: { key, value },
     });
 
     return {

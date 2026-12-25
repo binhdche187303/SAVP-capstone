@@ -32,7 +32,7 @@ function setup(stored: Record<string, string>) {
   };
   const service = new ChannelMapConfigService(
     { manager: { query }, transaction: (cb: any) => cb(em) } as any,
-    { logAction: jest.fn() } as any,
+    { logEntityChange: jest.fn() } as any,
   );
   return { service, query };
 }

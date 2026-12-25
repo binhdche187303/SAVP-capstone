@@ -37,7 +37,6 @@ type AuthedRequest = {
   route?: { path?: string };
   params?: Record<string, string>;
   body?: unknown;
-  ip?: string;
   headers: Record<string, string | string[] | undefined>;
   user?: { userId?: string };
 };
@@ -113,7 +112,7 @@ export class AutoAuditInterceptor implements NestInterceptor {
         actionType,
         entityType,
         entityId: entityIdOf(req.params, data) ?? undefined,
-        ipAddress: clientIp(req) ?? undefined,
+        // IP để trống: AuditLogsService lấy từ ngữ cảnh yêu cầu (chỉ tin proxy đã khai trong TRUST_PROXY).
         userAgent: header(req, 'user-agent') ?? undefined,
         requestId: header(req, 'x-request-id') ?? undefined,
         severity:
@@ -142,7 +141,10 @@ export class AutoAuditInterceptor implements NestInterceptor {
 
   private async alreadyLogged(userId: string, since: Date): Promise<boolean> {
     const rows: unknown[] = await this.dataSource.query(
-      `SELECT 1 FROM audit_logs WHERE user_id = $1 AND created_at >= $2 LIMIT 1`,
+      // Trang web gọi song song nhiều API đọc cũng ghi nhật ký; các dòng đó không thay cho thao tác này.
+      `SELECT 1 FROM audit_logs
+        WHERE user_id = $1 AND created_at >= $2
+          AND action_type NOT LIKE 'read\\_%' AND action_type NOT LIKE 'view%' LIMIT 1`,
       [userId, since],
     );
     return rows.length > 0;
@@ -201,11 +203,6 @@ export function sanitize(value: unknown, depth: number): unknown {
 function header(req: AuthedRequest, name: string): string | null {
   const v = req.headers[name];
   return (Array.isArray(v) ? v[0] : v) ?? null;
-}
-
-function clientIp(req: AuthedRequest): string | null {
-  const fwd = header(req, 'x-forwarded-for');
-  return (fwd ? fwd.split(',')[0].trim() : req.ip) || null;
 }
 
 function errorMessage(err: unknown): string {

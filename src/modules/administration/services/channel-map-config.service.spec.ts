@@ -26,7 +26,7 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
     };
 
     auditLogsService = {
-      logAction: jest.fn(),
+      logEntityChange: jest.fn(),
     } as unknown as jest.Mocked<AuditLogsService>;
 
     service = new ChannelMapConfigService(dataSource, auditLogsService);
@@ -104,7 +104,7 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
       expect(result.key).toBe('attendance.late_grace_minutes');
       expect(result.kind).toBe('threshold');
       expect(result.value).toBe(5);
-      expect(auditLogsService.logAction).toHaveBeenCalledTimes(1);
+      expect(auditLogsService.logEntityChange).toHaveBeenCalledTimes(1);
     });
 
     it('key đã tồn tại → UPDATE in-place (idempotent)', async () => {

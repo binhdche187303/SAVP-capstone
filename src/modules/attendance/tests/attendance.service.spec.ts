@@ -281,7 +281,7 @@ describe('AttendanceService', () => {
       participantRepo.find.mockResolvedValue([]);
       authzRead.getEffectiveRolesAndPermissions.mockResolvedValue({
         roles: ['BUSINESS_ADMIN'],
-        permissions: [],
+        permissions: ['attendance.report.read.all'],
       });
       const result = await service.checkAccess(mockMeeting, 'ba-user-uuid');
       expect(result.canViewAttendanceSource).toBe(true);
@@ -292,7 +292,7 @@ describe('AttendanceService', () => {
       participantRepo.find.mockResolvedValue([]);
       authzRead.getEffectiveRolesAndPermissions.mockResolvedValue({
         roles: ['SYSTEM_ADMIN'],
-        permissions: [],
+        permissions: ['attendance.manage.any'],
       });
       const result = await service.checkAccess(mockMeeting, 'sa-user-uuid');
       expect(result.canViewAttendanceSource).toBe(true);

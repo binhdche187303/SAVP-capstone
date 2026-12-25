@@ -1,3 +1,4 @@
+import { hostNameSql } from '../../../common/utils/vpdt-host.util.js';
 import { filterValues, type FilterSelection } from '../../../common/utils/filter-selection.js';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -31,6 +32,75 @@ export interface AuditLogRow {
   ip_address?: string | null;
   reason?: string | null;
 }
+
+export interface AuditLogDetailRow extends AuditLogRow {
+  user_agent: string | null;
+  old_value_json: unknown;
+  new_value_json: unknown;
+  metadata_json: unknown;
+  user_email: string | null;
+  user_employee_code: string | null;
+  user_department_name: string | null;
+  user_role_codes: string[] | null;
+}
+
+/** Mã → tên: mỗi bảng một nhánh, tra theo khóa chính. */
+const ENTITY_NAMES_SQL = [
+  `SELECT id, full_name AS name FROM users`,
+  `SELECT id, role_name FROM roles`,
+  `SELECT id, permission_name FROM permissions`,
+  `SELECT id, department_name FROM departments`,
+  `SELECT id, room_name FROM rooms`,
+  `SELECT id, zone_name FROM zones`,
+  `SELECT id, title FROM meetings`,
+  `SELECT id, device_name FROM iot_devices`,
+  `SELECT id, group_name FROM camera_groups`,
+  `SELECT id, name FROM report_templates`,
+  `SELECT id, name FROM report_schedules`,
+  `SELECT id, name FROM attendance_kiosks`,
+  `SELECT id, display_name FROM person_control_list`,
+  `SELECT id, plate_number FROM vehicle_control_list`,
+  `SELECT id, plate_number FROM vehicle_registrations`,
+  `SELECT id, full_name FROM visitors`,
+  `SELECT id, file_name FROM media_files`,
+  `SELECT id, title FROM meeting_minutes`,
+  `SELECT t.id, v.full_name FROM visitor_visits t JOIN visitors v ON v.id = t.visitor_id`,
+  `SELECT t.id, u.full_name FROM face_profiles t JOIN users u ON u.id = t.user_id`,
+  `SELECT t.id, u.full_name FROM attendance_records t JOIN users u ON u.id = t.user_id`,
+  `SELECT t.id, m.title FROM meeting_requests t JOIN meetings m ON m.id = t.meeting_id`,
+  `SELECT t.id, m.title FROM room_bookings t JOIN meetings m ON m.id = t.meeting_id`,
+]
+  .map((sql) => `${sql} WHERE ${sql.includes(' t ') ? 't.' : ''}id = ANY($1::uuid[])`)
+  .join('\nUNION ALL\n');
+
+/** json (không phải jsonb) để giữ thứ tự các trường khi hiển thị. */
+const TARGET_FACTS_SQL = `
+  SELECT json_build_object('startTime', m.start_time, 'endTime', m.end_time,
+           'roomName', COALESCE(r.room_name, m.external_location), 'hostId', ${hostNameSql('h', 'm')},
+           'meetingStatus', m.status) AS facts
+    FROM meetings m LEFT JOIN rooms r ON r.id = m.room_id LEFT JOIN users h ON h.id = m.host_id
+   WHERE m.id = $1::uuid
+  UNION ALL
+  SELECT json_build_object('email', u.email, 'employeeCode', u.employee_code,
+           'departmentName', d.department_name, 'accountStatus', u.account_status)
+    FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.id = $1::uuid
+  UNION ALL
+  SELECT json_build_object('roomCode', room_code, 'building', area_name, 'capacity', capacity,
+           'administrativeStatus', administrative_status)
+    FROM rooms WHERE id = $1::uuid
+  UNION ALL
+  SELECT json_build_object('deviceCode', i.device_code, 'deviceType', i.device_type,
+           'roomName', r.room_name, 'zoneName', z.zone_name, 'deviceStatus', i.status)
+    FROM iot_devices i LEFT JOIN rooms r ON r.id = i.room_id LEFT JOIN zones z ON z.id = i.zone_id
+   WHERE i.id = $1::uuid
+  UNION ALL
+  SELECT json_build_object('code', v.visit_code, 'hostId', u.full_name, 'validFrom', v.valid_from,
+           'validTo', v.valid_to, 'checkInTime', v.check_in_at, 'checkOutTime', v.check_out_at, 'status', v.status)
+    FROM visitor_visits v LEFT JOIN users u ON u.id = v.host_user_id WHERE v.id = $1::uuid
+  UNION ALL
+  SELECT json_build_object('meetingId', m.title, 'startTime', m.start_time, 'endTime', m.end_time, 'approvalStatus', q.approval_status)
+    FROM meeting_requests q JOIN meetings m ON m.id = q.meeting_id WHERE q.id = $1::uuid
+  LIMIT 1`;
 
 /** Một giá trị action_type có trong dữ liệu + số bản ghi tương ứng. */
 export interface ActionTypeCountRow {
@@ -73,6 +143,44 @@ export interface UserAuditLogRow {
 @Injectable()
 export class AuditLogQueryRepository {
   constructor(private readonly dataSource: DataSource) {}
+
+  /** Một dòng nhật ký đầy đủ cho màn chi tiết, kèm đơn vị và vai trò của người thực hiện. */
+  async findDetail(id: string): Promise<AuditLogDetailRow | null> {
+    const [row] = await this.dataSource.query(
+      `SELECT al.id, al.created_at, al.user_id, al.action_type, al.entity_type, al.entity_id, al.severity,
+              al.ip_address, al.user_agent, al.old_value_json, al.new_value_json, al.metadata_json,
+              u.full_name AS user_full_name, u.email AS user_email, u.avatar_url AS user_avatar_url,
+              u.employee_code AS user_employee_code, d.department_name AS user_department_name,
+              ARRAY(SELECT r.role_code FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                     WHERE ur.user_id = al.user_id AND ur.is_active
+                       AND (ur.expired_at IS NULL OR ur.expired_at > now())
+                     ORDER BY r.role_code) AS user_role_codes
+         FROM audit_logs al
+         LEFT JOIN users u ON u.id = al.user_id
+         LEFT JOIN departments d ON d.id = u.department_id
+        WHERE al.id = $1`,
+      [id],
+    );
+    return row ?? null;
+  }
+
+  /** Vài thông tin hiện tại của đối tượng để người đọc nhận ra nó; loại khác thì để trống. */
+  async findTargetFacts(id: string): Promise<Record<string, unknown>> {
+    const [row] = await this.dataSource.query(TARGET_FACTS_SQL, [id]);
+    return row?.facts ?? {};
+  }
+
+  /** Tên của các đối tượng có mã trong danh sách (kể cả đã xóa mềm); mã không thuộc bảng nào thì bỏ qua. */
+  async findNames(ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const rows: Array<{ id: string; name: string | null }> =
+      await this.dataSource.query(ENTITY_NAMES_SQL, [ids.slice(0, 300)]);
+    return new Map(
+      rows
+        .filter((r): r is { id: string; name: string } => !!r.name?.trim())
+        .map((r) => [r.id, r.name.trim()]),
+    );
+  }
 
   /**
    * T015: Truy vấn phân trang audit_logs với LEFT JOIN users.

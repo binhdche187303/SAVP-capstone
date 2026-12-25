@@ -74,6 +74,7 @@ export class SystemConfigService {
     this.validateValue(entry, value);
 
     let result: SystemConfigEntity;
+    let previous: string | null = null;
 
     await this.dataSource.transaction(async (em) => {
       const rows: SystemConfigEntity[] = await em
@@ -96,6 +97,7 @@ export class SystemConfigService {
           : null;
 
       if (target) {
+        previous = target.configValue ?? null;
         target.configValue = value;
         target.valueType = entry.valueType;
         target.configGroup = entry.configGroup;
@@ -122,12 +124,13 @@ export class SystemConfigService {
       }
     });
 
-    await this.auditLogsService.logAction({
+    await this.auditLogsService.logEntityChange({
       userId,
       actionType: 'system_config_update',
       entityType: 'system_configs',
       severity: AuditLogSeverity.WARNING,
-      metadataJson: { key, value },
+      oldValueJson: { key, value: previous },
+      newValueJson: { key, value },
     });
 
     return this.toResponse(result!);

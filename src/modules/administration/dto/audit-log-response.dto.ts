@@ -1,4 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import type {
+  AuditDetailChange,
+  AuditDetailField,
+  AuditDetailRequest,
+} from '../utils/audit-log-detail.util.js';
 
 /**
  * AuditLogItemDto — 1 bản ghi audit log trả về cho client.
@@ -59,6 +64,39 @@ export class AuditLogItemDto {
     enum: ['info', 'warning', 'error', 'critical'],
   })
   severity: string;
+}
+
+/** Chi tiết một dòng nhật ký (GET /audit-logs/:id). */
+export class AuditLogDetailDto extends AuditLogItemDto {
+  @ApiPropertyOptional({ description: 'Tên đối tượng bị tác động; null nếu không còn hoặc không áp dụng', nullable: true })
+  targetName: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  actorEmail: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  actorEmployeeCode: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  actorDepartmentName: string | null;
+
+  @ApiProperty({ type: [String] })
+  actorRoleCodes: string[];
+
+  @ApiPropertyOptional({ description: 'Trình duyệt và hệ điều hành, ví dụ "Chrome 126 · Windows"', nullable: true })
+  device: string | null;
+
+  @ApiPropertyOptional({ description: 'Yêu cầu đã gọi: method, path, status, error', nullable: true })
+  request: AuditDetailRequest | null;
+
+  @ApiProperty({ description: 'Thông tin hiện tại của đối tượng (cuộc họp, phòng, người dùng, thiết bị, lượt khách)' })
+  target: AuditDetailField[];
+
+  @ApiProperty({ description: 'Các trường thay đổi: key, before, after' })
+  changes: AuditDetailChange[];
+
+  @ApiProperty({ description: 'Thông tin kèm theo: key, value' })
+  details: AuditDetailField[];
 }
 
 /**

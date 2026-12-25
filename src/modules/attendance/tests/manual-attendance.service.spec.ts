@@ -219,7 +219,9 @@ describe('ManualAttendanceService (UC-B21)', () => {
   const asRoles = (roles: string[]) =>
     authzRead.getEffectiveRolesAndPermissions.mockResolvedValue({
       roles,
-      permissions: [],
+      permissions: roles.some((r) => ['SYSTEM_ADMIN', 'BUSINESS_ADMIN'].includes(r))
+        ? ['attendance.manage.any']
+        : [],
     });
 
   // ============ createManual ============

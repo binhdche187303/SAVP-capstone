@@ -67,6 +67,16 @@ describe('AutoAuditInterceptor', () => {
     expect(out.note.length).toBeLessThan(210);
   });
 
+  it('dòng nhật ký xem dữ liệu ghi cùng lúc không thay cho nhật ký của thao tác; IP không lấy từ header tự khai', async () => {
+    await lastValueFrom(
+      interceptor.intercept(ctx({ headers: { 'x-forwarded-for': '9.9.9.9' } }), { handle: () => of({}) } as any),
+    );
+    await flush();
+    expect(query.mock.calls[0][0]).toMatch(/NOT LIKE 'read/);
+    expect(audit.logAction).toHaveBeenCalledTimes(1);
+    expect(audit.logAction.mock.calls[0][0].ipAddress).toBeUndefined();
+  });
+
   it('thành công, service chưa tự ghi → ghi log tự động (id lấy từ kết quả)', async () => {
     await lastValueFrom(
       interceptor.intercept(ctx(), { handle: () => of({ data: { id: ID } }) }),

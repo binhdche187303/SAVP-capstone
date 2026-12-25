@@ -55,6 +55,9 @@ describe('AuditLogQueryService', () => {
       findPaginated: jest.fn(),
       countMatching: jest.fn(),
       findDistinctActionTypes: jest.fn(),
+      findDetail: jest.fn(),
+      findNames: jest.fn(),
+      findTargetFacts: jest.fn().mockResolvedValue({}),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -74,6 +77,49 @@ describe('AuditLogQueryService', () => {
   // ---------------------------------------------------------------------------
   // T012: Default page=1, limit=20
   // ---------------------------------------------------------------------------
+  describe('chi tiết một dòng nhật ký', () => {
+    const ROOM = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const USER = 'aaaaaaaa-0000-4000-8000-000000000002';
+    const detail = (over: Record<string, unknown>) => ({
+      ...makeRow({ entity_id: ROOM }),
+      user_agent: null,
+      old_value_json: null,
+      new_value_json: null,
+      metadata_json: null,
+      user_email: 'a@uel.edu.vn',
+      user_employee_code: 'E1',
+      user_department_name: 'Phòng CNTT',
+      user_role_codes: ['MANAGER'],
+      ...over,
+    });
+
+    it('đổi mã thành tên ở đối tượng và ở thông tin kèm theo', async () => {
+      repositoryMock.findDetail.mockResolvedValue(detail({ metadata_json: { targetUserId: USER } }) as any);
+      repositoryMock.findNames.mockResolvedValue(new Map([[ROOM, 'Phòng A102'], [USER, 'Trần B']]));
+      await expect(service.getAuditLogDetail('uuid-1')).resolves.toMatchObject({
+        targetName: 'Phòng A102',
+        actorDepartmentName: 'Phòng CNTT',
+        actorRoleCodes: ['MANAGER'],
+        details: [{ key: 'targetUserId', value: 'Trần B' }],
+      });
+      expect(repositoryMock.findNames).toHaveBeenCalledWith([ROOM, USER]);
+    });
+
+    it('kèm thông tin hiện tại của đối tượng, bỏ ô trống', async () => {
+      repositoryMock.findDetail.mockResolvedValue(detail({}) as any);
+      repositoryMock.findNames.mockResolvedValue(new Map());
+      repositoryMock.findTargetFacts.mockResolvedValue({ roomCode: 'A102', capacity: 20, building: null });
+      const result = await service.getAuditLogDetail('uuid-1');
+      expect(repositoryMock.findTargetFacts).toHaveBeenCalledWith(ROOM);
+      expect(result.target).toEqual([{ key: 'roomCode', value: 'A102' }, { key: 'capacity', value: 20 }]);
+    });
+
+    it('không có dòng nhật ký thì trả 404', async () => {
+      repositoryMock.findDetail.mockResolvedValue(null);
+      await expect(service.getAuditLogDetail('x')).rejects.toMatchObject({ status: 404 });
+    });
+  });
+
   describe('T012 — default page/limit', () => {
     it('should apply page=1, limit=20 when not provided', async () => {
       repositoryMock.findPaginated.mockResolvedValue([]);

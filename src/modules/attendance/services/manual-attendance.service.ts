@@ -26,6 +26,9 @@ import {
   CheckInMethod,
 } from '../entities/attendance-record.entity.js';
 import { AuditLogsService } from '../../../modules/administration/services/audit-logs.service.js';
+import {
+  ATTENDANCE_MANAGE_ANY,
+} from '../constants/attendance-permissions.constant.js';
 import { AuthzReadRepository } from '../../../modules/auth/repositories/authz-read.repository.js';
 import { computeLateFlags } from '../utils/compute-late-flags.util.js';
 import {
@@ -45,8 +48,6 @@ import { UpdateAttendanceProfileDto } from '../dto/update-attendance-profile.dto
 import { InvalidateAttendanceDto } from '../dto/invalidate-attendance.dto.js';
 
 /** Role codes (UPPERCASE — đúng seed thật, plan §4.5) cho ownership-bypass. */
-const SYSTEM_ADMIN = 'SYSTEM_ADMIN';
-const BUSINESS_ADMIN = 'BUSINESS_ADMIN';
 
 const AUDIT_ENTITY_TYPE = 'attendance_records';
 
@@ -559,16 +560,16 @@ export class ManualAttendanceService {
   }
 
   /**
-   * Ownership-check (§4.5): SYSTEM_ADMIN/BUSINESS_ADMIN bypass; else phải là Host hoặc Thư ký
+   * Ownership-check (§4.5): quyền attendance.manage.any thì qua; else phải là Host hoặc Thư ký
    * của meeting. Host/Thư ký chỉ sửa được tới 24 giờ sau giờ kết thúc (409 ATTENDANCE_LOCKED).
    */
   private async assertHostOrAdmin(
     meeting: MeetingEntity,
     actorUserId: string,
   ): Promise<void> {
-    const { roles } =
+    const { permissions } =
       await this.authzRead.getEffectiveRolesAndPermissions(actorUserId);
-    if (roles.includes(SYSTEM_ADMIN) || roles.includes(BUSINESS_ADMIN)) {
+    if (permissions.includes(ATTENDANCE_MANAGE_ANY)) {
       return;
     }
     const lockAt = new Date(meeting.endTime).getTime() + ATTENDANCE_EDIT_WINDOW_MS;

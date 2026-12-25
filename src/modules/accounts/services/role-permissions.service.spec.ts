@@ -395,6 +395,23 @@ describe('RolePermissionsService', () => {
       ).rejects.toThrow(UnprocessableEntityException);
     });
 
+    it.each(['admin.manage_permissions', 'account.role.read', 'permission.read'])(
+      'quản trị hệ thống không tự gỡ được %s (gỡ là không ai vào lại được trang phân quyền)',
+      async (permissionCode) => {
+        const permission = { ...mockPermission, permissionCode, moduleCode: 'accounts' };
+        rpRepo.findOne.mockResolvedValue({ id: 'rp-uuid', permission } as any);
+        rpRepo.find.mockResolvedValue([]);
+        roleRepo.findOne.mockResolvedValue({ ...mockSystemRole, roleCode: 'SYSTEM_ADMIN' } as any);
+        await expect(service.revoke('sysrole-uuid', 'perm-uuid', 'u')).rejects.toMatchObject({
+          response: { error: { code: 'CANNOT_REVOKE_SYSTEM_PERMISSION' } },
+        });
+        roleRepo.findOne.mockResolvedValue({ ...mockSystemRole, roleCode: 'MANAGER' } as any);
+        rpRepo.remove.mockResolvedValue({} as any);
+        await service.revoke('sysrole-uuid', 'perm-uuid', 'u');
+        expect(rpRepo.remove).toHaveBeenCalled();
+      },
+    );
+
     it('[AC-019] should allow revoking non-admin permission from system role', async () => {
       roleRepo.findOne.mockResolvedValue(mockSystemRole as any);
       rpRepo.findOne.mockResolvedValue({

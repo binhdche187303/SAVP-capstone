@@ -3,6 +3,7 @@ import {
   BadRequestException,
   InternalServerErrorException,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { normalizeAuditIp } from '../../../common/utils/audit-request-context';
 import {
@@ -14,7 +15,14 @@ import {
   normalizeSearchFields,
 } from '../dto/query-audit-logs.dto.js';
 import {
+  describeUserAgent,
+  nameUuids,
+  shapeAuditDetail,
+  uuidsOf,
+} from '../utils/audit-log-detail.util.js';
+import {
   AuditActionTypeDto,
+  AuditLogDetailDto,
   AuditLogItemDto,
   AuditLogListResponseDto,
 } from '../dto/audit-log-response.dto.js';
@@ -88,6 +96,45 @@ export class AuditLogQueryService {
       this.logger.error(`[AuditLogQuery] Unexpected error: ${message}`);
       throw new InternalServerErrorException({ code: 'INTERNAL_ERROR' });
     }
+  }
+
+  /** Chi tiết một dòng: ai, từ đâu, trên đối tượng nào, đổi gì (đã che dữ liệu nhạy cảm, mã đổi thành tên). */
+  async getAuditLogDetail(id: string): Promise<AuditLogDetailDto> {
+    const row = await this.auditLogQueryRepository.findDetail(id);
+    if (!row) {
+      throw new NotFoundException({
+        code: 'AUDIT_LOG_NOT_FOUND',
+        message: 'Không tìm thấy dòng nhật ký này.',
+      });
+    }
+    const shape = shapeAuditDetail(row);
+    const ids = uuidsOf(shape);
+    const [names, facts] = await Promise.all([
+      this.auditLogQueryRepository.findNames(
+        row.entity_id ? [row.entity_id, ...ids] : ids,
+      ),
+      row.entity_id
+        ? this.auditLogQueryRepository.findTargetFacts(row.entity_id)
+        : {},
+    ]);
+    const { reason: _reason, ...item } = this.mapRow(row);
+    return {
+      ...item,
+      targetName: row.entity_id
+        ? (names.get(row.entity_id) ?? null)
+        : row.entity_type === 'me'
+          ? row.user_full_name
+          : null,
+      actorEmail: row.user_email,
+      actorEmployeeCode: row.user_employee_code,
+      actorDepartmentName: row.user_department_name,
+      actorRoleCodes: row.user_role_codes ?? [],
+      device: describeUserAgent(row.user_agent),
+      target: Object.entries(facts)
+        .filter(([, value]) => value !== null && value !== '')
+        .map(([key, value]) => ({ key, value })),
+      ...nameUuids(shape, names),
+    };
   }
 
   /**

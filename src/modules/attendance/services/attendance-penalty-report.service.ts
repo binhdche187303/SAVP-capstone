@@ -5,11 +5,8 @@ import { DataSource } from 'typeorm';
 import { AuthzReadRepository } from '../../../modules/auth/repositories/authz-read.repository.js';
 import { SCHOOL_APPROVER_DEPT_KEY } from '../../meetings/services/calendar-roles.service.js';
 import { departmentSubtreeOfParam } from '../../../common/utils/department-tree.util';
+import { ATTENDANCE_REPORT_ALL, ATTENDANCE_REPORT_UNIT } from '../constants/attendance-permissions.constant.js';
 import { loadChannelsOfRoom } from '../../ivss/utils/room-channels.util.js';
-
-const SYSTEM_ADMIN = 'SYSTEM_ADMIN';
-const BUSINESS_ADMIN = 'BUSINESS_ADMIN';
-const MANAGER = 'MANAGER';
 
 export type PenaltyScope = 'unit' | 'school';
 
@@ -41,7 +38,7 @@ export class AttendancePenaltyReportService {
   async resolveScope(
     userId: string,
   ): Promise<{ scope: PenaltyScope | null; departmentId: string | null; departmentIds: string[] }> {
-    const { roles } = await this.authzRead.getEffectiveRolesAndPermissions(userId);
+    const { permissions } = await this.authzRead.getEffectiveRolesAndPermissions(userId);
     const [me] = await this.dataSource.query(
       `SELECT department_id, leadership_title FROM users WHERE id = $1`,
       [userId],
@@ -51,13 +48,12 @@ export class AttendancePenaltyReportService {
       [SCHOOL_APPROVER_DEPT_KEY],
     );
     const isSchool =
-      roles.includes(SYSTEM_ADMIN) ||
-      roles.includes(BUSINESS_ADMIN) ||
+      permissions.includes(ATTENDANCE_REPORT_ALL) ||
       !!me?.leadership_title ||
       (!!cfg?.config_value && cfg.config_value === me?.department_id);
     const ownDept: string | null = me?.department_id ?? null;
     if (isSchool) return { scope: 'school', departmentId: ownDept, departmentIds: [] };
-    if (roles.includes(MANAGER)) {
+    if (permissions.includes(ATTENDANCE_REPORT_UNIT)) {
       // Cùng phạm vi với các báo cáo khác: đơn vị mình là trưởng (manager_user_id, đồng bộ theo chuc_vu UEL)
       // + đơn vị con. Chưa được gán trưởng đơn vị nào ⇒ đơn vị mình thuộc về (như trước).
       const managed: Array<{ id: string }> = await this.dataSource.query(

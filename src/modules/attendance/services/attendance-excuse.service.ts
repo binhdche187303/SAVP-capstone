@@ -14,6 +14,7 @@ import {
   NotificationChannel,
   NotificationType,
 } from '../../notifications/entities/notification.entity.js';
+import { ATTENDANCE_MANAGE_ANY } from '../constants/attendance-permissions.constant.js';
 
 const SYSTEM_ADMIN = 'SYSTEM_ADMIN';
 const BUSINESS_ADMIN = 'BUSINESS_ADMIN';
@@ -248,7 +249,7 @@ export class AttendanceExcuseService {
     }
   }
 
-  /** Quản trị nghiệp vụ (BUSINESS_ADMIN); không có ai thì quản trị hệ thống. */
+  /** Quản trị nghiệp vụ còn quyền duyệt; không có ai thì quản trị hệ thống. */
   private async adminReviewerIds(exceptUserId: string): Promise<string[]> {
     for (const role of [BUSINESS_ADMIN, SYSTEM_ADMIN]) {
       const rows: Array<{ id: string }> = await this.dataSource.query(
@@ -256,9 +257,11 @@ export class AttendanceExcuseService {
            JOIN user_roles ur ON ur.user_id = u.id AND ur.is_active
                               AND (ur.expired_at IS NULL OR ur.expired_at > now())
            JOIN roles r ON r.id = ur.role_id
+           JOIN role_permissions rp ON rp.role_id = r.id
+           JOIN permissions p ON p.id = rp.permission_id AND p.is_active AND p.permission_code = $3
           WHERE r.role_code = $1 AND u.deleted_at IS NULL AND u.account_status = 'active'
             AND u.id <> $2`,
-        [role, exceptUserId],
+        [role, exceptUserId, ATTENDANCE_MANAGE_ANY],
       );
       if (rows.length) return rows.map((r) => r.id);
     }
@@ -266,8 +269,8 @@ export class AttendanceExcuseService {
   }
 
   private async isAdmin(userId: string) {
-    const { roles } = await this.authzRead.getEffectiveRolesAndPermissions(userId);
-    return roles.includes(SYSTEM_ADMIN) || roles.includes(BUSINESS_ADMIN);
+    const { permissions } = await this.authzRead.getEffectiveRolesAndPermissions(userId);
+    return permissions.includes(ATTENDANCE_MANAGE_ANY);
   }
 
   private async notify(

@@ -3,6 +3,7 @@ import { AttendancePenaltyReportService } from './attendance-penalty-report.serv
 
 /** DataSource giả: trả theo đoạn SQL nhận diện được, còn lại []. */
 function makeService(opts: {
+  permissions?: string[];
   roles: string[];
   ownDept: string | null;
   managed: string[];
@@ -19,9 +20,31 @@ function makeService(opts: {
     }
     return [];
   });
-  const authz = { getEffectiveRolesAndPermissions: jest.fn(async () => ({ roles: opts.roles, permissions: [] })) };
+  const authz = { getEffectiveRolesAndPermissions: jest.fn(async () => ({ roles: opts.roles, permissions: opts.permissions ?? defaultPermissions(opts.roles) })) };
   return { service: new AttendancePenaltyReportService({ query } as any, authz as any), query };
 }
+
+/** Quyền cấp sẵn cho từng vai trò (migration 20261225000001). */
+function defaultPermissions(roles: string[]): string[] {
+  return [
+    ...(roles.some((r) => ['SYSTEM_ADMIN', 'BUSINESS_ADMIN'].includes(r)) ? ['attendance.report.read.all'] : []),
+    ...(roles.includes('MANAGER') ? ['attendance.report.read.unit'] : []),
+  ];
+}
+
+describe('AttendancePenaltyReportService — phạm vi theo quyền', () => {
+  const scopeOf = async (roles: string[], permissions: string[]) =>
+    (await makeService({ roles, permissions, ownDept: 'own', managed: [] }).service.resolveScope('u1')).scope;
+
+  it('gỡ quyền thì tên vai trò không còn cho xem điểm người khác', async () => {
+    expect(await scopeOf(['BUSINESS_ADMIN'], [])).toBeNull();
+    expect(await scopeOf(['MANAGER'], [])).toBeNull();
+  });
+  it('vai trò khác được cấp quyền thì xem được đúng phạm vi', async () => {
+    expect(await scopeOf(['EMPLOYEE'], ['attendance.report.read.unit'])).toBe('unit');
+    expect(await scopeOf(['EMPLOYEE'], ['attendance.report.read.all'])).toBe('school');
+  });
+});
 
 describe('AttendancePenaltyReportService — phạm vi trưởng đơn vị', () => {
   it('MANAGER: phạm vi = đơn vị mình là trưởng (manager_user_id), không phải đơn vị mình thuộc về', async () => {
@@ -105,7 +128,7 @@ describe('Personal meeting history privacy', () => {
       if (sql.includes('SELECT m.id')) return ownsMeeting ? [{ id: 'm1', startTime: '2026-12-01T07:00:00Z', endTime: '2026-12-01T08:00:00Z', attendanceEnabled: true, isOrganizer }] : [];
       return [];
     });
-    const authz = { getEffectiveRolesAndPermissions: jest.fn(async () => ({ roles, permissions: [] })) };
+    const authz = { getEffectiveRolesAndPermissions: jest.fn(async () => ({ roles, permissions: defaultPermissions(roles) })) };
     return { query, service: new AttendancePenaltyReportService({ query } as any, authz as any) };
   }
   it.each(['EMPLOYEE', 'TEACHER'])('%s is restricted to self and does not use school reporting scope', async role => {

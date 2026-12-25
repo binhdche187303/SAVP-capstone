@@ -50,7 +50,7 @@ describe('SystemConfigService (BE-09)', () => {
     };
 
     auditLogsService = {
-      logAction: jest.fn(),
+      logEntityChange: jest.fn(),
     } as unknown as jest.Mocked<AuditLogsService>;
 
     service = new SystemConfigService(dataSource, auditLogsService);
@@ -206,8 +206,8 @@ describe('SystemConfigService (BE-09)', () => {
   });
 
   describe('upsert() — audit log', () => {
-    it('ghi audit log với key/value đã đổi', async () => {
-      qb.getMany.mockResolvedValue([]);
+    it('ghi audit log với giá trị trước và sau', async () => {
+      qb.getMany.mockResolvedValue([{ configValue: '5', updatedAt: new Date() }]);
       em.save.mockImplementation((_e: any, plain: any) => ({
         ...plain,
         id: 'new-id',
@@ -216,12 +216,13 @@ describe('SystemConfigService (BE-09)', () => {
 
       await service.upsert('grace_minutes', '6', 'admin-1');
 
-      expect(auditLogsService.logAction).toHaveBeenCalledWith(
+      expect(auditLogsService.logEntityChange).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: 'admin-1',
           actionType: 'system_config_update',
           entityType: 'system_configs',
-          metadataJson: { key: 'grace_minutes', value: '6' },
+          oldValueJson: { key: 'grace_minutes', value: '5' },
+          newValueJson: { key: 'grace_minutes', value: '6' },
         }),
       );
     });

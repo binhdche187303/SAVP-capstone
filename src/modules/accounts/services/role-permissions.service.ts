@@ -17,7 +17,10 @@ import {
   PERMISSION_DEPENDENCIES,
   getPermissionDependencies,
 } from '../constants/permission-dependencies.constant.js';
-import { SYSTEM_ADMIN_ONLY_PERMISSIONS } from '../constants/system-admin-only-permissions.constant.js';
+import {
+  SYSTEM_ADMIN_ONLY_PERMISSIONS,
+  SYSTEM_ADMIN_REQUIRED_PERMISSIONS,
+} from '../constants/system-admin-only-permissions.constant.js';
 
 @Injectable()
 export class RolePermissionsService {
@@ -288,11 +291,14 @@ export class RolePermissionsService {
     }
 
     // Check system role protection
-    if (role.isSystemRole && record.permission.moduleCode === 'admin') {
+    if (
+      (role.isSystemRole && record.permission.moduleCode === 'admin') ||
+      (role.roleCode === 'SYSTEM_ADMIN' &&
+        SYSTEM_ADMIN_REQUIRED_PERMISSIONS.has(record.permission.permissionCode))
+    ) {
       throw new UnprocessableEntityException({
         success: false,
-        message:
-          'Không thể gỡ permission module admin khỏi system role để tránh lockout hệ thống.',
+        message: `Không gỡ được quyền '${record.permission.permissionName}': thiếu quyền này thì không ai vào lại được trang phân quyền.`,
         error: { code: 'CANNOT_REVOKE_SYSTEM_PERMISSION' },
       });
     }
