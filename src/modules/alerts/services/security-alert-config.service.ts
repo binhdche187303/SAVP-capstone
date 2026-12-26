@@ -29,7 +29,43 @@ const DEBOUNCE_CONFIG_MIN = 0;
 /** getDebounceSeconds() bị gọi ở MỖI lần cộng dồn alert → cache; update() xóa ngay. */
 const DEBOUNCE_CACHE_MS = 60_000;
 
+/** Khách tự cấu hình trên màn Cài đặt: bật/tắt tự đóng + số giờ riêng cho từng loại. */
+const ENABLED_CONFIG_KEY = 'security_alerts.auto_resolve_enabled';
+const ENABLED_CONFIG_ENV = 'SCHEDULER_SECURITY_ALERT_AUTO_RESOLVE_ENABLED';
+const HOURS_CONFIG_KEY = 'security_alerts.auto_resolve_hours';
+const HOURS_MAX = 8760;
+
+/**
+ * Số giờ không tái phát thì tự đóng; 0 = không tự đóng, phải có người xử lý.
+ * device_error, device_maintenance không nằm ở đây: đóng khi thiết bị có kết nối lại.
+ */
+export const DEFAULT_AUTO_RESOLVE_HOURS: Readonly<Record<string, number>> = {
+  unknown_vehicle: 168,
+  vehicle_unauthorized: 168,
+  stranger: 24,
+  crowd: 24,
+  intrusion: 24,
+  person_watchlist_match: 0,
+  vehicle_control_match: 0,
+  visitor_overstay: 0,
+  visitor_must_leave: 0,
+  visitor_zone_violation: 0,
+};
+
+const isValidHours = (v: unknown): v is number =>
+  Number.isInteger(v) && (v as number) >= 0 && (v as number) <= HOURS_MAX;
+
+export interface SecurityAlertConfigView {
+  autoResolveTimeoutMinutes: { value: number; source: string };
+  occurrenceDebounceSeconds: { value: number; source: string };
+  autoResolveEnabled: { value: boolean; source: string };
+  autoResolveHours: Record<string, number>;
+}
+
 export interface UpdateSecurityAlertConfigInput {
+  autoResolveEnabled?: boolean;
+  autoResolveHours?: Record<string, number>;
+  /** Số phút chung cũ — còn nhận để tương thích, tác vụ tự đóng không dùng nữa. */
   autoResolveTimeoutMinutes?: number;
   occurrenceDebounceSeconds?: number;
 }
@@ -38,7 +74,7 @@ export interface UpdateSecurityAlertConfigInput {
  * SecurityAlertConfigService — đọc/ghi ngưỡng auto-resolve alert vào
  * system_configs. Mirror NoShowConfigService (rooms module).
  *
- * Whitelist đúng 1 key (không cho ghi key tùy ý). Precedence đọc:
+ * Whitelist key (không cho ghi key tùy ý). Precedence đọc:
  * system_configs → env → default (15 phút — an toàn, không quá ngắn gây tách
  * vụ ảo, không quá dài gây gộp nhầm).
  */
@@ -101,28 +137,66 @@ export class SecurityAlertConfigService {
     return { value: DEBOUNCE_CONFIG_DEFAULT, source: 'default' };
   }
 
-  /** Công tắc trên máy chủ: tắt thì số phút tự đóng không có tác dụng. */
-  isAutoResolveActive(): boolean {
-    return (
-      this.configService.get<boolean>('SCHEDULER_ENABLED', true) === true &&
-      this.configService.get<boolean>(
-        'SCHEDULER_SECURITY_ALERT_AUTO_RESOLVE_ENABLED',
-        false,
-      ) === true
+  /** Tắt toàn bộ tác vụ nền thì mọi cấu hình tự đóng đều không có tác dụng. */
+  isSchedulerActive(): boolean {
+    return this.configService.get<boolean>('SCHEDULER_ENABLED', true) === true;
+  }
+
+  /** Bật/tắt tự đóng: màn hình → cờ .env cũ (khi chưa lưu lần nào) → tắt. */
+  async getEffectiveAutoResolveEnabled(): Promise<{
+    value: boolean;
+    source: 'system_configs' | 'env' | 'default';
+  }> {
+    const row = await this.dataSource
+      .getRepository(SystemConfigEntity)
+      .findOne({ where: { configKey: ENABLED_CONFIG_KEY, isActive: true } });
+    if (row?.configValue != null) {
+      return { value: row.configValue === 'true', source: 'system_configs' };
+    }
+    if (this.configService.get<boolean>(ENABLED_CONFIG_ENV) === true) {
+      return { value: true, source: 'env' };
+    }
+    return { value: false, source: 'default' };
+  }
+
+  /** Số giờ tự đóng theo loại; giá trị thiếu/hỏng dùng mặc định của loại đó. */
+  async getAutoResolveHours(): Promise<Record<string, number>> {
+    const row = await this.dataSource
+      .getRepository(SystemConfigEntity)
+      .findOne({ where: { configKey: HOURS_CONFIG_KEY, isActive: true } });
+    let saved: Record<string, unknown> = {};
+    try {
+      saved = (JSON.parse(row?.configValue ?? '{}') ?? {}) as typeof saved;
+    } catch {
+      this.logger.warn(`${HOURS_CONFIG_KEY} không phải JSON — dùng mặc định.`);
+    }
+    return Object.fromEntries(
+      Object.entries(DEFAULT_AUTO_RESOLVE_HOURS).map(([type, fallback]) => [
+        type,
+        isValidHours(saved[type]) ? saved[type] : fallback,
+      ]),
     );
   }
 
   /** GET API. */
-  async getAll(): Promise<{
-    autoResolveTimeoutMinutes: { value: number; source: string };
-    occurrenceDebounceSeconds: { value: number; source: string };
-  }> {
-    const [autoResolveTimeoutMinutes, occurrenceDebounceSeconds] =
-      await Promise.all([
-        this.getEffectiveTimeoutMinutes(),
-        this.getEffectiveDebounceSeconds(),
-      ]);
-    return { autoResolveTimeoutMinutes, occurrenceDebounceSeconds };
+  async getAll(): Promise<SecurityAlertConfigView> {
+    const [
+      autoResolveTimeoutMinutes,
+      occurrenceDebounceSeconds,
+      autoResolveEnabled,
+      autoResolveHours,
+    ] = await Promise.all([
+      this.getEffectiveTimeoutMinutes(),
+      this.getEffectiveDebounceSeconds(),
+      this.getEffectiveAutoResolveEnabled(),
+      this.getAutoResolveHours(),
+    ]);
+    return {
+      autoResolveTimeoutMinutes,
+      occurrenceDebounceSeconds,
+      autoResolveEnabled,
+      autoResolveHours,
+    };
   }
 
   /** Đọc gọn dạng number (cron dùng). */
@@ -142,27 +216,59 @@ export class SecurityAlertConfigService {
     return value;
   }
 
-  /** PUT API: upsert ≥1 trong 2 key. version_no++ khi update. */
+  /** PUT API: upsert ≥1 key. version_no++ khi update. */
   async update(
     input: UpdateSecurityAlertConfigInput,
     adminId: string | null,
-  ): Promise<{
-    autoResolveTimeoutMinutes: { value: number; source: string };
-    occurrenceDebounceSeconds: { value: number; source: string };
-  }> {
-    if (
-      input.autoResolveTimeoutMinutes === undefined &&
-      input.occurrenceDebounceSeconds === undefined
-    ) {
+  ): Promise<SecurityAlertConfigView> {
+    if (Object.values(input).every((v) => v === undefined)) {
       throw new BadRequestException({
         code: 'NO_CONFIG_FIELDS',
-        message:
-          'At least one of autoResolveTimeoutMinutes/occurrenceDebounceSeconds is required.',
+        message: 'At least one config field is required.',
       });
+    }
+    // Kiểm tra trước khi ghi bất kỳ khóa nào.
+    for (const [type, hours] of Object.entries(input.autoResolveHours ?? {})) {
+      if (
+        !Object.hasOwn(DEFAULT_AUTO_RESOLVE_HOURS, type) ||
+        !isValidHours(hours)
+      ) {
+        throw new BadRequestException({
+          code: 'INVALID_CONFIG_VALUE',
+          message: `${HOURS_CONFIG_KEY}: "${type}" must be a known alert type with an integer from 0 to ${HOURS_MAX}.`,
+        });
+      }
     }
 
     const repo = this.dataSource.getRepository(SystemConfigEntity);
-    const changed: Record<string, number> = {};
+    const changed: Record<string, unknown> = {};
+
+    if (input.autoResolveEnabled !== undefined) {
+      const val = input.autoResolveEnabled;
+      await this.upsertConfig(
+        repo,
+        ENABLED_CONFIG_KEY,
+        String(val),
+        adminId,
+        SystemConfigValueType.BOOLEAN,
+      );
+      changed[ENABLED_CONFIG_KEY] = val;
+    }
+
+    if (input.autoResolveHours !== undefined) {
+      const val = {
+        ...(await this.getAutoResolveHours()),
+        ...input.autoResolveHours,
+      };
+      await this.upsertConfig(
+        repo,
+        HOURS_CONFIG_KEY,
+        JSON.stringify(val),
+        adminId,
+        SystemConfigValueType.JSON,
+      );
+      changed[HOURS_CONFIG_KEY] = val;
+    }
 
     if (input.autoResolveTimeoutMinutes !== undefined) {
       const val = input.autoResolveTimeoutMinutes;
@@ -200,17 +306,18 @@ export class SecurityAlertConfigService {
     return this.getAll();
   }
 
-  /** Upsert dùng chung cho cả 2 key số — mirror thân if/else trước khi tách. */
+  /** Upsert dùng chung cho mọi key. */
   private async upsertConfig(
     repo: Repository<SystemConfigEntity>,
     key: string,
-    val: number,
+    val: number | string,
     adminId: string | null,
+    valueType = SystemConfigValueType.NUMBER,
   ): Promise<void> {
     const existing = await repo.findOne({ where: { configKey: key } });
     if (existing) {
       existing.configValue = String(val);
-      existing.valueType = SystemConfigValueType.NUMBER;
+      existing.valueType = valueType;
       existing.configGroup = 'security_alerts';
       existing.isActive = true;
       existing.updatedBy = adminId;
@@ -221,7 +328,7 @@ export class SecurityAlertConfigService {
         repo.create({
           configKey: key,
           configValue: String(val),
-          valueType: SystemConfigValueType.NUMBER,
+          valueType,
           configGroup: 'security_alerts',
           isSensitive: false,
           isActive: true,

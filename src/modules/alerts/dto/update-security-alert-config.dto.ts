@@ -1,13 +1,34 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsOptional, Min, Max } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsObject,
+  IsOptional,
+  Min,
+  Max,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 /**
  * ASC-001 auto-resolve timeout + occurrence debounce — body PUT
- * security-alerts-config. Chỉ 2 field whitelist. forbidNonWhitelisted ở
+ * security-alerts-config. Chỉ các field whitelist. forbidNonWhitelisted ở
  * ValidationPipe → key tùy ý bị 400.
  */
 export class UpdateSecurityAlertConfigDto {
+  @ApiPropertyOptional({ description: 'Bật/tắt tự động đóng cảnh báo' })
+  @IsOptional()
+  @IsBoolean()
+  autoResolveEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Số giờ không tái phát thì tự đóng, theo từng loại cảnh báo (0–8760; 0 = không tự đóng). Loại và giá trị kiểm tra ở service.',
+    example: { unknown_vehicle: 168, stranger: 24 },
+  })
+  @IsOptional()
+  @IsObject()
+  autoResolveHours?: Record<string, number>;
+
   @ApiPropertyOptional({
     description:
       'Thời gian (phút) trước khi tự động resolve cảnh báo không tái phát',

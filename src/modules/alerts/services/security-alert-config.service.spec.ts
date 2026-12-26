@@ -113,12 +113,14 @@ describe('SecurityAlertConfigService (ASC-001 auto-resolve timeout)', () => {
     );
   });
 
-  it('getAll trả đúng 2 key + source', async () => {
+  it('getAll trả đúng các key + source', async () => {
     repoMock.findOne.mockResolvedValue(null);
     const all = await service.getAll();
     expect(Object.keys(all)).toEqual([
       'autoResolveTimeoutMinutes',
       'occurrenceDebounceSeconds',
+      'autoResolveEnabled',
+      'autoResolveHours',
     ]);
     expect(all.autoResolveTimeoutMinutes).toEqual({
       value: 15,
@@ -204,6 +206,90 @@ describe('SecurityAlertConfigService (ASC-001 auto-resolve timeout)', () => {
       await expect(
         service.update({ occurrenceDebounceSeconds: -1 }, 'admin1'),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('tự đóng theo từng loại', () => {
+    const rows = (m: Record<string, string>) =>
+      repoMock.findOne.mockImplementation(({ where }: any) =>
+        Promise.resolve(
+          m[where.configKey] === undefined
+            ? null
+            : { configKey: where.configKey, configValue: m[where.configKey] },
+        ),
+      );
+    const ENABLED = 'security_alerts.auto_resolve_enabled';
+    const HOURS = 'security_alerts.auto_resolve_hours';
+
+    it('chưa cấu hình → tắt; danh sách theo dõi không tự đóng, biển số lạ 7 ngày', async () => {
+      const r = await service.getAll();
+      expect(r.autoResolveEnabled).toEqual({ value: false, source: 'default' });
+      expect(r.autoResolveHours).toMatchObject({
+        unknown_vehicle: 168,
+        stranger: 24,
+        person_watchlist_match: 0,
+        vehicle_control_match: 0,
+      });
+    });
+
+    it('chưa lưu trên màn hình → theo cờ .env; đã lưu thì màn hình thắng', async () => {
+      cfg = { SCHEDULER_SECURITY_ALERT_AUTO_RESOLVE_ENABLED: true };
+      expect(await service.getEffectiveAutoResolveEnabled()).toEqual({
+        value: true,
+        source: 'env',
+      });
+      rows({ [ENABLED]: 'false' });
+      expect(await service.getEffectiveAutoResolveEnabled()).toEqual({
+        value: false,
+        source: 'system_configs',
+      });
+    });
+
+    it('giá trị lưu bị hỏng hoặc ngoài khoảng → dùng mặc định của loại đó', async () => {
+      rows({ [HOURS]: '{"stranger":-5,"crowd":48,"la_hoac":3}' });
+      const h = await service.getAutoResolveHours();
+      expect(h.stranger).toBe(24);
+      expect(h.crowd).toBe(48);
+      expect(h).not.toHaveProperty('la_hoac');
+      rows({ [HOURS]: 'khong phai json' });
+      expect((await service.getAutoResolveHours()).crowd).toBe(24);
+    });
+
+    it('lưu một loại → các loại khác giữ nguyên, có ghi nhật ký', async () => {
+      rows({ [HOURS]: '{"crowd":48}' });
+      await service.update(
+        { autoResolveEnabled: true, autoResolveHours: { stranger: 12 } },
+        'admin1',
+      );
+      const saved = Object.fromEntries(
+        repoMock.save.mock.calls.map(([x]: any) => [x.configKey, x]),
+      );
+      expect(saved[ENABLED]).toMatchObject({
+        configValue: 'true',
+        valueType: 'boolean',
+      });
+      expect(saved[HOURS].valueType).toBe('json');
+      expect(JSON.parse(saved[HOURS].configValue)).toMatchObject({
+        stranger: 12,
+        crowd: 48,
+      });
+      expect(auditMock.logAction).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [{ stranger: -1 }],
+      [{ stranger: 1.5 }],
+      [{ stranger: 8761 }],
+      [{ device_error: 5 }],
+      [{ la_hoac: 5 }],
+    ])('từ chối %j và không lưu gì', async (autoResolveHours) => {
+      await expect(
+        service.update(
+          { autoResolveEnabled: true, autoResolveHours } as any,
+          'a',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(repoMock.save).not.toHaveBeenCalled();
     });
   });
 });

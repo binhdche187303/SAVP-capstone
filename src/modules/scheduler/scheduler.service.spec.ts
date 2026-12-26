@@ -721,20 +721,8 @@ describe('SchedulerService (NSL-001 + EVD-001 + IPS-001 + GAP-001 cron wiring)',
   });
 
   // ── ASC-001: cron security-alert-auto-resolve ──
-  it('securityAlertAutoResolve gate OFF (default) → KHÔNG gọi autoResolveExpired', async () => {
-    cfg = { SCHEDULER_ENABLED: true }; // SCHEDULER_SECURITY_ALERT_AUTO_RESOLVE_ENABLED default false
-    const s = await build();
-    await s.securityAlertAutoResolve();
-    expect(
-      securityAlertAutoResolveMock.autoResolveExpired,
-    ).not.toHaveBeenCalled();
-  });
-
-  it('securityAlertAutoResolve ON → gọi autoResolveExpired 1 lần', async () => {
-    cfg = {
-      SCHEDULER_ENABLED: true,
-      SCHEDULER_SECURITY_ALERT_AUTO_RESOLVE_ENABLED: true,
-    };
+  it('securityAlertAutoResolve: không cần cờ .env, bật/tắt do cấu hình trên màn hình', async () => {
+    cfg = { SCHEDULER_ENABLED: true };
     const s = await build();
     await s.securityAlertAutoResolve();
     expect(

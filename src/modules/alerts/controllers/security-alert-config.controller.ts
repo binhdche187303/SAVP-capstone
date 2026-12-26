@@ -42,7 +42,7 @@ export class SecurityAlertConfigController {
       message: 'Security alert config retrieved',
       data: {
         ...data,
-        autoResolveActive: this.securityAlertConfigService.isAutoResolveActive(),
+        schedulerActive: this.securityAlertConfigService.isSchedulerActive(),
       },
     };
   }

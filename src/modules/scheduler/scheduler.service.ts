@@ -61,7 +61,6 @@ export class SchedulerService {
   private readonly meetingStatusEnabled: boolean;
   private readonly meetingRequestExpireEnabled: boolean;
   private readonly meetingRequestReminderEnabled: boolean;
-  private readonly securityAlertAutoResolveEnabled: boolean;
   private readonly recordingMaxDurationEnabled: boolean;
   private readonly kpiRollupEnabled: boolean;
   private readonly visitorEnabled: boolean;
@@ -171,11 +170,6 @@ export class SchedulerService {
       'SCHEDULER_MEETING_REQUEST_REMINDER_ENABLED',
       true,
     );
-    // ASC-001: cron tự resolve security_alerts không tái phát quá N phút (default OFF).
-    this.securityAlertAutoResolveEnabled = this.configService.get<boolean>(
-      'SCHEDULER_SECURITY_ALERT_AUTO_RESOLVE_ENABLED',
-      false,
-    );
     // [FIX 2026-08-12, R9 — Lớp 2] Lưới an toàn cuối: session recording chạy quá lâu (không
     // ai pause/stop, và Lớp 1 — auto-stop khi endMeeting() — không kích hoạt được vì lý do
     // nào đó) tự động bị dừng. Gate riêng, ĐỘC LẬP với meeting-status/auto-complete.
@@ -208,7 +202,7 @@ export class SchedulerService {
     );
 
     this.logger.log(
-      `SchedulerService initialized — enabled=${this.schedulerEnabled} | no-show=${this.noShowEnabled} | auto-release=${this.autoReleaseEnabled} | reminder=${this.reminderEnabled} | device-offline-detect=${this.deviceOfflineDetectEnabled} | face-sync=${this.faceSyncEnabled} | early-vacancy=${this.earlyVacancyEnabled} | ivss-sync=${this.ivssSyncEnabled} | ivss-portrait=${this.ivssPortraitEnabled} | restricted-zone=${this.restrictedZoneEnabled} | crowd-alert=${this.crowdAlertEnabled} | gate-pairing=${this.gatePairingEnabled} | auto-complete=${this.autoCompleteEnabled} | meeting-status=${this.meetingStatusEnabled} | meeting-request-expire=${this.meetingRequestExpireEnabled} | meeting-request-reminder=${this.meetingRequestReminderEnabled} | security-alert-auto-resolve=${this.securityAlertAutoResolveEnabled} | recording-max-duration=${this.recordingMaxDurationEnabled} | kpi-rollup=${this.kpiRollupEnabled} | visitor=${this.visitorEnabled} | report-schedule=${this.reportScheduleEnabled} | device-maintenance=${this.deviceMaintenanceEnabled}`,
+      `SchedulerService initialized — enabled=${this.schedulerEnabled} | no-show=${this.noShowEnabled} | auto-release=${this.autoReleaseEnabled} | reminder=${this.reminderEnabled} | device-offline-detect=${this.deviceOfflineDetectEnabled} | face-sync=${this.faceSyncEnabled} | early-vacancy=${this.earlyVacancyEnabled} | ivss-sync=${this.ivssSyncEnabled} | ivss-portrait=${this.ivssPortraitEnabled} | restricted-zone=${this.restrictedZoneEnabled} | crowd-alert=${this.crowdAlertEnabled} | gate-pairing=${this.gatePairingEnabled} | auto-complete=${this.autoCompleteEnabled} | meeting-status=${this.meetingStatusEnabled} | meeting-request-expire=${this.meetingRequestExpireEnabled} | meeting-request-reminder=${this.meetingRequestReminderEnabled} | recording-max-duration=${this.recordingMaxDurationEnabled} | kpi-rollup=${this.kpiRollupEnabled} | visitor=${this.visitorEnabled} | report-schedule=${this.reportScheduleEnabled} | device-maintenance=${this.deviceMaintenanceEnabled}`,
     );
   }
 
@@ -586,16 +580,12 @@ export class SchedulerService {
   }
 
   /**
-   * ASC-001 — alert đang mở (status <> 'resolved') không tái phát mới
-   * (COALESCE(last_seen_at, triggered_at)) quá N phút (cấu hình qua
-   * SecurityAlertConfigService, mặc định 15 phút) → tự động resolved. Cron
-   * dọn dẹp ĐỘC LẬP, KHÔNG đụng recordAlert()/dedupe.
-   * Gate SCHEDULER_ENABLED && SCHEDULER_SECURITY_ALERT_AUTO_RESOLVE_ENABLED
-   * (default OFF). KHÔNG ném ra cron.
+   * ASC-001: tự đóng cảnh báo an ninh không tái phát. Bật/tắt và số giờ theo từng loại
+   * đặt ở màn Cài đặt (SecurityAlertConfigService). KHÔNG ném ra cron.
    */
   @Cron(CronExpression.EVERY_5_MINUTES, { name: 'security-alert-auto-resolve' })
   async securityAlertAutoResolve(): Promise<void> {
-    if (!this.schedulerEnabled || !this.securityAlertAutoResolveEnabled) return;
+    if (!this.schedulerEnabled) return;
 
     try {
       const r = await this.securityAlertAutoResolveService.autoResolveExpired();
