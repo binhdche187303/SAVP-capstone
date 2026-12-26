@@ -161,6 +161,7 @@ export const ACTION_TYPE_VN_MAP: Record<string, string> = {
   confirm_fault: 'Xác nhận sự cố thiết bị',
   system_config_update: 'Cập nhật cấu hình hệ thống',
   update_config: 'Cập nhật cấu hình hệ thống',
+  empty_room_alert_config_update: 'Cập nhật cảnh báo phòng chưa có người',
   no_show_config_update: 'Cập nhật cấu hình vắng mặt',
   early_vacancy_config_update: 'Cập nhật cấu hình trả phòng sớm',
   channel_map_config_update: 'Cập nhật ánh xạ kênh camera',

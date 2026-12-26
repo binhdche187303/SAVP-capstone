@@ -10,7 +10,11 @@ describe('SecurityAlertConfigController (ASC-001 auto-resolve timeout)', () => {
   let svcMock: any;
 
   beforeEach(() => {
-    svcMock = { getAll: jest.fn(), update: jest.fn() };
+    svcMock = {
+      getAll: jest.fn(),
+      update: jest.fn(),
+      isAutoResolveActive: jest.fn(() => false),
+    };
     controller = new SecurityAlertConfigController(svcMock);
   });
 
@@ -24,6 +28,7 @@ describe('SecurityAlertConfigController (ASC-001 auto-resolve timeout)', () => {
       value: 15,
       source: 'default',
     });
+    expect(r.data.autoResolveActive).toBe(false);
   });
 
   it('PUT: nhận field whitelist → gọi service.update với userId từ token', async () => {

@@ -18,6 +18,7 @@ import { PresenceModule } from '../presence/presence.module.js';
 import { ReportsModule } from '../reports/reports.module.js';
 import { VisitorsModule } from '../visitors/visitors.module.js';
 import { KpiRollupModule } from '../kpi-rollup/kpi-rollup.module.js';
+import { EmptyRoomAlertModule } from '../empty-room-alert/empty-room-alert.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 
 /**
@@ -77,6 +78,8 @@ import { NotificationsModule } from '../notifications/notifications.module.js';
     // Cron notification-reminder inject MeetingReminderDispatchService. Scheduler → notifications
     // MỘT CHIỀU (notifications không import scheduler) ⇒ không circular.
     NotificationsModule,
+    // Cron empty-room-alert: phòng họp VPĐT quá giờ chưa có người.
+    EmptyRoomAlertModule,
   ],
   providers: [SchedulerService],
   exports: [SchedulerService],

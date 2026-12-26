@@ -101,6 +101,17 @@ export class SecurityAlertConfigService {
     return { value: DEBOUNCE_CONFIG_DEFAULT, source: 'default' };
   }
 
+  /** Công tắc trên máy chủ: tắt thì số phút tự đóng không có tác dụng. */
+  isAutoResolveActive(): boolean {
+    return (
+      this.configService.get<boolean>('SCHEDULER_ENABLED', true) === true &&
+      this.configService.get<boolean>(
+        'SCHEDULER_SECURITY_ALERT_AUTO_RESOLVE_ENABLED',
+        false,
+      ) === true
+    );
+  }
+
   /** GET API. */
   async getAll(): Promise<{
     autoResolveTimeoutMinutes: { value: number; source: string };

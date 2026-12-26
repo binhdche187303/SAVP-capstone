@@ -27,6 +27,7 @@ import { VisitorSweepService } from '../visitors/services/visitor-sweep.service.
 import { KpiRollupJobService } from '../kpi-rollup/services/kpi-rollup-job.service.js';
 import { MeetingPrepService } from '../meetings/services/meeting-prep.service.js';
 import { MeetingReminderDispatchService } from '../notifications/services/meeting-reminder-dispatch.service.js';
+import { EmptyRoomAlertService } from '../empty-room-alert/empty-room-alert.service.js';
 import { DataSource } from 'typeorm';
 
 describe('SchedulerService (NSL-001 + EVD-001 + IPS-001 + GAP-001 cron wiring)', () => {
@@ -49,8 +50,23 @@ describe('SchedulerService (NSL-001 + EVD-001 + IPS-001 + GAP-001 cron wiring)',
   let kpiRollupMock: any;
   let meetingReminderMock: any;
   let meetingPrepMock: any;
+  const emptyRoomMock = { scan: jest.fn() };
   let cfg: Record<string, unknown>;
   const calls: string[] = [];
+
+  it('empty-room-alert: chạy theo SCHEDULER_ENABLED, lỗi không ném ra cron', async () => {
+    emptyRoomMock.scan.mockReset().mockResolvedValue(null);
+    cfg = { SCHEDULER_ENABLED: false };
+    await (await build()).emptyRoomAlert();
+    expect(emptyRoomMock.scan).not.toHaveBeenCalled();
+
+    cfg = { SCHEDULER_ENABLED: true };
+    const service = await build();
+    emptyRoomMock.scan.mockRejectedValueOnce(new Error('db down'));
+    await expect(service.emptyRoomAlert()).resolves.toBeUndefined();
+    await service.emptyRoomAlert();
+    expect(emptyRoomMock.scan).toHaveBeenCalledTimes(2);
+  });
 
   const build = async (): Promise<SchedulerService> => {
     calls.length = 0;
@@ -233,6 +249,7 @@ describe('SchedulerService (NSL-001 + EVD-001 + IPS-001 + GAP-001 cron wiring)',
           useValue: meetingReminderMock,
         },
         { provide: MeetingPrepService, useValue: meetingPrepMock },
+        { provide: EmptyRoomAlertService, useValue: emptyRoomMock },
         {
           provide: ReportScheduleDispatchService,
           useValue: { dispatchDue: jest.fn() },

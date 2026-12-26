@@ -369,6 +369,11 @@ export const envValidationSchema = Joi.object({
     .default('https://business.openapi.zalo.me/message/template'),
   REPORT_CENTER_ENABLED: Joi.boolean().default(true),
   SCHEDULER_REPORT_SCHEDULE_ENABLED: Joi.boolean().default(false),
+  // Phải khai báo kiểu: không khai báo thì chuỗi 'false' trong .env bị hiểu là bật.
+  SCHEDULER_SECURITY_ALERT_AUTO_RESOLVE_ENABLED: Joi.boolean()
+    .truthy('1', 'yes', 'on')
+    .falsy('0', 'no', 'off', '')
+    .default(false),
   SCHEDULER_DEVICE_MAINTENANCE_ENABLED: Joi.boolean().default(false),
   KPI_ROLLUP_READ_ENABLED: Joi.boolean().default(true),
   IVSS_SYNC_LEAD_MINUTES: Joi.number().integer().min(1).default(5),

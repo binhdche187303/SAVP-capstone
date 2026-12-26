@@ -57,6 +57,7 @@ import { SearchModule } from './modules/search/search.module';
 import { GuestAccessModule } from './modules/guest-access/guest-access.module';
 import { MeetingLiveModule } from './modules/meeting-live/meeting-live.module';
 import { AttendanceKioskModule } from './modules/attendance-kiosk/attendance-kiosk.module';
+import { EmptyRoomAlertModule } from './modules/empty-room-alert/empty-room-alert.module.js';
 import { VisitorsModule } from './modules/visitors/visitors.module';
 import { VisitorHooksModule } from './modules/visitors/visitor-hooks.module';
 
@@ -153,6 +154,7 @@ void loadDevModule; // suppress unused warning
     SearchModule, // SRCH-01: tìm kiếm tổng hợp đa nguồn (zone/device/vehicle/user/meeting)
     GuestAccessModule,
     MeetingLiveModule,
+    EmptyRoomAlertModule, // cảnh báo phòng họp VPĐT chưa có người
     AttendanceKioskModule, // máy điểm danh đặt tại phòng họp
     // GLA-001: khách ngoài công ty truy cập live-meeting qua magic link + OTP
     VisitorsModule, // VIS-BE-001 — gate bằng VISITORS_ENABLED (mặc định tắt)

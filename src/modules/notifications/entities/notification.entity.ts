@@ -19,6 +19,8 @@ export enum NotificationType {
   REMINDER = 'reminder',
   CANCELLATION = 'cancellation',
   NO_SHOW_ALERT = 'no_show_alert',
+  /** Phòng họp VPĐT quá giờ bắt đầu mà chưa ghi nhận người dự. */
+  EMPTY_ROOM_ALERT = 'empty_room_alert',
   ROOM_EARLY_VACANCY = 'room_early_vacancy',
   UNKNOWN_FACE_ALERT = 'unknown_face_alert',
   MINUTES_DISTRIBUTION = 'minutes_distribution',

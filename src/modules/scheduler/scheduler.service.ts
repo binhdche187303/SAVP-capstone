@@ -24,6 +24,7 @@ import { ReportScheduleDispatchService } from '../reports/schedules/report-sched
 import { DeviceMaintenanceAlertService } from '../device-alert/services/device-maintenance-alert.service.js';
 import { VisitorSweepService } from '../visitors/services/visitor-sweep.service.js';
 import { MeetingReminderDispatchService } from '../notifications/services/meeting-reminder-dispatch.service.js';
+import { EmptyRoomAlertService } from '../empty-room-alert/empty-room-alert.service.js';
 import {
   KpiRollupJobService,
   type RollupRunResult,
@@ -66,6 +67,7 @@ export class SchedulerService {
   private readonly visitorEnabled: boolean;
   private readonly reportScheduleEnabled: boolean;
   private readonly deviceMaintenanceEnabled: boolean;
+  private emptyRoomScanning = false;
 
   constructor(
     private readonly dataSource: DataSource,
@@ -93,6 +95,7 @@ export class SchedulerService {
     private readonly reportScheduleDispatchService: ReportScheduleDispatchService,
     private readonly deviceMaintenanceAlertService: DeviceMaintenanceAlertService,
     private readonly meetingReminderDispatchService: MeetingReminderDispatchService,
+    private readonly emptyRoomAlertService: EmptyRoomAlertService,
   ) {
     this.schedulerEnabled = this.configService.get<boolean>(
       'SCHEDULER_ENABLED',
@@ -555,6 +558,30 @@ export class SchedulerService {
           e instanceof Error ? e.message : 'unknown'
         }`,
       );
+    }
+  }
+
+  /**
+   * Phòng họp VPĐT quá giờ mà chưa có người → báo chủ trì/thư ký. Bật/tắt ở trang Cài đặt hệ thống
+   * (mặc định tắt), không cần cờ .env riêng ngoài SCHEDULER_ENABLED.
+   */
+  @Cron(CronExpression.EVERY_MINUTE, { name: 'empty-room-alert' })
+  async emptyRoomAlert(): Promise<void> {
+    if (!this.schedulerEnabled || this.emptyRoomScanning) return;
+    this.emptyRoomScanning = true;
+    try {
+      const r = await this.emptyRoomAlertService.scan();
+      if (r && (r.alerted || r.insufficient || r.closed)) {
+        this.logger.log(
+          `[Scheduler] empty-room-alert: scanned=${r.scanned} alerted=${r.alerted} insufficient=${r.insufficient} closed=${r.closed}`,
+        );
+      }
+    } catch (e) {
+      this.logger.error(
+        `[Scheduler] empty-room-alert failed: ${e instanceof Error ? e.message : 'unknown'}`,
+      );
+    } finally {
+      this.emptyRoomScanning = false;
     }
   }
 
