@@ -181,18 +181,24 @@ export class ClassAttendanceService {
       classStartTime: values.classStartTime,
       lateThresholdMinutes: values.lateThresholdMinutes,
       autoScanIntervalSeconds: values.autoScanIntervalSeconds,
+      // Lớp đang đặt riêng mục nào (mục còn lại theo mặc định chung / thời khóa biểu).
+      overrides: values.overrides,
       absenceWarningPercent: await this.getAbsenceWarningPercent(),
       absenceWarningProvisional: true,
       semester: 'HK1 2026-2027',
     };
   }
 
+  /**
+   * Chỉ ghi mục có trong body: đặt riêng ngưỡng muộn cho một lớp không được kéo theo giờ
+   * vào học (sẽ đè thời khóa biểu). null = bỏ phần đặt riêng của lớp, về mặc định chung.
+   */
   async updateSettings(
     currentUserId: string,
     body: {
-      classStartTime?: string;
-      lateThresholdMinutes?: number;
-      autoScanIntervalSeconds?: number;
+      classStartTime?: string | null;
+      lateThresholdMinutes?: number | null;
+      autoScanIntervalSeconds?: number | null;
       absenceWarningPercent?: number;
       classId?: string;
       administrativeClass?: string;
@@ -204,42 +210,44 @@ export class ClassAttendanceService {
       'Bạn không có quyền cập nhật cấu hình điểm danh lớp học.',
     );
 
-    const current = await this.getSettings(
-      body.classId,
-      body.administrativeClass,
-    );
-    const next = {
-      classStartTime: body.classStartTime ?? current.classStartTime,
-      lateThresholdMinutes:
-        body.lateThresholdMinutes ?? current.lateThresholdMinutes,
-      autoScanIntervalSeconds:
-        body.autoScanIntervalSeconds ?? current.autoScanIntervalSeconds,
-    };
+    const { classStartTime, lateThresholdMinutes, autoScanIntervalSeconds } =
+      body;
+    if (
+      !body.classId &&
+      [classStartTime, lateThresholdMinutes, autoScanIntervalSeconds].includes(
+        null,
+      )
+    ) {
+      throw new BadRequestException(
+        'Không thể bỏ cấu hình mặc định chung của mọi lớp.',
+      );
+    }
 
     // Endpoint không có DTO → kiểm tra chặt ở đây. Trước đây nhận "99:99", "25:00", 1.5, "abc"
     // (regex chỉ kiểm 2 chữ số + so sánh với NaN luôn false) → sai cách tính đi muộn của mọi lớp.
     if (
-      typeof next.classStartTime !== 'string' ||
-      !/^([01]\d|2[0-3]):[0-5]\d$/.test(next.classStartTime)
+      classStartTime != null &&
+      (typeof classStartTime !== 'string' ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(classStartTime))
     ) {
       throw new BadRequestException(
         'Giờ vào lớp phải theo dạng HH:mm (00:00 – 23:59).',
       );
     }
-    const late = Number(next.lateThresholdMinutes);
-    if (!Number.isInteger(late) || late < 0 || late > 240) {
+    const late =
+      lateThresholdMinutes == null ? null : Number(lateThresholdMinutes);
+    if (late !== null && (!Number.isInteger(late) || late < 0 || late > 240)) {
       throw new BadRequestException(
         'Số phút tính đi muộn phải là số nguyên từ 0 đến 240.',
       );
     }
-    const scan = Number(next.autoScanIntervalSeconds);
-    if (!Number.isInteger(scan) || scan < 2 || scan > 300) {
+    const scan =
+      autoScanIntervalSeconds == null ? null : Number(autoScanIntervalSeconds);
+    if (scan !== null && (!Number.isInteger(scan) || scan < 2 || scan > 300)) {
       throw new BadRequestException(
         'Chu kỳ cập nhật phải là số nguyên từ 2 đến 300 giây.',
       );
     }
-    next.lateThresholdMinutes = late;
-    next.autoScanIntervalSeconds = scan;
 
     if (body.absenceWarningPercent !== undefined) {
       const percent = Number(body.absenceWarningPercent);
@@ -257,36 +265,40 @@ export class ClassAttendanceService {
       );
     }
 
-    await this.upsertConfig(
-      this.getScopedConfigKey(
-        CLASS_ATTENDANCE_START_TIME_KEY,
-        body.classId,
-        body.administrativeClass,
-      ),
-      next.classStartTime,
-      'string',
-      currentUserId,
-    );
-    await this.upsertConfig(
-      this.getScopedConfigKey(
+    const fields: Array<
+      [string, string | number | null | undefined, 'string' | 'number']
+    > = [
+      [CLASS_ATTENDANCE_START_TIME_KEY, classStartTime, 'string'],
+      [
         CLASS_ATTENDANCE_LATE_THRESHOLD_KEY,
-        body.classId,
-        body.administrativeClass,
-      ),
-      String(next.lateThresholdMinutes),
-      'number',
-      currentUserId,
-    );
-    await this.upsertConfig(
-      this.getScopedConfigKey(
+        lateThresholdMinutes === undefined ? undefined : late,
+        'number',
+      ],
+      [
         CLASS_ATTENDANCE_AUTO_SCAN_INTERVAL_KEY,
+        autoScanIntervalSeconds === undefined ? undefined : scan,
+        'number',
+      ],
+    ];
+    for (const [baseKey, value, type] of fields) {
+      if (value === undefined) continue;
+      const key = this.getScopedConfigKey(
+        baseKey,
         body.classId,
         body.administrativeClass,
-      ),
-      String(next.autoScanIntervalSeconds),
-      'number',
-      currentUserId,
-    );
+      );
+      if (value === null) {
+        await this.dataSource.manager.query(
+          `UPDATE system_configs
+              SET is_active = false, updated_by = $2::uuid, updated_at = now(),
+                  version_no = COALESCE(version_no, 1) + 1
+            WHERE config_key = $1::varchar AND is_active = true`,
+          [key, currentUserId],
+        );
+      } else {
+        await this.upsertConfig(key, String(value), type, currentUserId);
+      }
+    }
 
     return this.getSettings(body.classId, body.administrativeClass);
   }
@@ -2714,9 +2726,15 @@ export class ClassAttendanceService {
     const autoScanIntervalSeconds = Number(
       autoScanIntervalValue ?? DEFAULT_AUTO_SCAN_INTERVAL_SECONDS,
     );
+    const overridden = (i: number) => !!classId && byKey.has(scopedKeys[i]);
     return {
       // true = lớp có giờ vào học đặt riêng (ghi đè thời khóa biểu).
-      startTimeOverridden: !!classId && byKey.has(scopedKeys[0]),
+      startTimeOverridden: overridden(0),
+      overrides: {
+        classStartTime: overridden(0),
+        lateThresholdMinutes: overridden(1),
+        autoScanIntervalSeconds: overridden(2),
+      },
       classStartTime: /^\d{2}:\d{2}$/.test(classStartTime)
         ? classStartTime
         : DEFAULT_CLASS_START_TIME,

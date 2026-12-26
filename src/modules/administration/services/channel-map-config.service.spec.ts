@@ -411,6 +411,17 @@ describe('ChannelMapConfigService (F7, recon R4/R5)', () => {
     });
   });
 
+  describe('cameraNames()', () => {
+    it('đảo bảng tên camera → kênh thành kênh → tên; chưa cấu hình → rỗng', async () => {
+      dataSource.manager.query.mockResolvedValueOnce([
+        { config_json: { 'Gate2-1': 31, T15: '7', hong: 'abc' } },
+      ]);
+      expect(await service.cameraNames()).toEqual({ '31': 'Gate2-1', '7': 'T15' });
+      dataSource.manager.query.mockResolvedValueOnce([]);
+      expect(await service.cameraNames()).toEqual({});
+    });
+  });
+
   describe('list()', () => {
     it('trả ngưỡng đang áp dụng khi chưa lưu và giữ nguyên value=null', async () => {
       dataSource.manager.query.mockResolvedValue([]);

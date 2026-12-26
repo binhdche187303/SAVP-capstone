@@ -86,6 +86,20 @@ export class ChannelMapConfigService {
     });
   }
 
+  /** Kênh → tên camera HGVision, để màn hình không chỉ hiện số kênh. */
+  async cameraNames(): Promise<Record<string, string>> {
+    const rows: Array<{ config_json: Record<string, unknown> | null }> =
+      await this.dataSource.manager.query(
+        `SELECT config_json FROM system_configs
+          WHERE config_key = 'hgvision.camera_channel_map' AND is_active = true LIMIT 1`,
+      );
+    return Object.fromEntries(
+      Object.entries(rows[0]?.config_json ?? {})
+        .filter(([, channel]) => CHANNEL_ID_RE.test(String(channel)))
+        .map(([name, channel]) => [String(channel), name]),
+    );
+  }
+
   /** Phòng/khu vực đã xóa mà bản đồ còn trỏ tới, kèm tên cũ để người dùng biết kênh nào cần gán lại. */
   private async findMissingEntities(
     byKey: Map<string, { config_json: Record<string, unknown> | null }>,

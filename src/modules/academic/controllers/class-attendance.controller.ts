@@ -36,9 +36,9 @@ export class ClassAttendanceController {
     @CurrentUser() user: { userId: string },
     @Body()
     body: {
-      classStartTime?: string;
-      lateThresholdMinutes?: number;
-      autoScanIntervalSeconds?: number;
+      classStartTime?: string | null;
+      lateThresholdMinutes?: number | null;
+      autoScanIntervalSeconds?: number | null;
       absenceWarningPercent?: number;
       classId?: string;
       administrativeClass?: string;

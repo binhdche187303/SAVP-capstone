@@ -65,12 +65,17 @@ export class ChannelMapConfigController {
     success: boolean;
     message: string;
     data: ChannelMapConfigItemDto[];
+    cameraNames: Record<string, string>;
   }> {
-    const data = await this.channelMapConfigService.list();
+    const [data, cameraNames] = await Promise.all([
+      this.channelMapConfigService.list(),
+      this.channelMapConfigService.cameraNames(),
+    ]);
     return {
       success: true,
       message: 'Lấy channel-map config thành công',
       data,
+      cameraNames,
     };
   }
 
